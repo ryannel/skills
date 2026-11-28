@@ -1,14 +1,19 @@
 # Skill catalogue
 
-Skills are grouped by **domain**, one directory per domain:
+A standalone skill, useful on its own, sits directly under `skills/`:
+
+```
+skills/<skill-name>/SKILL.md
+```
+
+A set of skills that work together, called a domain here, gets a folder of its own:
 
 ```
 skills/<domain>/<skill-name>/SKILL.md
 ```
 
-The `skills` CLI walks this tree up to three levels deep, so a domain directory is a
-supported layout rather than a workaround. Installing is by skill name and does not
-depend on which domain a skill lives in:
+The `skills` command line walks this tree up to three levels deep, so both layouts install the same way, by skill
+name:
 
 ```bash
 npx skills add ryannel/skills --skill <skill-name>
@@ -18,29 +23,22 @@ npx skills add ryannel/skills --skill <skill-name>
 
 | Domain | What belongs in it |
 |---|---|
-| [`generative-media/`](generative-media/) | Image and video models, and the craft spanning them — model setup, prompting, LoRA training, production pipelines, GPU deployment |
-| [`orchestration/`](orchestration/) | Building software with AI agents: planning, building and reviewing work packages in Claude Code and Codex, and fan-out under one lead |
+| [`orchestration/`](orchestration/) | Building software with AI agents: a lead, planners, builders and reviewers, and the script that runs them |
 
-Standalone skills that belong to no domain sit directly under `skills/`, such as
-[`skill-creator/`](skill-creator/), which creates and tests skills of any kind, and
-[`prompting-agents/`](prompting-agents/), which writes the prompts, goals, steers, briefs and instruction files
-one agent hands another.
+The standalone skills are [`prompting-agents/`](prompting-agents/), [`skill-creator/`](skill-creator/),
+[`domain-language/`](domain-language/), [`agent-relay/`](agent-relay/) and [`dogfood-ui/`](dogfood-ui/).
 
-## Adding a new domain
+## Adding a domain
 
 1. Create `skills/<domain>/` and put the skill folders inside it.
-2. Add a plugin entry to [`../.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json)
-   naming that domain's skills. The plugin name becomes the heading users see when they
-   browse this repo with `npx skills add ryannel/skills --list`, so name it for the
-   domain, not the repo.
-3. Register each skill in the freshness protocol so it does not silently rot.
+2. Add a plugin entry to [`../.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) that names the
+   domain's skills. The plugin's name is the heading people see when they browse this repository with
+   `npx skills add ryannel/skills --list`, so name it for the domain.
+3. Register each skill with `/skill-freshness register <name>`, so its facts get checked on a schedule.
 
-**Keep cross-skill links relative and within a domain.** Every link in this repo is
-`../sibling/` or `../../sibling/reference.md`, which is what made the domains
-introducible without rewriting anything. A link that reaches across domains is a sign
-the two skills belong in the same one.
+Keep links between skills relative and inside one domain, as `../sibling/` or `../../sibling/reference.md`.
+Installing a skill flattens the domain folder away, so a relative link between siblings still resolves once both are
+installed. A link that reaches into another domain usually means the two skills belong in the same one.
 
-**A domain earns its own authoring spec.** `generative-media` has one — the shared
-research protocol, section anatomy and provenance discipline that makes its skills
-read as a suite. A new domain should get its own rather than borrowing that one, which
-is shaped around model ecosystems specifically.
+Give a new domain its own authoring spec, as orchestration has in `.agents/skills/orchestration-skill/`. A spec is
+shaped around one kind of skill, and borrowing another domain's would steer the writing wrong.

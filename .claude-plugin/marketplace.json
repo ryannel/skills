@@ -5,48 +5,10 @@
     "email": "rnel66@gmail.com"
   },
   "metadata": {
-    "description": "Agent skills organised by domain — deeply researched, provenance-tracked, and kept current against fast-moving ecosystems",
+    "description": "Agent skills for building software with AI agents: orchestration, prompting, skill authoring, glossaries, UI dogfooding and driving other agents' CLIs",
     "version": "3.3.0"
   },
   "plugins": [
-    {
-      "name": "generative-media-skills",
-      "description": "Pick a generative-media model, then run it well. A cross-suite atlas ranks image and video models by job and settles model choice with a licence-first elimination ladder, then routes the goal through the skills it needs — alongside authoritative ComfyUI, diffusers and API guides for each model: image (FLUX.2, Ideogram 4, Z-Image, Qwen-Image, SDXL, Krea 2, Anima) and video (Wan 2.2, MiniMax H3, LTX-2.5, SCAIL-2) — spanning setup, prompting across tag and natural-language conditioning classes, ControlNet and motion/camera control, native audio-video generation, multishot single-generation cuts, face identity, character consistency across frames and shots, in-video character replacement, LoRA training and evaluation, the image-to-video handoff, licence and territory pitfalls, multi-stage and mixed-model production pipelines, GPU deployment on RunPod, and failure modes",
-      "source": "./",
-      "strict": false,
-      "version": "1.6.0",
-      "category": "creative",
-      "keywords": [
-        "image-generation",
-        "video-generation",
-        "comfyui",
-        "lora",
-        "diffusion",
-        "runpod",
-        "anime",
-        "character-consistency",
-        "model-selection",
-        "skill-routing"
-      ],
-      "skills": [
-        "./skills/generative-media/generative-media-atlas",
-        "./skills/generative-media/flux-2",
-        "./skills/generative-media/ideogram-4",
-        "./skills/generative-media/z-image",
-        "./skills/generative-media/qwen-image",
-        "./skills/generative-media/sdxl",
-        "./skills/generative-media/krea-2",
-        "./skills/generative-media/anima",
-        "./skills/generative-media/wan-2-2",
-        "./skills/generative-media/minimax-h3",
-        "./skills/generative-media/ltx-2-5",
-        "./skills/generative-media/scail-2",
-        "./skills/generative-media/character-lora-training",
-        "./skills/generative-media/comfyui-on-runpod",
-        "./skills/generative-media/image-production-workflows"
-      ],
-      "license": "MIT"
-    },
     {
       "name": "orchestrate",
       "description": "Build software with AI agents in Claude Code, Codex, Antigravity or another host. The lead talks with you to find out what you want and agrees the project's terms, a planner writes work packages with done-when files, builders prove them, and new reviewers judge them. /lead keeps builders busy, up to the most you set, routes each one to the host with quota to spare, tracks banked resets, and accepts no work it can't verify.",

@@ -2,10 +2,10 @@
 name: skill-freshness
 description: >
   Repo-internal authoring machinery for github.com/ryannel/skills; it depends on that repo's layout and will not work elsewhere. Run the freshness protocol for the published skills in this repo — detect whether the facts in
-  skills/generative-media/* have drifted from reality, on a per-skill cadence driven by central
+  skills/* have drifted from reality, on a per-skill cadence driven by central
   state in freshness.json. Use this whenever the user wants to check, validate, audit, or refresh
   the skills' currency — "are the skills up to date?", "run a freshness check", "check if anything
-  changed for ideogram", "has Z-Image-Edit shipped yet?", "what's due for a check?" — and also to
+  changed for prompting-agents", "has a new Codex model shipped?", "what's due for a check?" — and also to
   apply fixes for previously detected drift ("fix the stale findings") or to register a newly
   published skill into the freshness state. It is state-driven (fast-moving skills are checked
   daily, frozen ones monthly), context-cheap (one subagent per due skill reports back a bounded
@@ -120,12 +120,12 @@ Work from `open_findings` in `freshness.json` — no re-research; the evidence w
 
 1. List open findings; if `fix <skill-name>`, filter to it.
 2. **Minor findings** (date stamps, prices, aged framing, version pins): apply directly with one subagent per affected skill — give it the findings (with `fix_hint` and evidence) and have it make the edits in house style, reporting back a one-line summary per edit. Keep the two-bar confidence discipline: a fact verified from an official source today may upgrade tier; keep `[community]`/`[flagged]` attribution where the source class hasn't changed.
-3. **Major findings** (a release landed, a licence verdict changed, new tooling exists): these need real research and authoring, not a patch. Stage them: create/append `workbench/<skill-name>/freshness-findings.md` with the finding details, and tell the user to run a proper update pass with the `media-model-skill` conventions. Only fix inline if the user explicitly says so.
+3. **Major findings** (a release landed, a licence verdict changed, new tooling exists): these need real research and authoring, not a patch. Stage them: create/append `workbench/<skill-name>/freshness-findings.md` with the finding details, and tell the user to run a proper update pass with skill-creator, and with the domain's authoring spec when it has one. Only fix inline if the user explicitly says so.
 4. Mark repaired findings: move from `open_findings` to a `resolved` list on the skill entry (keep `id`, add `resolved` date and one-line resolution). Re-promote consideration: a skill that just absorbed a major update is usually `hot` for the following week.
 
 ## Registering a new skill (`register <name>`)
 
-When a new skill is published under `skills/generative-media/<name>/`:
+When a new skill is published under `skills/<name>/` or `skills/<domain>/<name>/`:
 
 1. One subagent reads the new skill and extracts its watchlist — search the files for `as of`, `not yet released`, `announced`, `contested`, `[flagged]`, prices, version pins, single-maintainer dependencies. Have it propose `tier` + `why_tier` from the model's release date and ecosystem velocity (released < 1 month ago → `hot`; active ecosystem → `active`; frozen/mature → `stable`).
 2. Add the entry to `freshness.json` with `last_checked` = the authoring date (authoring counts as a full verification), `quiet_streak` 0, empty `open_findings`.

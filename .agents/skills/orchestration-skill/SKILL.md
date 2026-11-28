@@ -1,6 +1,6 @@
 ---
 name: orchestration-skill
-description: Sets the rules for writing the orchestrate skills in skills/orchestration and agent_loop.py. Use when adding or changing lead, planner, builder or reviewer, or the script and its prompts. Not for the generative-media domain (media-model-skill).
+description: Sets the rules for writing the orchestrate skills in skills/orchestration and agent_loop.py. Use when adding or changing lead, planner, builder or reviewer, or the script and its prompts.
 metadata:
   internal: true
 ---
