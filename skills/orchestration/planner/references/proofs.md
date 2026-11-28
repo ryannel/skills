@@ -20,8 +20,8 @@ list under Project guidance, in the same shape.
 |---|---|---|---|
 | Benchmark tripwire | `check` | What to measure, and a threshold from the vision and scope document or a recorded baseline; see [what a proof costs](#what-a-proof-costs) for a number the user gave | Someone made the number up. It ran on a busy or different machine |
 | Visual quality | `inspect` | One quality, and the views that show it | It is one flattering shot, or screenshots from a different build |
-| 2D image | `inspect` | The parts of the image, each seen whole, cropped at full resolution, and at the size it is shown | It was judged only as a thumbnail, or in one condition |
-| 3D asset | `inspect` | The parts of the model, each seen from several angles and distances, in its real lighting | It is one hero angle, or the turntable never shows the underside |
+| 2D image | `inspect` | The image as a whole at the size it is shown, and its parts cropped at full resolution | It was judged only as a thumbnail, only in parts, or in one condition |
+| 3D asset | `inspect` | The model in its real lighting at the distance end users see it, and its parts from several angles | It is one hero angle, only close-ups, or the turntable never shows the underside |
 | Motion or behaviour | `inspect` | What moves (physics, animation, simulation), and a scenario that shows it, as a sequence of frames | It is one still, or a slowed-down or close-up recording |
 | User journey | `inspect` | The steps and their states: empty, loading, error and resize for a screen; bad arguments, piped input and exit codes for a command-line tool | Only the easy path was tried |
 | Options to choose from | `inspect`; the pick in the work package after it carries `needs` with the type `human_feedback` | A few options for one representative piece, different in kind, for the user to pick from | The options are one idea in three colours |
@@ -82,11 +82,15 @@ or a denied permission. Have the check record that state and pass either way, un
 
 ## How to inspect
 
-This applies to a builder checking its own work before it ends with `DONE`, and to a reviewer. An `inspect` item is a
-checklist the planner wrote from the work package's reference. Answer each line in the views and conditions it names
-(the table under [kinds to start from](#kinds-to-start-from) gives them for each kind), with crops at full resolution
-rather than a scaled-down copy, the edge conditions the settings list for the target, and the reference open beside
-the work rather than your memory of it.
+This applies to a builder checking its own work before it ends with `DONE`, and to a reviewer. An inspection asks
+whether end users, meeting the work where they really will, would take it for what the reference shows: a waterfall
+that reads as a waterfall, a scene that reads as a game. The checklist the planner wrote from the reference names
+qualities that tell, so a failure can say what is wrong, but a piece can pass every line and still not read as the
+thing as a whole. So look at the whole first, as end users see it, beside the reference, and say in a sentence
+whether it reads as the reference and, if not, what gives it away. Then answer each line in the views and conditions
+it names (the table under [kinds to start from](#kinds-to-start-from) gives them for each kind), with crops at full
+resolution rather than a scaled-down copy, the edge conditions the settings list for the target, and the reference
+open beside the work rather than your memory of it.
 
 What you can perceive depends on your tools. Record anything that moves as a sequence of frames, because most agents
 can't watch live video. Prove what you can't perceive with a measurement.
@@ -145,9 +149,9 @@ match, so the work is held to those and not to a reference's accidents, such as 
 
 A builder working on an item judged by taste gets an opinion from an agent that has seen none of the work, when the
 host can start one: a subagent given only the item with its checklist, the quality bar, the references and new
-screenshots. The builder fixes what it finds, and asks again while the opinion keeps finding things that matter. Two
-or three attempts is usual. Every attempt costs a fresh look at all the screenshots, so stop at the first one that
-finds nothing you would change.
+screenshots, and asked first whether the work reads as the reference. The builder fixes what it finds, and asks again
+while the opinion keeps finding things that matter. Two or three attempts is usual. Every attempt costs a fresh look
+at all the screenshots, so stop at the first one that finds nothing you would change.
 
 Commit each attempt, and keep the best one, which isn't always the last, because quality can peak in the middle.
 Options the user hasn't chosen from yet get one attempt at most, because most of them will be turned down.

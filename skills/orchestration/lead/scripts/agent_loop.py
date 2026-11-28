@@ -6410,7 +6410,7 @@ def new_command() -> None:
     COMMAND_STARTED[0] = time.time()
 
 
-VERSION = "3.3.0"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
+VERSION = "3.4.0"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
 
 
 def version_tuple(text: str) -> tuple[int, ...] | None:
@@ -6450,6 +6450,12 @@ def newer_install() -> str | None:
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.4.0": [
+        "Builders and reviewers now judge visual work as a whole before its checklist: seen as end users see it, "
+        "beside the reference, does it read as the thing? A no is a Must Fix that says what gives it away, whatever "
+        "the lines say, and planners write that question as the first line of each `inspect`. Existing items need no "
+        "new plan for it. If the project's settings carry a rule of their own to the same effect, it can stay or go.",
+    ],
     "3.3.0": [
         "`serve` shows the project in the user's browser: Now, the plan and program board, delivery, machinery and "
         "retro, refreshed as the project changes. Tell the user it exists; when they want it, start it in the "

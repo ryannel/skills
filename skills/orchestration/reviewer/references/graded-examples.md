@@ -68,4 +68,18 @@ lantern had clean, even bevels and a brighter palette. The look item got a Fail,
 answered no for those three props and the side-by-side screenshots linked. The budget and format items passed.
 
 Why it is here: an item judged by taste fails on named lines of its checklist, piece by piece, beside the reference,
-because a general impression gives the builder nothing to fix. Passing checks don't carry it either.
+so the builder knows what to fix. Passing checks don't carry it either.
+
+## Every line passes, the whole doesn't
+
+The work package: a waterfall for an open-world game, judged against falls in two named shipped games. Its checklist
+asked about the crest's shape, strands in the falling sheet, foam at the base and the frame time. The reviewer
+watched it in play at the distances a player sees it, beside the references, before reading the lines. It read as a
+sheet of glass with beads on strings: the rock showed straight through the water, the strands were even and thin,
+and nothing rose from the base. Each line, read alone, could pass. The reviewer failed the look with a finding that
+said what gave it away, linked the captures beside the references, and proposed a checklist line for the sheet's
+opacity.
+
+Why it is here: the checklist names some qualities that tell, not all of them, so work can pass every line and still
+not read as the thing. Seen whole, the miss is plain, and naming what gives it away gives the builder as much to fix
+as a failed line.

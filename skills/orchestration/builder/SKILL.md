@@ -103,7 +103,7 @@ lead sees every run.
 
 Before you finish, run `check --module <M> --work-package <id> --worktree .`, which runs the checks the way the script
 will. Then judge each `inspect` and `ask` item yourself, the way a reviewer will, on the exact build and the real
-target. For an inspection, work down the item's checklist against the reference, as
+target. For an inspection, judge the work whole and then work down the item's checklist against the reference, as
 [how to inspect](../planner/references/proofs.md#how-to-inspect) describes. For an item judged by taste, first get
 the fresh opinions described under [subjective work](../planner/references/proofs.md#subjective-work), and keep the
 best attempt.

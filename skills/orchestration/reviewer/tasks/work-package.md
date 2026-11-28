@@ -15,11 +15,12 @@ worked before, breaks the design or an interface (what one module provides to th
 security hole, or shows the work was faked. Judge each of these on the inputs the vision and scope document and the
 design cover: a crash on ordinary input is a Must Fix though no item names that input, while a fault that only an
 input outside the agreed range can reach, such as a number thousands of digits long or an unusual spelling of an
-ordinary one, is a Suggestion. A defect of taste that no checklist line names is a Suggestion too, with a proposed
-checklist line, because work judged against a reference fails only on what the planner wrote down. A defect that a
-later work package's item already covers, such as error handling the plan puts in WP2, is a Suggestion in an earlier
-work package's review, because the plan chose when that work is done. A Must Fix in an item fails that item. A Must
-Fix outside the items fails the work package too, and the review proposes an item that would have caught it.
+ordinary one, is a Suggestion. Work that doesn't read as its reference when seen whole breaks the quality bar, so it
+is a Must Fix whatever the lines say, and the finding names what gives it away. A smaller defect of taste that no
+line names is a Suggestion with a proposed line, so that reviewers don't hold the work to tastes of their own. A
+defect that a later work package's item already covers, such as error handling the plan puts in WP2, is a Suggestion
+in an earlier work package's review, because the plan chose when that work is done. A Must Fix in an item fails that
+item. A Must Fix outside the items fails the work package too, and the review proposes an item to catch it.
 
 Judge an item that lists what it covers, such as the behaviours a test suite must test, on that list. Hold an
 open-ended one, such as a lint that must catch "any violation" or a suite that must fail "when any behaviour is
@@ -38,10 +39,10 @@ Give each item a `verdict`: `pass`, `fail`, or `could_not_judge`. An item passes
 
 - For a `check`, read the command and judge whether it tests what the item says, because a check a fake would pass
   proves nothing.
-- For an `inspect`, work down the item's checklist, in the views, conditions and moments it names, side by side with
-  the reference in the work package's `quality_bar` and any reference sets the settings' `References:` line points to.
-  [How to inspect](../../planner/references/proofs.md#how-to-inspect) says how. Answer each line yes or no in the
-  review, so a failure names the line it failed.
+- For an `inspect`, judge the work whole, then work down the item's checklist, in the views, conditions and moments
+  it names, side by side with the reference in the work package's `quality_bar` and any reference sets the settings'
+  `References:` line points to. [How to inspect](../../planner/references/proofs.md#how-to-inspect) says how. Answer
+  each line yes or no in the review, so a failure names the line it failed.
 - For an `ask`, read the code the question is about, on both sides of an interface when it asks about one, and
   answer it.
 - For an item that needs user feedback (its `needs` type is `human_feedback`), the user's reply is the judgement.

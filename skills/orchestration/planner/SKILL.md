@@ -106,7 +106,9 @@ the line if it is missing.
 
 The `inspect` text is a checklist for the reviewer. Say what to look at, meaning the views, conditions and moments,
 then list what the reference shows that the work must match, each a yes or no, such as "shadows soften with distance
-from the caster, as in the reference".
+from the caster, as in the reference". The lines are there so a failure can name what is wrong, not to define the
+look by its parts, because a piece can pass every line and still not read as the thing. So the first line asks of the
+whole: seen as end users see it, does it read as the reference?
 
 When the look is the product, such as a game's art style, the user chooses it from a few options before builders put
 work into one direction. [Subjective work](references/proofs.md#subjective-work) says how to plan those two
