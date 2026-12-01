@@ -14,7 +14,10 @@ own words on ordinary inputs the design's examples leave out. A design that read
 words, without listing that as an assumption for the user, has a gap.
 
 For each item in the done-when file, ask whether you could really judge it when its work package ends, with only the
-work packages before it built, and whether a convincing fake would pass it. For an `inspect`, check that its reference
+work packages before it built, and whether a convincing fake would pass it. Ask too whether any work could meet it
+where it will be measured: whether the view can contain what it asks to see, the budget leaves room for it, the
+machine can give the measurement while other builders share it, and whoever is named to judge it can perceive it.
+An item no work can pass costs a review loop before anyone notices. For an `inspect`, check that its reference
 matches what the user asked for, at the level they asked for, and that each checklist line comes from what the
 reference shows. A work package of options for the user to choose from is the exception: its bar is the minimum
 requirements and being different in kind, because the user will turn most of them down. For an `ask`, check that it is

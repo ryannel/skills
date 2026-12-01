@@ -22,7 +22,7 @@ RELAY = SCRIPTS / "relay.py"
 FIXTURES = HERE / "fixtures"
 sys.path.insert(0, str(SCRIPTS))
 
-from relay import antigravity, claude, codex, hosts, models  # noqa: E402
+from relay import antigravity, claude, codex, hosts, models, quota  # noqa: E402
 
 CLAUDE_STREAM = "\n".join(json.dumps(e) for e in [
     {"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-opus-5-5"},
@@ -304,6 +304,50 @@ class Catalogue(Base):
         m = {"price": {"input": 2.0}, "price_changes": [{"from": "2026-12-01", "input": 4.0}]}
         self.assertEqual(models.price_now(m, "2026-11-30")["input"], 2.0)
         self.assertEqual(models.price_now(m, "2026-12-01")["input"], 4.0)
+
+
+class Quota(unittest.TestCase):
+    def setUp(self):
+        state = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(unittest.mock.patch.object(quota, "STATE_DIR", Path(state)))
+
+    def test_included_allowance_event_updates_the_fable_window(self):
+        now = time.time()
+        reset = now + 3600
+        quota.record(quota.claude_control_reading({"rate_limits": {
+            "seven_day": {"utilization": 65, "resets_at": reset},
+            "model_scoped": [{"display_name": "Fable", "utilization": 81, "resets_at": reset - 60}]}}, now - 60))
+        for info in ({"unifiedWindows": {"seven_day_overage_included": {"utilization": 1.0, "resetsAt": reset}}},
+                     {"rateLimitType": "seven_day_overage_included", "utilization": 1.0, "resetsAt": reset}):
+            with self.subTest(info=info):
+                view = quota.summary(quota.note_claude_event({"rate_limit_info": info}, now), now)
+                self.assertEqual([(w["name"], w["warning"]) for w in view["windows"] if w["warning"]],
+                                 [("seven_day:fable", "exhausted")])
+                self.assertFalse(quota.loss_score(view, "claude-fable-5-2")[2])
+                self.assertTrue(quota.loss_score(view, "claude-opus-5-5")[2])
+
+    def test_existing_cache_uses_the_most_recent_fable_observation(self):
+        now = time.time()
+        windows = [{"name": "seven_day:fable", "model": "fable", "used_pct": 81, "observed_at": now - 60},
+                   {"name": "seven_day:overage_included", "model": "overage_included", "used_pct": 100}]
+        quota.record({"host": "claude", "read_at": now, "windows": windows})
+        quota.record({"host": "claude", "read_at": now + 60,
+                      "windows": [{**windows[0], "used_pct": 0, "observed_at": now + 60},
+                                  {**windows[1], "observed_at": now}]})
+        quota.record({"host": "claude", "read_at": now + 120, "source": "rate_limit_event",
+                      "windows": [{"name": "seven_day_overage_included", "used_pct": 99},
+                                  {"name": "seven_day:fable", "used_pct": 95}]})
+        self.assertEqual([r["windows"][0]["used_pct"] for r in quota.readings("claude")], [100, 0, 99])
+        self.assertEqual([w["name"] for w in quota.latest("claude")["windows"]], ["seven_day:fable"])
+
+    def test_burn_rate_uses_both_claude_reset_stamps_and_sliding_empty_windows(self):
+        now = time.time()
+        reset = now + 5 * 3600
+        for host, delta, before, after in (("claude", 60, 65, 75), ("antigravity", 2400, 0, 0)):
+            for stamp, used, end in ((now - 2400, before, reset - delta), (now, after, reset)):
+                quota.record({"host": host, "read_at": stamp,
+                              "windows": [{"name": "five_hour", "used_pct": used, "resets_at": end}]})
+            self.assertEqual(quota.burn_rate(host, "five_hour", reset, now), (after - before) * 1.5)
 
 
 class NeverRedeems(unittest.TestCase):

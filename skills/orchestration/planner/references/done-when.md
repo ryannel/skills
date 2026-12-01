@@ -158,7 +158,13 @@ The planner writes the fields that say what a work package asks for:
   - `access`: the user has to approve a permission or a prompt, such as Computer Use for an app, so the builder can
     finish it only in a visible session with the user at the machine.
   - `hardware`: a device has to be connected, such as an iPhone.
-- `alone` is optional, `true` for a work package measured with no other agent working, such as precise timings.
+- `alone` is optional, `true` when the proof depends on measurements taken with the machine quiet, such as precise
+  timings. The builder builds alongside everyone else and quiets the machine only while it measures, and every other
+  agent waits meanwhile, so say in the items which measurements belong together and keep them short.
+- `park_reason` goes with `"status": "parked"`, for a work package that should wait until someone decides to take
+  it up again, such as a look whose approach has been ruled out for now. The script skips parked work when it picks
+  what to build, so the reason says what would justify picking it up. Setting `status` back to `not_started`
+  reopens it.
 
 Once approved, those fields are fixed: only a planner that `plan` started, or the user through `human scope`,
 changes them, because a builder who could edit them could pass anything.
@@ -174,4 +180,5 @@ Each field of the done-when file has one owner, and the script refuses a change 
 - The script sets every other status, the review counts, `review` and the `blocked` field, and keeps the record file
   beside the done-when file. A work package is Done only when the record file says so.
 
-A planner leaves the counts, `findings` and the record file alone, and changes `status` only on a work package it adds.
+A planner leaves the counts, `findings` and the record file alone, and changes `status` only on a work package it adds,
+or to park or reopen one.

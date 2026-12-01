@@ -373,8 +373,9 @@ file. Waiting and Blocked each carry a reason, written after a colon, such as "B
 | Not Started | No builder has worked on it yet | `not_started`; `ready` prints `can_start` when nothing stops it starting |
 | In Progress | A builder is working on it | `in_progress`, or `in_progress_elsewhere` when another lead started it; the mark other leads see is the git ref `refs/orchestrate/claims/<MODULE>/<work-package-id>` |
 | Ready for Review | The builder says it is finished, the script's checks passed on the merged work, and no reviewer has judged it yet. Only the script sets it | `ready_for_review` |
-| Waiting | It isn't stuck. The next step is already lined up, and happens without anyone stepping in | `waiting`, in the script's output, with its `reason` |
+| Waiting | The next step is lined up, or the lead is holding the work on purpose | `waiting`, in the script's output, with its `reason` |
 | Blocked | It can't move until someone steps in | `blocked`, with the work package's `blocked` field giving `reason`, `items` and `what` |
+| Parked (proposed) | A planner has put the work package aside for the reason it recorded. The build queue skips it | `parked`, with `park_reason` |
 | Done | Every check and review has passed | `done`, in the done-when file and in the record file |
 
 The reasons a work package is Waiting:
@@ -384,6 +385,7 @@ The reasons a work package is Waiting:
 | On Dependency | It can't start until a work package in another module is Done, whether or not that module has planned it yet | `on_dependency` |
 | For Planning | Every planned work package of the module is Done, and the plan names more with no items yet, so a planner writes the next stretch | `for_planning`, with `later` |
 | For Diagnosis | It keeps failing review, or a review found something only a planner can settle, so a planner finds out why | `for_diagnosis`, with the `cause` |
+| Held on Purpose | A recorded hold keeps it out of the builder queue | `held_on_purpose`, with `holds` |
 
 The reasons a work package is Blocked:
 
@@ -392,11 +394,12 @@ The reasons a work package is Blocked:
 | Needs User Feedback | An item needs the user's judgement | `needs_human_feedback` |
 | Needs Access | The builder couldn't get a permission or an approval prompt, or couldn't reach the product | `needs_access` |
 | Needs Hardware | A device wasn't connected | `needs_hardware` |
+| Needs Quiet (proposed) | A saved block for a timing or capture that needs a quiet window before its proof can pass | `needs_quiet` |
 | Needs Context | The builder is missing a fact, which the lead supplies | `needs_context`, from the builder's `NEEDS_CONTEXT` ending |
 | Needs Dependency | It needs something another module owns that no plan provides yet | `needs_dependency` |
 | Too Many Failed Reviews | It kept failing review after its Diagnosis, or the planner found that the decision is the user's | `too_many_failed_reviews` |
 
-Avoid: claimed, parked, attended, Waiting on Dependency, For Replan, Awaiting Replan, Awaiting Diagnosis, Needs User
+Avoid: claimed, attended, Waiting on Dependency, For Replan, Awaiting Replan, Awaiting Diagnosis, Needs User
 Feedback as a status of its own (in prose)
 
 A design has statuses of its own:
@@ -512,6 +515,51 @@ even when nothing has gone wrong.
 Stored as: the `Lead check-in` line of the project settings, such as `3h`
 Proposed: by Claude, 2026-11-18. Not yet agreed by the user.
 
+**Open ask**
+A question the lead has recorded for the user and that still needs their answer.
+Stored as: `human ask`, `human answer`, `human dismiss`, `open_asks`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Standing consent**
+The user's permission for a named action within a named scope, with their words.
+Stored as: `human consent`, `human withdraw`, `consents`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Quiet window**
+Time set aside to drain other work in the repository and run a measurement command alone.
+Stored as: `lock quiet`, `quiet_window`. A work package's `alone` field calls for quiet measurements in its proof.
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Build output**
+Files a build tool can regenerate and can share between checkouts of a module.
+Stored as: `Build output:`, `ORCHESTRATE_BUILD_OUTPUT`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Done evidence retention**
+How long the working folder keeps evidence from a Done work package before applying the user's standing consent.
+Stored as: `Done evidence retention:`, `human consent --kind cleanup --scope "done-work-package-evidence 168h"`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Display wake and access check**
+Project commands that wake the display and test whether the operations needed for proof are available.
+Stored as: `Display wake:`, `Access check:`, `access_probe`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Held on purpose**
+Work the lead holds out of the builder queue for a recorded reason.
+Stored as: `human hold`, `human unhold`, `held_on_purpose`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Design approval by the round limit**
+The script's approval of the planner's revision after the last design review the limit allows.
+Stored as: `review_limit`, `unreviewed_revision`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
+**Script fault**
+A fault in the orchestration script the lead records with what happened and which version ran.
+Stored as: `defect`
+Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
+
 **Warning sign**
 Something in the script's records that usually means delivery has slowed, such as a builder that has stopped making
 progress.
@@ -586,7 +634,7 @@ Proposed: by Claude, 2026-11-12. Not yet agreed by the user.
 **Agents table**
 The `## Agents` section of the project settings: a row for each kind of agent (Planner, Builder, Reviewer, Design
 reviewer), a column for each host the project may use, and in each cell the model and effort that kind of agent runs
-on that host. A blank cell, or `-`, keeps that kind of agent off that host.
+on that host. A blank cell, or `-`, keeps that kind of agent off that host. A cell can be marked `backup`.
 Avoid: model matrix, role table
 Stored as: `agents_table` in `settings --json`; `--set 'Agents <Role> <Host>'`
 Proposed: by Claude, 2026-11-26. Not yet agreed by the user.
@@ -598,6 +646,21 @@ has quota.
 Avoid: scheduling, load balancing
 Stored as: `route` in the script; the `routed` field of a result
 Proposed: by Claude, 2026-11-26. Not yet agreed by the user.
+
+**Backup host**
+A host used for a kind of agent when none of its primary hosts can take the work.
+Stored as: `backup` at the end of an Agents table cell
+Proposed: 2026-12-01.
+
+**Host pin**
+An explicit host choice on a planner or builder launch. Routing can move the launch if the host becomes unavailable.
+Stored as: `--host H --why TEXT` and `host_pins` in `flow`
+Proposed: 2026-12-01.
+
+**Quota warning**
+A usage window is projected to run out before its reset, or has already run out.
+Stored as: `quota_warnings` in `flow`, `warnings` in `quota --json`
+Proposed: 2026-12-01.
 
 **Banked reset**
 A reset of a usage window that a host grants to be redeemed later, before it expires, such as Codex's "Full reset" or
@@ -630,10 +693,10 @@ there is one, says which of a result's causes it was.
 | `READY_FOR_REVIEW` | `run` | The builder finished, the script's checks passed on the merged work, and the work package is Ready for Review. With `review: false` it needed no reviewer, so it is Done |
 | `NEEDS_REVIEW` | `run` | The module's next work package is already Ready for Review and needs its review |
 | `DESIGN_NOT_APPROVED` | `run` | The module's design is Design Ready for Review or Design Changes Requested |
-| `WAITING` | `run` | The work package is Waiting, with the reason in `reason` |
-| `BLOCKED` | `run`, `plan`, `review` | The work package is Blocked, the planner ended Blocked, or the reviewer couldn't reach the product (`reason` needs_access), which leaves the work package Ready for Review |
+| `WAITING` | `run` | `reason` says what holds the work. With `continue_run`, the builder yielded between turns so the run can pick up the current plan |
+| `BLOCKED` | `run`, `plan`, `review` | The work package is Blocked, the planner ended Blocked, or the reviewer reported an access problem, which leaves the work package Ready for Review |
 | `NEEDS_CONTEXT` | `run`, `plan` | The agent is missing a fact |
-| `IN_PROGRESS_ELSEWHERE` | `run` | Another lead or run is working on the module |
+| `IN_PROGRESS_ELSEWHERE` | `run` | Another lead or run is working on the module. With `message_queued`, the message waits for the named work package's next builder turn |
 | `FINISHED` | `run` | Every work package of the module is Done |
 | `CHECKS_FAILED` | `run` | The builder said it had finished, and the script's checks disagreed, more times in a row than the script allows |
 | `NO_PROGRESS_FOR_HOURS` | `run` | No new item passed and the builder made no commit for the hours given |
@@ -644,13 +707,14 @@ there is one, says which of a result's causes it was.
 | `SERVING` | `serve` | The live project page is ready, with its local URL and the server process ID |
 | `RUNNING` | `run`, `review`, `plan`, `unblock` | Only in a result file: the command that writes it hasn't finished |
 | `WRONG_MODEL_OR_EFFORT` | `run`, `review` | A turn ran on a model or effort other than the ones the command named |
-| `PAUSED` | `run`, `review`, `plan`, `pause` | `pause` or the user stopped it |
+| `PAUSED` | `run`, `review`, `plan`, `pause`, `rename` | A stop request ended the command |
 | `INVALID` | `run`, `review`, `plan` | A done-when file can't be read, or an agent changed what isn't its to change |
 | `REVIEWED` | `review` | The review was saved, with its verdict in `verdict` |
 | `PLANNED` | `plan` | The planner's files were checked and merged |
 | `KEPT` | `plan` | A planner asked to diagnose a work package kept the plan as it is and named who has to act |
 | `UNFINISHED` | `plan` | The planner's turn ended without one of its endings, so nothing was merged |
 | `PLAN_NOT_MERGED` | `plan` | The planner finished, but its files couldn't be merged, so they are set aside for another planner |
+| `DEFECT_RECORDED` | `defect` | A script fault was appended to the repository's local ledger |
 | `READY` | `ready` | What each module's next work package is waiting for, grouped |
 | `ESCALATION` | `next` | What the counts call for after a failed review, with the command |
 | `SETTINGS` | `settings` | The settings as the script reads them, with the loader checks |
@@ -658,16 +722,16 @@ there is one, says which of a result's causes it was.
 | `QUOTA_BANKED` | `quota --bank` | A banked reset the user told the lead about was recorded, for a host whose resets the script can't read |
 | `QUOTA_REDEEMED` | `quota --redeemed` | The user redeemed a banked reset they had told the lead about, and it was marked used |
 | `BUILDERS` | `builders` | The most builders, the working number, the limit between them, and the builders running |
-| `SAVED` | `settings --set` | A settings line was set on the main branch, with the user's words in its commit |
+| `SAVED` | `settings --set`, `human` | A settings change or a lead record was saved |
 | `MERGED`, `FAILED` | `merge` | The work was merged, or wasn't, with the reason in `detail` |
 | `ADOPTED` | `adopt` | Plan files left uncommitted or unmerged were committed and merged |
 | `MIGRATED` | `migrate` | The plans, the evidence or a worktree's commits were moved to the current layout and names |
 | `RENAMED` | `rename` | The milestone IDs in the plans were replaced with their new references |
-| `WOULD_REMOVE`, `REMOVED` | `cleanup` | What `cleanup` would remove, or, with `--yes`, what it removed |
-| `NOTHING` | `adopt`, `migrate`, `main-check`, `pause`, `thread`, `cleanup`, `settings --set` | There was nothing to do |
+| `WOULD_REMOVE`, `REMOVED` | `cleanup` | What `cleanup` would remove, or what it tried to remove with `--apply` or `--yes` |
+| `NOTHING` | `adopt`, `migrate`, `main-check`, `pause`, `thread`, `cleanup`, `settings --set`, `human` | There was nothing to do |
 | `STARTED`, `ALREADY_RUNNING` | `main-check` | A run on the main branch's tip started, or one was already in flight |
 | `MAIN_CHECKS` | `main-check` | The list of main-branch checks, each with its latest run and pass |
-| `RAN` | `main-check` | Only in a runner's log: one run of a main-branch check finished |
+| `pass`, `fail`, `unjudged` | `main-check` | The verdict in a main-branch check's runner log |
 | `REFUSED` | `adopt`, `main-check`, `migrate`, `plan`, `run`, `settings --set` | The command wouldn't act, with the reasons in `problems` |
 | `UNBLOCKED` | `unblock` | The work package is no longer Blocked |
 | `THREAD` | `thread status` | A Codex thread's goal, running turn and queue, and whether the script can stop its turn |
@@ -676,7 +740,7 @@ there is one, says which of a result's causes it was.
 | `DONE`, `RELEASED`, `FAILED` | `human` | The user's decision was saved, or a work package another lead started was taken out of In Progress, or it couldn't be saved |
 | `CHECK_IN` | `watch` | The lead check-in passed with no warning sign |
 | `WARNING_SIGNS` | `watch` | A warning sign appeared that the lead hasn't been told about |
-| `RUN_ENDED` | `watch` | A top-level `run`, `review` or `plan` ended, with its result in `results` |
+| `RUN_ENDED` | `watch` | A top-level `run`, `review` or `plan` ended with a result for the lead |
 | `BUILD_FINISHED`, `WAITING_FOR_USER` | `watch` | Every module is finished, or nothing can move without the user; the supervisor stops after this wake |
 | `SUPERVISOR_FAILED` | `watch` | The supervisor couldn't read the records three times running |
 | `SUPERVISOR`, `STOPPING`, `SUPERVISOR_STOPPED`, `WAKE_SENT`, `WAKE_FAILED` | `supervise` | Its status; asked to stop; stopped, with `reason`; a test wake reached the lead or didn't |

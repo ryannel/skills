@@ -125,9 +125,13 @@ another module's commit, leave the fix to whoever owns that commit, because a fi
 
 The settings list the project's resources, such as a simulator or the GPU, and your prompt names them and how to
 take a lock on one. Hold a lock only for the command that needs it, because every builder that needs the resource
-waits meanwhile. Before you take one for a run that needs the user or the screen, check that the user is there and
-the screen is unlocked. A busy resource is normal: do other work while you wait, and end with `BLOCKED` only if the
+waits meanwhile. Before you take one for a run that needs the user or the screen, make sure that run can work now,
+with the checks your prompt names where it names some, so nobody waits on a run that was never going to start. A busy resource is normal: do other work while you wait, and end with `BLOCKED` only if the
 holder seems stuck, naming the process.
+
+When a proof needs the machine to itself, such as a timing pair or a capture that other work would disturb, build
+and fix alongside everyone else, and quiet the machine only for the measurement, with `lock quiet` in the foreground.
+Every other agent waits while it runs, so wrap the measuring commands and nothing else.
 
 Start a command that may outlast your turn, such as a long capture or a full test run, with `background`, and `wait`
 for it.

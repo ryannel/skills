@@ -1,4 +1,4 @@
-{task}
+{task}{active}
 
 Use the planner skill ({skill}), which holds what every planner task shares. This task is {kind_name}, and its instructions follow.
 

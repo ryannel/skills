@@ -20,6 +20,8 @@ About this session:
 - This project's exclusive resources are: gpu: timing runs and captures. Wrap a command that uses one in `lock <name> -- <command>`, which waits its turn while another run holds it.
 - WP2.2 (does the tile animation read as smooth) needs user feedback: someone has to look at the result and judge it. Do every other item first and save the evidence for the user to look at, then end with `BLOCKED needs_human_feedback: <the question for the user>`.
 - WP2.3 (an iPhone connected over USB) needs hardware: someone has to connect a device, and nobody can in this session. Do every other item, then end with `BLOCKED needs_hardware: <what is needed>`.
+- Before reporting `BLOCKED needs_access`, wake the display with `./dev wake-display`, then check the required access with `./dev check-access`. If the result conflicts with what the user said about the machine, report both and describe which operation still fails.
+- If a timing pair or capture needs the machine to itself, run the script's `lock quiet -- COMMAND...` in the foreground. Wrap just the measurement commands so other work can continue while you build and fix.
 - The user's rule: never modify Broadsides.
 
 From the lead:

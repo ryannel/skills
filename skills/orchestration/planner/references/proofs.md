@@ -159,6 +159,18 @@ Options the user hasn't chosen from yet get one attempt at most, because most of
 This is the builder's own check, not the review. A failed review costs a whole builder run and counts towards sending
 the work package back to a planner, which is the wrong price for an ordinary attempt at polish.
 
+### When a look keeps failing
+
+A look that has failed its whole-look judgement twice is usually telling you about the approach, not the tuning:
+the candidates share a technique that doesn't produce what the reference shows, and a third built the same way
+tends to fail the same way. Before planning another, find out how shipped products that reach the reference achieve
+that look, from their talks, papers and breakdowns, and choose the approach from what you find. Say in the design
+which product it follows and why. A technique that shipped has already been shown to reach the bar within a real
+budget, while another round of the old approach costs a builder run, a review and often the user's attention.
+
+When several looks in a module fail in the same way, rethink them together, because a cause they share gets one
+answer, where planning them one at a time pays for the same discovery in each.
+
 ### What agents can't perceive goes to the user
 
 No current agent can hear a sound or feel how a game plays. Mark those items as needing user feedback when you

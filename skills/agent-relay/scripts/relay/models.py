@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from . import claude
 from .hosts import HOSTS
 
 SHIPPED = Path(__file__).with_name("models.json")
@@ -71,3 +74,31 @@ def text(models: list[dict], checked: str | None) -> str:
                          f"{'. Retires ' + m['retires'] if m.get('retires') else ''}"
                          f"{' (your copy)' if m.get('from') == 'yours' else ''}")
     return "\n".join(lines)
+
+
+def cli_ids(host: str, exe: str, env: dict | None = None, rpc=None) -> set[str]:
+    """The local CLI's advertised IDs and aliases, without sending a model turn."""
+    if host == "codex":
+        ids = set()
+        cursor = None
+        while True:
+            page = rpc("model/list", {"includeHidden": True, "limit": 100, "cursor": cursor})
+            ids.update(row["model"] for row in page["data"] if row.get("model"))
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return ids
+    if host == "claude":
+        response = claude.control(exe, "initialize", env)
+        rows = (response or {}).get("models") or []
+        return {row[k] for row in rows for k in ("value", "resolvedModel") if row.get(k)}
+    if host == "antigravity":
+        reply = subprocess.run([exe, "models"], text=True, capture_output=True, stdin=subprocess.DEVNULL,
+                               env=env, timeout=20, check=True)
+        return agy_ids(reply.stdout)
+    return set()
+
+
+def agy_ids(listing: str) -> set[str]:
+    """IDs in the text from `agy models`."""
+    listing = re.sub(r"\x1b\[[0-9;]*m", "", listing)
+    return {match[1] for match in re.finditer(r"^([a-z0-9][a-z0-9.-]*)\t.+$", listing, re.MULTILINE)}

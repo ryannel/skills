@@ -562,9 +562,9 @@ class Profiles(Clean):
 
     def test_holistic_5_no_prompt_template_names_a_model_or_effort(self):
         values = dict(goal=agent_loop.GOAL_LINE, work_package="WP1", module="W", done="d", loop="l", skill="s", commit="c", glossary="g",
-                      review="r", task="t", evidence="e", captures="r-captures", answers="", changed="", module_dir="m", graded="gr",
+                      review="r", task="t", evidence="e", captures="r-captures", answers="", changed="", criteria="", module_dir="m", graded="gr",
                       lead="", feedback="", needs="", rules="", resources="", session="", handoff="h", earlier="", checks="", kind="", kind_name="", scope="",
-                      vision="b", architecture="a", plans="p")
+                      vision="b", architecture="a", plans="p", active="")
         for name in ("BUILD_TEMPLATE", "REVIEW_TEMPLATE", "DESIGN_REVIEW_TEMPLATE", "PLAN_TEMPLATE",
                      "FINDINGS_TEMPLATE"):
             template = getattr(agent_loop, name)
@@ -1495,7 +1495,7 @@ class Loops(Repo):
         self.assertEqual((seen[0]["check"], seen[0]["modules"]), ("test command", ["SKY"]))
         self.assertIn("no builder can merge", seen[0]["text"])
         look = agent_loop.watch_look(self.wt, agent_loop.profile(self.wt), {}, fetch=False)
-        self.assertNotIn("ready_waiting", look["since"])  # only SKY can merge, so ready work isn't idle
+        self.assertIn("ready_waiting", look["since"])  # other modules can build before the fix
         put(self.wt / "fix.txt", "a revert made by hand\n")
         self.commit_all()
         self.assertEqual(agent_loop.main_broken(self.wt), [], "a commit outside the plans may be the fix")
@@ -1512,17 +1512,11 @@ class Loops(Repo):
         self.assertEqual(agent_loop.commit_modules(self.wt, prof, "HEAD")[0], ["WATER"])
 
     def test_a_quiet_window_holds_other_work_back_until_it_ends(self):
-        prof = agent_loop.profile(self.wt)
-        agent_loop.quiet_wait(self.wt, prof, "WATER WP3")  # nothing else works, so the window starts at once
-        claim = agent_loop.read_json_file(agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE)
-        self.assertEqual((claim["pid"], claim["work_package"]), (os.getpid(), "WATER WP3"))
-        self.assertIsNone(agent_loop.quiet_claim(self.wt), "a process's own window doesn't hold it back")
-        agent_loop.quiet_release(self.wt)
         other = subprocess.Popen(["sleep", "30"])
         self.addCleanup(lambda: other.poll() is None and (other.kill(), other.wait()))
         agent_loop.write_atomically(agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE,
                                     {"pid": other.pid, "work_package": "SHIPS WP2"})
-        waited = threading.Thread(target=agent_loop.quiet_wait, args=(self.wt, prof), kwargs={"what": "review"})
+        waited = threading.Thread(target=agent_loop.quiet_wait, args=(self.wt,))
         with mock.patch.object(agent_loop, "SLOT_POLL_S", 0.05):
             waited.start()
             time.sleep(0.3)
@@ -1985,13 +1979,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -6264,6 +6258,12 @@ class DesignReReview(Repo):
         design = self.read_record()["design"]
         self.assertEqual((design["verdict"], design["by"], len(design["after"])), ("ok", "review_limit", 2))
         self.assertNotIn({"module": "WATER"}, self.ready()["design_not_approved"])
+        revision = design["unreviewed_revision"]
+        self.git("merge-base", "--is-ancestor", revision, planned["commit"])
+        revised_design = agent_loop.show(self.wt, revision, "docs/plans/WATER/DESIGN.md")
+        self.assertEqual(agent_loop.text_hash(revised_design), design["hash"])
+        approval = next(row["design_approval"] for row in self.ready()["can_start"] if row["module"] == "WATER")
+        self.assertEqual(approval["unreviewed_revision"], design["unreviewed_revision"])
 
     def test_only_design_changes_since_the_last_approval_count_towards_the_limit(self):
         rec = {"design_history": [{"verdict": "changes", "at": "1"}, {"verdict": "ok", "at": "2"},
@@ -7024,7 +7024,7 @@ class Recovery(Repo):
         again = self.run_loop()
         self.assertEqual(again["result"], "BLOCKED", again)
 
-    def test_a_builder_whose_code_conflicts_with_a_replanned_tip_is_started_to_rebase(self):
+    def test_a_builder_whose_items_changed_starts_fresh_and_keeps_unmerged_work(self):
         (self.wt / "src.txt").write_text("main\n")
         self.commit_all()
         builder = self.root / "builder"
@@ -7040,17 +7040,15 @@ class Recovery(Repo):
         doc["work_packages"][0]["items"][0]["statement"] = "WP1.1 works, re-planned"
         self.write_done(doc["work_packages"])
         self.commit_all()
-        os.environ.update(FAKE_PASS="0", FAKE_REPLY="DONE")
+        before = agent_loop.head_commit(builder)
         ran = self.run_loop(worktree=str(builder))
-        self.assertIn("src.txt", ran["caught_up"]["conflicts"], ran)
-        self.assertEqual(len(self.calls()), 1)
-        prompt = self.prompt(self.calls()[-1])
-        self.assertIn("conflicts with the main branch in src.txt", prompt)
-        self.assertIn("`git rebase origin/main`", prompt)
-        # the fake builder didn't rebase, so the run stops and its next starts the builder again
-        self.assertEqual(ran["result"], "INVALID", ran)
-        self.assertNotIn("unmerged_plans", ran)
-        self.assertIn(" run --module WATER ", ran["next"]["command"])
+        self.assertEqual(ran["result"], "READY_FOR_REVIEW", ran)
+        fresh = Path(ran["worktree"]["path"])
+        self.assertNotEqual(fresh, builder.resolve())
+        self.assertEqual(ran["worktree"]["previous_head"], before)
+        self.assertEqual(agent_loop.head_commit(builder), before)
+        self.assertEqual((builder / "src.txt").read_text(), "builder\n")
+        self.assertEqual((fresh / "src.txt").read_text(), "main again\n")
 
 
 class MainBranchCheckSettings(Clean):

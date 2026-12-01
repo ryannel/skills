@@ -180,8 +180,8 @@ def check_next(agent_loop, nxt: dict, given, step: bool, nested: bool = False) -
             problems.append(f"`by` is {nxt.get('by')!r}: every command is the lead's to run")
         if not isinstance(nxt.get("why"), str) or not nxt["why"].strip():
             problems.append("`why` is empty")
-        if decides not in (None, "human"):
-            problems.append(f"`decides` is {decides!r}; only the user decides, as `decides: human`")
+        if decides not in (None, "human", "lead"):
+            problems.append(f"`decides` is {decides!r}; expected `human` or `lead`")
         if (decides == "human") != bool(isinstance(nxt.get("ask"), str) and nxt["ask"].strip()):
             problems.append("`decides: human` comes without an `ask`" if decides == "human" else
                             "an `ask` comes without `decides: human`")

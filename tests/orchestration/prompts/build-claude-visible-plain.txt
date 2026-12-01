@@ -12,5 +12,6 @@ About this session:
 - This session is visible in the Claude app, so an approval prompt can appear in it if someone is there to answer it.
 - WP2.2 (does the tile animation read as smooth) needs user feedback: someone has to look at the result and judge it. Do every other item first and save the evidence for the user to look at, then end with `BLOCKED needs_human_feedback: <the question for the user>`.
 - WP2.3 (an iPhone connected over USB) needs hardware. Check the device is connected before other work. If it isn't, do the rest and end with `BLOCKED needs_hardware: <the device>`.
+- If a timing pair or capture needs the machine to itself, run the script's `lock quiet -- COMMAND...` in the foreground. Wrap just the measurement commands so other work can continue while you build and fix.
 
 When the work is merged and proved, end with DONE and the evidence. If you can't go on, write your handoff to .orchestrate/evidence/APPLE-TILE/WP2-handoff.md, in the working folder too, then end with `BLOCKED <reason>: <one sentence on what would unblock it>`, or with `NEEDS_CONTEXT: <the question>` when you are missing a fact or a choice, and the lead gets it answered. The skill lists the reasons.

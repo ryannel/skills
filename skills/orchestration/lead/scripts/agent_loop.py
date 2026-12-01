@@ -54,7 +54,8 @@ Results and exit status:
   happened; `next`, when present, is {command, argv, by, why}, the exact command to run next and who runs it,
   which is the lead for every command of this script, a `plan` that starts a planner included (`argv` is the same
   command as a list of words, and it names the newest installed copy of the script); `decides: human` on a `next` marks a decision only the user may make, with `ask` the question to put to
-  them in chat, and the script never runs that command itself; `changed` lists what changed in the script since
+  them in chat. `decides: lead` leaves a decision with the lead. The script runs neither kind of decision itself.
+  `changed` lists what changed in the script since
   the version this repository last ran, once; `wake`, on a lead's result, is there when nothing but the lead's own
   `watch` can wake it (start its `command` in the background) or a wake reached nobody (`missed`). `run --message` and `plan --task` can be given more than once; the
   texts are joined, so a lead adds its own words to a printed `next` by adding the flag again. A word in angle
@@ -158,11 +159,11 @@ CLAUDE = os.environ.get("ORCHESTRATE_CLAUDE") or shutil.which("claude") or "clau
 AGY = os.environ.get("ORCHESTRATE_AGY") or shutil.which("agy") or str(Path.home() / ".local/bin/agy")  # Antigravity's CLI
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
 REPORT_WORDS = ("DONE", "BLOCKED", "NEEDS_CONTEXT")
-STATUSES = {"not_started", "in_progress", "ready_for_review", "done", "blocked"}
+STATUSES = {"not_started", "in_progress", "ready_for_review", "done", "blocked", "parked"}
 BUILDER_RESULTS = {"open", "pass"}  # what a builder says about an item
 VERDICTS = {"", "pass", "fail", "could_not_judge"}
 # Why a work package is Blocked: the `reason` of its `blocked` object, {"reason", "items"?, "what"}.
-BLOCK_REASONS = ("needs_human_feedback", "needs_access", "needs_hardware", "needs_context", "needs_dependency",
+BLOCK_REASONS = ("needs_human_feedback", "needs_access", "needs_hardware", "needs_quiet", "needs_context", "needs_dependency",
                  "too_many_failed_reviews")
 # What an item needs that a builder can't do alone: its `needs` object, {"type", "what"}.
 NEEDS_TYPES = ("human_feedback", "access", "hardware")
@@ -248,6 +249,7 @@ def kind_args(kind: str | None) -> list[str]:
     return ["--kind", kind] if kind else []
 
 
+FAILOVER_WHY = "retry on an available host"
 TURN_TIMEOUT_HOURS = 2.0  # the --turn-timeout-hours a command gets when the lead names none
 
 
@@ -260,6 +262,8 @@ def plan_flags(a: argparse.Namespace, on: str | None = None) -> list[str]:
     one host's model doesn't run on another."""
     host = on or getattr(a, "host", None)
     out = [*kind_args(getattr(a, "kind", None)), *(["--host", host] if host else [])]
+    if host and (why := (FAILOVER_WHY if on else getattr(a, "why", None))):
+        out += ["--why", why]
     if getattr(a, "model", None) and not on:
         out += ["--model", a.model]
     if getattr(a, "effort", None):
@@ -307,7 +311,8 @@ PROFILE_FIELDS = {"plans": "docs/plans", "evidence": ".orchestrate/evidence", "t
                   "graded examples": "", "effort": "", "claude permissions": "auto", "default host": "",
                   "review host": "", "planner host": "", "exclusive resources": "", "setup command": "",
                   "lead check-in": "", "test command lock": "", "worktrees": "", "lead wake": "",
-                  "antigravity permissions": "auto"}
+                  "antigravity permissions": "auto", "display wake": "", "access check": "",
+                  "build output": "", "done evidence retention": ""}
 REQUIRED = {"test command": "the command that must pass before merging, or `none`",
             "merge": "push (standing permission to push) or local"}
 ONE_WORD = {"branch", "remote", "merge", "codex sandbox", "effort", "claude permissions", "default host",
@@ -429,16 +434,21 @@ def agents_table(text: str, hosts: set, problems: list) -> dict:
             raw = cell.replace(",", " ").strip()
             if raw.lower() in NO_CELL or PLACEHOLDER.search(raw):
                 continue
-            efforts = [t for t in raw.split() if t.lower() in EFFORTS]
-            models = [t for t in raw.split() if t.lower() not in EFFORTS]
+            words = raw.split()
+            backup = words[-1].lower() == "backup"
+            if backup:
+                words.pop()
+            efforts = [t for t in words if t.lower() in EFFORTS]
+            models = [t for t in words if t.lower() not in EFFORTS]
             if len(efforts) > 1 or len(models) != 1:
                 problems.append(f"Agents table: {parts[0]} on {host}: {raw!r} (want one model and an optional effort, "
-                                "such as 'gpt-6.2-sol medium')")
+                                "with 'backup' after them if needed, such as 'gpt-6.2-sol medium backup')")
                 continue
-            entry["hosts"][host] = {"model": models[0], "effort": efforts[0].lower() if efforts else None}
+            entry["hosts"][host] = {"model": models[0], "effort": efforts[0].lower() if efforts else None,
+                                    **({"backup": True} if backup else {})}
             allowed.append(host)
     if "design" not in out["allowed"] and "review" in out["allowed"]:
-        out["allowed"]["design"] = list(out["allowed"]["review"])  # a design review with no row uses the reviewer's
+        out["allowed"]["design"] = list(out["allowed"]["review"])
     return out
 
 
@@ -551,6 +561,14 @@ def profile(worktree: Path, strict: bool = False, missing_ok: bool = False, flat
     out["test_command"] = "" if (test or "none").lower() == "none" else test
     setup = out.pop("setup command")
     out["setup_command"] = "" if (setup or "none").lower() == "none" else setup
+    for label in ("display wake", "access check", "build output", "done evidence retention"):
+        value = out.pop(label)
+        out[label.replace(" ", "_")] = value if value and value.lower() != "none" else None
+    if retention := out["done_evidence_retention"]:
+        out["done_evidence_scope"] = f"done-work-package-evidence {retention}"
+        out["done_evidence_retention"] = duration_s(retention)
+        if out["done_evidence_retention"] is None:
+            problems.append(f"done evidence retention: {retention!r} (want a duration, such as 168h, or none)")
     out["effort"] = out["effort"] or DEFAULT_EFFORT
     out["models"] = dict(DEFAULT_MODELS)
     for m in re.finditer(r"^\s*[-*]\s*\*\*([\w.-]+) model:\*\*[ \t]*(.*)$", text, re.IGNORECASE | re.MULTILINE):
@@ -747,6 +765,8 @@ def codex_flags(prof: dict, role: str = "build") -> list[str]:
              "-c", f"sandbox_mode={prof['sandbox']}",
              # the agent's own shell commands see the role, as the script's environment already gives it headless
              "-c", f"shell_environment_policy.set.ORCHESTRATE_ROLE={json.dumps(role)}"]
+    if output := prof.get("host_build_output"):
+        flags += ["-c", f"shell_environment_policy.set.ORCHESTRATE_BUILD_OUTPUT={json.dumps(output)}"]
     if role in ("review", "plan"):
         flags += ["-c", "features.multi_agent=false"]  # the twin of Claude's --disallowedTools Agent
     if prof["sandbox"] == "workspace-write":
@@ -1083,6 +1103,8 @@ def module_worktree(worktree: Path, prof: dict, stem: str) -> tuple[Path, str | 
     given a checkout of the main branch builds in the module's own worktree, on build/<module>: the one already
     checked out on that branch, else a new one in the `Worktrees:` folder, which git is told to ignore, branched from
     the main branch's tip. Any other worktree is the lead's choice and is used as it is."""
+    if routed := routed_build_tree(worktree, stem):
+        return routed, "found"
     branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     if not prof.get("worktrees") or branch != prof["branch"]:
         return worktree, None
@@ -1099,6 +1121,9 @@ def module_worktree(worktree: Path, prof: dict, stem: str) -> tuple[Path, str | 
     except TipError as e:
         raise SystemExit(f"error: couldn't make a worktree for {stem}: {e}")
     has_branch = git(worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{name}").returncode == 0
+    # Git accepts an empty directory. A stale nonempty or registered folder is kept and a sibling is used.
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        folder = folder.with_name(f"{folder.name}-{uuid.uuid4().hex[:8]}")
     made = git(worktree, "worktree", "add", *([str(folder), name] if has_branch else ["-b", name, str(folder), ref]))
     if made.returncode != 0:
         raise SystemExit(f"error: couldn't make a worktree for {stem} at {folder}: "
@@ -1107,27 +1132,38 @@ def module_worktree(worktree: Path, prof: dict, stem: str) -> tuple[Path, str | 
 
 
 def finished_worktrees(worktree: Path, prof: dict, finished: list[str]) -> list[str]:
-    """Removes the worktree of each finished module that the script made (inside the `Worktrees:` folder), once it
-    is clean and the main branch holds its commits, and the branch with it; returns what it removed. Build output
-    takes disk the other builders need."""
-    if not prof.get("worktrees"):
+    """Removes clean, merged worktrees the script made for finished modules, and their branches."""
+    if not finished:
         return []
-    repo = Path(repository_of(git_common_dir(worktree)))
-    root = (repo / prof["worktrees"]).resolve()
+    root = (main_checkout(worktree) / prof["worktrees"]).resolve() if prof.get("worktrees") else None
     try:
         ref = tip(worktree, prof, fetch=False)
     except TipError:
         return []
     have, removed = worktrees_by_branch(worktree), []
     for stem in finished:
-        path = have.get(build_branch(stem))
-        if not path or root not in path.resolve().parents or path.resolve() == worktree.resolve():
+        canonical = build_branch(stem)
+        if not any(branch == canonical or branch.startswith(canonical + "-") for branch in have):
             continue
-        if git(path, "status", "--porcelain").stdout.strip() or not is_ancestor(path, "HEAD", ref):
-            continue
-        if git(worktree, "worktree", "remove", str(path)).returncode == 0:
-            git(worktree, "branch", "-d", build_branch(stem))
-            removed.append(str(path))
+        with file_lock(build_tree_lock(worktree, stem)):
+            if lock_held(loop_dir(worktree) / f"run-{stem.upper()}.lock"):
+                continue
+            routes = read_json_file(build_tree_routes(worktree, stem)) or {}
+            for branch, path in have.items():
+                fresh = re.fullmatch(rf"{re.escape(canonical)}-([0-9a-f]{{8}})", branch)
+                in_root = root is not None and root in path.resolve().parents
+                if not ((branch == canonical and in_root) or
+                        (fresh and str(path) in routes.get("sources", []) and
+                         path.name.endswith(f"-{stem.lower()}-{fresh[1]}"))):
+                    continue
+                if path.resolve() == worktree.resolve() or rebasing(path):
+                    continue
+                status = git(path, "status", "--porcelain")
+                if status.returncode or status.stdout.strip() or not is_ancestor(path, "HEAD", ref):
+                    continue
+                if git(worktree, "worktree", "remove", str(path)).returncode == 0:
+                    git(worktree, "branch", "-d", branch)
+                    removed.append(str(path))
     return removed
 
 
@@ -1138,8 +1174,143 @@ def sync_worktree(worktree: Path, prof: dict) -> None:
         ref = tip(worktree, prof)
     except TipError:
         return
-    if not git(worktree, "status", "--porcelain").stdout.strip() and is_ancestor(worktree, "HEAD", ref):
-        git(worktree, "merge", "--ff-only", "--quiet", ref)
+    fast_forward(worktree, ref)
+
+
+def fast_forward(worktree: Path, ref: str) -> bool:
+    if head_commit(worktree) == ref:
+        return True
+    if not is_ancestor(worktree, "HEAD", ref) or tracked_changes(worktree):
+        return False
+    return git(worktree, "merge", "--ff-only", "--quiet", ref).returncode == 0
+
+
+def tracked_changes(worktree: Path) -> bool:
+    status = git(worktree, "status", "--porcelain", "--untracked-files=no")
+    return bool(status.returncode or status.stdout.strip())
+
+
+def build_state_path(worktree: Path, stem: str) -> Path:
+    return Path(git(worktree, "rev-parse", "--absolute-git-dir").stdout.strip()) / "orchestrate" / f"{stem}.json"
+
+
+def build_tree_routes(worktree: Path, stem: str) -> Path:
+    return Path(git_common_dir(worktree)) / "orchestrate" / "build-trees" / f"{stem.upper()}.json"
+
+
+def build_tree_lock(worktree: Path, stem: str) -> Path:
+    folder = build_tree_routes(worktree, stem).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{stem.upper()}.lock"
+
+
+def routed_build_tree(worktree: Path, stem: str) -> Path | None:
+    routes = read_json_file(build_tree_routes(worktree, stem)) or {}
+    path = routes.get("current")
+    if path and (str(worktree) in routes.get("sources", []) or worktree == main_checkout(worktree)):
+        tree = Path(path)
+        if tree.is_dir() and git(tree, "rev-parse", "--show-toplevel").stdout.strip() == str(tree) and \
+                git_common_dir(tree) == git_common_dir(worktree):
+            return tree
+    return None
+
+
+def saved_worktree_note(mid: str, saved: list[dict]) -> str:
+    if not saved:
+        return ""
+    locations = []
+    for entry in saved:
+        description = f"{entry['branch'] or 'detached HEAD'}, {entry['head']}"
+        if entry["rebasing"]:
+            description += ", rebase in progress"
+            if entry.get("original_head"):
+                description += f", pre-rebase head {entry['original_head']}"
+        locations.append(f"- {entry['path']} ({description})")
+    listed = "\n".join(locations)
+    return (f"Earlier work on {mid} is in these worktrees:\n{listed}\n"
+            "Inspect their commits and local edits, then carry forward what the current items still need. "
+            "Keep proof for items whose definitions stayed the same and verify it against this checkout. "
+            "Leave the earlier worktrees in place so their original work stays recoverable.")
+
+
+def prepare_build_tree(worktree: Path, prof: dict, stem: str, mid: str, ref: str,
+                       authorised_hash: str, parked: set[str]) -> tuple[Path, str]:
+    """Use a clean tip for a different package or changed items when this tree contains unfinished work."""
+    state = read_json_file(build_state_path(worktree, stem)) or {}
+    previous = state.get("work_package")
+    rel = done_rel(prof, stem)
+
+    def matches(tree: Path) -> bool:
+        doc = read_json_file(tree / rel) or {}
+        return any(isinstance(m, dict) and m.get("id") == mid and definitions(m) == authorised_hash
+                   for m in doc.get("work_packages", []))
+
+    routes_path = build_tree_routes(worktree, stem)
+    routes = read_json_file(routes_path) or {}
+    saved = {package: [paths] if isinstance(paths, str) else paths
+             for package, paths in (routes.get("saved") or {}).items()}
+    # Use registered worktrees only. A path may since have been removed or reused by another repository.
+    registered = git(worktree, "worktree", "list", "--porcelain").stdout.splitlines()
+    paths = {Path(line[len("worktree "):]) for line in registered if line.startswith("worktree ")}
+    common = git_common_dir(worktree)
+    known = {value: Path(value) for values in saved.values() for value in values
+             if Path(value) in paths and Path(value).is_dir() and git_common_dir(Path(value)) == common}
+    earlier = [known[path] for path in saved.get(mid, []) if path in known]
+    in_rebase = rebasing(worktree)
+    unfinished = in_rebase or not is_ancestor(worktree, "HEAD", ref) or tracked_changes(worktree)
+    if not unfinished and previous != mid and previous in parked:
+        # An untracked file may be the whole parked attempt. Keep it with that work package too.
+        status = git(worktree, "status", "--porcelain")
+        unfinished = bool(status.returncode or status.stdout.strip())
+    stale = not matches(worktree) and not is_ancestor(worktree, ref, "HEAD")
+    old = next((path for path in reversed(earlier)
+                if path != worktree and matches(path) and not rebasing(path)), None)
+    # Once the current checkout contains work for these items, keep building there.
+    tree = old if old and (previous != mid or stale or in_rebase or not unfinished) else worktree
+    if tree == worktree and unfinished and (stale or in_rebase or (previous and previous != mid)):
+        suffix = uuid.uuid4().hex[:8]
+        branch = f"{build_branch(stem)}-{suffix}"
+        tree = worktree.with_name(f"{worktree.name}-{stem.lower()}-{suffix}")
+        made = git(worktree, "worktree", "add", "-b", branch, str(tree), ref)
+        if made.returncode:
+            raise SystemExit(f"error: couldn't make a fresh worktree for {stem}: {made.stderr.strip()[-300:]}")
+    if tree != worktree and ("human_rules" in state or "owner_rules" in state):
+        target = build_state_path(tree, stem)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_atomically(target, {**(read_json_file(target) or {}),
+                                  "human_rules": state.get("human_rules", state.get("owner_rules")) or []})
+    if tree != worktree:
+        if unfinished:
+            kept = saved.setdefault(previous or mid, [])
+            if str(worktree) not in kept:
+                kept.append(str(worktree))
+            known[str(worktree)] = worktree
+        if str(tree) in saved.get(mid, []):
+            saved[mid].remove(str(tree))
+        routes.update(current=str(tree), saved=saved,
+                      sources=sorted(set(routes.get("sources", [])) | {str(worktree), str(tree)}))
+        write_atomically(routes_path, routes)
+    preserved = []
+    for package, values in saved.items():
+        for value in values:
+            path = known.get(value)
+            if path is None or path == tree:
+                continue
+            entry = {"work_package": package, "path": str(path),
+                     "branch": git(path, "branch", "--show-current").stdout.strip(),
+                     "head": head_commit(path), "rebasing": rebasing(path)}
+            if entry["rebasing"] and (original := git(path, "rev-parse", "--verify", "ORIG_HEAD")).returncode == 0:
+                entry["original_head"] = original.stdout.strip()
+            preserved.append(entry)
+    if tree != worktree or preserved:
+        info = EMIT_EXTRA.setdefault("worktree", {})
+        info.update(path=str(tree), branch=git(tree, "branch", "--show-current").stdout.strip())
+        if tree != worktree:
+            info.update(how="resumed" if tree == old else "made", previous=str(worktree),
+                        previous_head=head_commit(worktree))
+        if preserved:
+            info["saved"] = preserved
+    return tree, saved_worktree_note(mid, [entry for entry in preserved if entry["work_package"] == mid])
 
 
 ITEM_PROOF = ("builder_result", "evidence")  # what a builder writes on an item
@@ -1195,11 +1366,19 @@ def catch_up(worktree: Path, prof: dict, ref: str) -> dict:
     if not base or not changed:
         return {}
     before = head_commit(worktree)
+    # Conflict resolution can replace obsolete plan text. Keep that text and its commits reachable.
+    backup = f"refs/orchestrate/saved-builds/{before}"
+    saved = git(worktree, "update-ref", backup, before)
+    if saved.returncode:
+        return {"result": "left", "head": before, "why": f"couldn't save the old branch tip: {saved.stderr.strip()}"}
     env = {**os.environ, "GIT_EDITOR": "true", "LC_ALL": "C"}
     rebase = lambda *args: subprocess.run(["git", "-C", str(worktree), *ident(worktree), "rebase", *args],
                                           capture_output=True, text=True, env=env)
     try:
-        return settle_rebase(worktree, prof, ref, base, before, changed, rebase)
+        result = settle_rebase(worktree, prof, ref, base, before, changed, rebase)
+        if result.get("result") == "rebased":
+            result["saved_ref"] = backup
+        return result
     except (UnicodeDecodeError, OSError, subprocess.SubprocessError) as e:  # a binary plan file, say
         return {"result": "left", "head": before, "why": f"the script couldn't settle the rebase: {e}"[:300]}
     finally:
@@ -1510,11 +1689,13 @@ def stem_at_tip(worktree: Path, prof: dict, module: str) -> str:
 
 def load_done(worktree: Path, module: str, prof: dict | None = None) -> dict:
     prof = prof or profile(worktree)
-    path = worktree / done_rel(prof, module_stem(worktree, prof, module))
+    path = worktree / done_rel(prof, module)
     try:
+        if not path.exists():
+            path = worktree / done_rel(prof, module_stem(worktree, prof, module))
         return json.loads(path.read_text())
-    except json.JSONDecodeError as e:
-        return {"unreadable": f"{path.name} isn't valid JSON: {e}"}
+    except (FileNotFoundError, json.JSONDecodeError, SystemExit) as e:
+        return {"unreadable": f"{path} couldn't be read: {e}"}
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -1547,6 +1728,9 @@ def validate(done, module: str = "", milestones: dict | None = None) -> list[str
         seen.add(mid)
         if m.get("status") not in STATUSES:
             problems.append(f"{mid}: status {m.get('status')!r} isn't one of {sorted(STATUSES)}")
+        if m.get("status") == "parked" and not (
+                isinstance(m.get("park_reason"), str) and m["park_reason"].strip()):
+            problems.append(f"{mid}: a parked work package needs a park_reason")
         if m.get("status") == "blocked":
             b = m.get("blocked")
             if not isinstance(b, dict) or b.get("reason") not in BLOCK_REASONS or not isinstance(b.get("what", ""), str):
@@ -1814,7 +1998,7 @@ def old_names_in_doc(doc) -> list[str]:
         if "bar" in m:
             found.append("a work package's `bar` (now `quality_bar`)")
         state = m.get("status", m.get("state"))
-        if state in ("open", "claimed", "parked"):
+        if state in ("open", "claimed") or (state == "parked" and "park_reason" not in m):
             found.append(f"status {state}")
         if state == "blocked" and isinstance(m.get("blocked"), str):
             found.append("a blocked work package whose `blocked` is text")
@@ -1869,7 +2053,7 @@ def upgrade_doc(doc, evidence: str = "", note=None):
         state = m.get("status")
         if state in OLD_STATES:
             m["status"] = OLD_STATES[state]
-        elif state == "parked":
+        elif state == "parked" and "park_reason" not in m:
             m["status"] = "blocked"
             m["blocked"] = {"reason": "too_many_failed_reviews",
                             "what": "it kept failing review after its diagnosis; the user decides"}
@@ -2361,10 +2545,36 @@ def hours_since(stamp: str | None) -> float:
         return float("inf")
 
 
+LEAD_RECORDS = "lead-records.json"
+DEFECTS_FILE = "defects.jsonl"
+
+
+def lead_records(worktree: Path) -> dict:
+    try:
+        return json.loads((loop_dir(worktree) / LEAD_RECORDS).read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def active_asks(records: dict, proj: dict) -> list[dict]:
+    answered = {d.get("design_ask") for e in proj.values() for d in e["record"].get("decisions") or []}
+    return [q for q in records.get("asks", {}).values()
+            if not (q.get("answer") or q.get("dismissed") or q.get("approved") or q["id"] in answered)]
+
+
+def round_limit_approval(rec: dict, design: str) -> dict | None:
+    approval = rec.get("design") or {}
+    if approval.get("by") == "review_limit" and design_ok(rec, design):
+        return {"by": "review_limit", "unreviewed_revision": approval.get("unreviewed_revision") or approval["hash"],
+                "why": "approved by the round limit. This revision did not receive another design review"}
+    return None
+
+
 def project(worktree: Path, prof: dict, ref: str) -> dict[str, dict]:
     """Every module at `ref`: {MODULE: {stem, doc, record, design, problems}}, with records adopted where missing
     (as they stand only in a repository that has never had a loop record)."""
     out = {}
+    records = lead_records(worktree)
     legacy = None  # asked only when a module has no record
     milestones = observability_model.milestones_in(show(worktree, ref, project_file(prof, "vision")) or "")
     for stem in modules_at(worktree, prof, ref):
@@ -2392,6 +2602,10 @@ def project(worktree: Path, prof: dict, ref: str) -> dict[str, dict]:
             if isinstance(doc, dict) and isinstance(doc.get("work_packages"), list) else set()
         out[key] = {"stem": stem, "doc": doc, "record": rec or {"work_packages": {}}, "design": design,
                     "problems": problems, "later": later_work_packages(show(worktree, ref, plan_rel(prof, stem)), ids)}
+    for hold in [*(h for h in records.get("holds", {}).values() if not h.get("released")),
+                 *(q for q in active_asks(records, out) if q.get("design_approval"))]:
+        if e := out.get(hold["module"].upper()):
+            e.setdefault("build_holds", []).append(hold)
     return out
 
 
@@ -2447,13 +2661,17 @@ def blocked_of(m: dict) -> dict:
     return {"reason": "needs_context", "what": b if isinstance(b, str) else ""}
 
 
-def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "") -> dict:
+def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "", *,
+              include_design_package: bool = False) -> dict:
     """What the module's next work package is waiting for. The one predicate behind `ready`, `status` and `run`."""
     e = proj[key]
     base = {"module": e["stem"]}
     if e["problems"]:
         return {**base, "status": "invalid", "problems": e["problems"][:10]}
     doc, rec = e["doc"], e["record"]
+    if approval := round_limit_approval(rec, e["design"]):
+        base["design_approval"] = approval
+    parked = None
     for m in doc["work_packages"]:
         if recorded_done(m, rec):
             continue
@@ -2463,11 +2681,16 @@ def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "") -> 
                 f"{m['id']}: its definitions aren't the ones last authorised by a planner turn, the user, or "
                 f"`adopt` while the module was a draft (see {e['stem']}/{MODULE_FILES['record']}); re-plan it, or run "
                 "`human scope`"]}
+        if m.get("status") == "parked":
+            parked = parked or {**out, "status": "parked", "reason": m["park_reason"]}
+            continue
         if m.get("status") == "blocked":
             b = blocked_of(m)
             return {**out, "status": "blocked", "reason": b["reason"], "blocked": b}
+        holding = [h for h in e.get("build_holds", []) if h.get("work_package") in (None, m["id"])]
+        held_step = {**out, "status": "waiting", "reason": "held_on_purpose", "holds": holding} if holding else None
         if not design_ok(rec, e["design"]) or m["id"] in ((rec.get("design") or {}).get("items_owed") or []):
-            return {**base, "status": "design_not_approved"}
+            return held_step or {**(out if include_design_package else base), "status": "design_not_approved"}
         if escalation_of(m) == "diagnosis":
             # repeated failures, or many new ones: another build would only repeat them until a planner looks
             return {**out, "status": "waiting", "reason": "for_diagnosis", "cause": diagnosis_cause(m),
@@ -2480,6 +2703,8 @@ def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "") -> 
                 (m.get("status") == "done" and needs_review(m, doc, rec["work_packages"].get(m["id"]))):
             ready = ready_record(rec["work_packages"].get(m["id"]))
             return {**out, "status": "ready_for_review", "commit": ready.get("commit")}
+        if held_step:
+            return held_step
         waiting, problems = [], []
         for mod, mid in needs_of(m, key):
             other = proj.get(mod)
@@ -2509,7 +2734,7 @@ def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "") -> 
     if later := e.get("later"):
         return {**base, "status": "waiting", "reason": "for_planning", "work_package": later[0]["id"],
                 "name": later[0]["name"], "later": [x["id"] for x in later]}
-    return {**base, "status": "finished"}
+    return parked or {**base, "status": "finished"}
 
 
 # ------------------------------------------------------------------------------------- what to do next, and plans
@@ -2573,11 +2798,12 @@ def fit_command(command: str | None) -> str | None:
     if not known:
         return command
     if argv[2] == "run":
-        if "--host" not in argv and known.get("host"):
+        if "--host" not in argv and known.get("host") and not route_role(LAST_PROFILE.get("prof") or {}, "build"):
             argv += ["--host", known["host"]]
-        if "--review-host" not in argv and known.get("review_host"):
+        if "--review-host" not in argv and known.get("review_host") and not route_role(
+                LAST_PROFILE.get("prof") or {}, "review"):
             argv += ["--review-host", known["review_host"]]
-    elif "--host" not in argv and known.get("review_host"):
+    elif "--host" not in argv and known.get("review_host") and not route_role(LAST_PROFILE.get("prof") or {}, "design"):
         argv += ["--host", known["review_host"]]
     return shlex.join(argv)
 
@@ -2799,7 +3025,8 @@ def settle_replanned(before: dict | None, after: dict, stem: str, diagnosed: str
         else:
             m.pop(PLANNER_DIAGNOSED, None)
         if not same:
-            m["status"] = "not_started"
+            if m.get("status") != "parked":
+                m["status"] = "not_started"
             m.pop("blocked", None)
         m.pop("findings", None)
         out.append(f"{stem} {m['id']}")
@@ -2940,11 +3167,14 @@ def keep_counts(before: dict | None, after: dict, settled: list[str], stem: str,
             if source is not None:
                 m["diagnoses"] = int(source.get("diagnoses", 0) or 0)
             continue
-        stuck = lambda x: x.get("status") == "blocked" and blocked_of(x)["reason"] == "too_many_failed_reviews"
-        if restart and stuck(was) and run_free_definitions(was) != run_free_definitions(m):
+        stuck = lambda x: blocked_of(x)["reason"] == "too_many_failed_reviews"
+        was_stuck = was.get("status") in ("blocked", "parked") and stuck(was)
+        if restart and was_stuck and run_free_definitions(was) != run_free_definitions(m):
             # only the user can send one of these back to a planner, so the changed items are their new scope; the
             # definitions its reviews failed are gone, and leaving it Blocked would ask them the same question again
-            m.update(status="not_started", failed_reviews=0, failed_reviews_with_repeat=0, diagnoses=0)
+            if m.get("status") != "parked":
+                m["status"] = "not_started"
+            m.update(failed_reviews=0, failed_reviews_with_repeat=0, diagnoses=0)
             for k in ("blocked", "findings", PLANNER_DIAGNOSED):
                 m.pop(k, None)
             settled.append(f"{stem} {m['id']}")
@@ -2954,8 +3184,10 @@ def keep_counts(before: dict | None, after: dict, settled: list[str], stem: str,
                 m[k] = was[k]
             else:
                 m.pop(k, None)
-        if stuck(was) or stuck(m):
-            m["status"] = was.get("status")
+        if was_stuck or (m.get("status") == "blocked" and stuck(m)):
+            # Parking can take exhausted work out of the queue, while its block still applies on reopening.
+            if not (was_stuck and m.get("status") == "parked"):
+                m["status"] = "blocked" if was_stuck else was.get("status")
             if "blocked" in was:
                 m["blocked"] = was["blocked"]
             else:
@@ -3212,6 +3444,9 @@ def next_for(step: dict, worktree: Path, prof: dict, proj: dict | None = None, s
         return next_cmd(loop_cmd("run", "--module", mod, "--worktree", wt), "lead",
                         f"{mod} {mid} is ready to build. Run it in the module's worktree; `run` fast-forwards a clean "
                         f"worktree that's behind {base_ref(prof)} itself, so there's no need to merge first")
+    if status == "waiting" and reason == "held_on_purpose":
+        return next_cmd(loop_cmd("flow", "--worktree", wt), "lead",
+                        f"{mod} {mid} is held on purpose. The holds show what needs to happen before it can start")
     if status == "waiting" and reason == "for_diagnosis":
         return escalation_next("diagnosis", mod, mid, step, worktree, prof)
     if status == "design_not_approved":
@@ -3219,7 +3454,7 @@ def next_for(step: dict, worktree: Path, prof: dict, proj: dict | None = None, s
         # with `Review host: other` and a known planner, the host decided as everywhere else (a review host the
         # lead chose for this module's run is added later, by fit_next); otherwise `review` decides it
         named = prof.get("review_host") == "other" and ((record or {}).get("planner") or {}).get("host") \
-            and not known_run(wt, mod).get("review_host")
+            and not known_run(wt, mod).get("review_host") and not route_role(prof, "design")
         host = ["--host", design_review_host(prof, record, default_host(prof))] if named else []
         return next_cmd(loop_cmd("review", "--module", mod, "--work-package", "design", "--worktree", wt, *host), "lead",
                         f"{mod}'s design hasn't passed a design review, or changed since it did")
@@ -3234,6 +3469,9 @@ def next_for(step: dict, worktree: Path, prof: dict, proj: dict | None = None, s
                           "reviewer judges it?",
                           f"{mod} {mid} says done in its file, but no check or review passed it")
     if status == "blocked":
+        if reason == "needs_quiet":
+            return next_cmd(loop_cmd("run", "--module", mod, "--work-package", mid, "--worktree", wt, "--quiet"),
+                            "lead", f"Resume {mod} {mid} so its builder can take a quiet window with `lock quiet`.")
         b = step.get("blocked") or {}
         what = repo_relative(b.get("what") or "", worktree_roots(worktree)) or "see the done-when file"
         items = b.get("items") or []
@@ -3321,13 +3559,17 @@ def next_for(step: dict, worktree: Path, prof: dict, proj: dict | None = None, s
                         f"{mod} {mid} is held by {step.get('by')}; give the builder other ready work. If that lead is "
                         "gone for good, `human release` frees it, once the user says so in chat",
                         human=human_cmd("release", mod, mid, wt))
+    if status == "parked":
+        return next_cmd(loop_cmd("plan", "--worktree", wt, *module_args(mod), "--kind", "change", "--task",
+                                 f"Return {mod} {mid} to the build queue when its reason for parking is settled."),
+                        "lead", step["reason"], decides="lead")
     return None
 
 
 # The order `ready` looks for something to do when nothing is ready: a step's status, with its reason where that
 # changes whose move it is.
 NEXT_ORDER = ("ready_for_review", "waiting:for_diagnosis", "waiting:for_planning", "design_not_approved", "blocked",
-              "invalid", "waiting:on_dependency", "in_progress_elsewhere", "blocked:too_many_failed_reviews")
+              "invalid", "waiting:on_dependency", "in_progress_elsewhere", "blocked:too_many_failed_reviews", "parked")
 
 
 def step_key(step: dict) -> str:
@@ -3649,7 +3891,7 @@ def stop_leftovers(pgid: int) -> None:
 
 
 def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
-             env: dict | None = None, tick=None, watch=None) -> tuple[int, str, str]:
+             env: dict | None = None, tick=None, watch=None, stop=None) -> tuple[int, str, str]:
     """Runs a command in its own process group, so a timeout or a pause stops everything it started. 124 means it
     timed out, 130 that it was stopped, 127 that the command couldn't start. `tick` is called about once a second
     while it runs.
@@ -3685,15 +3927,19 @@ def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
                 ended = watch(reader.read()) if watch else None
                 if ended:
                     kill_group(proc)
+                    stop_leftovers(proc.pid)
                     out, err = output()
                     return 0, out, err + f"\n({ended})"
-                if _STOP or time.time() > deadline:
+                stopping = _STOP or bool(stop and stop())
+                if stopping or time.time() > deadline:
                     kill_group(proc)
+                    stop_leftovers(proc.pid)
                     out, err = output()
-                    return (130 if _STOP else 124), out, err + ("\n(stopped)" if _STOP else "\n(timed out)")
+                    return (130 if stopping else 124), out, err + ("\n(stopped)" if stopping else "\n(timed out)")
 
 
-def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | None = None) -> tuple[int, str, str]:
+def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | None = None,
+               stop=None) -> tuple[int, str, str]:
     """`run_proc` for a CLI that writes nothing unless its output is a terminal: the command gets a pseudo-terminal
     for stdout and stderr, both read back as one stream. Lines that parse as JSON are the stdout; the rest is
     returned as stderr. Same exit codes as `run_proc`."""
@@ -3711,6 +3957,7 @@ def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | 
     import select
     while True:
         ready, _, _ = select.select([master], [], [], RUN_POLL_S)
+        data = b""
         if ready:
             try:
                 data = os.read(master, 1 << 16)
@@ -3718,16 +3965,13 @@ def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | 
                 data = b""
             if data:
                 chunks.append(data)
-                continue
-        if proc.poll() is not None and not ready:
+        if not data and proc.poll() is not None:
             code = proc.returncode
             break
-        if ready and proc.poll() is not None:
-            code = proc.returncode
-            break
-        if _STOP or time.time() > deadline:
+        stopping = _STOP or bool(stop and stop())
+        if stopping or time.time() > deadline:
             kill_group(proc)
-            code = 130 if _STOP else 124
+            code = 130 if stopping else 124
             break
     os.close(master)
     stop_leftovers(proc.pid)
@@ -3747,7 +3991,7 @@ def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | 
 # work queues for a resource and how much of the holding ends in failure. In Thrum, builders spent 42% of
 # two days queued for one GPU lock, and that took a hand-run audit to find.
 LOCKS_FILE = "locks.jsonl"
-UNRECORDED_LOCKS = {"last-runs"}  # the script's own bookkeeping, held for milliseconds
+UNRECORDED_LOCKS = {"last-runs", "lead-records"}  # the script's own bookkeeping, held for milliseconds
 SCRIPT_LOCKS = {"merge", "records", "last-runs"}  # the script's own locks: always exclusive, never stopped by the hold limit
 
 # Shared resources and sole use. The project settings can declare a resource that several runs may use at once, up to
@@ -4050,7 +4294,7 @@ def lock_report_text(report: dict) -> str:
     return "\n".join(lines)
 
 
-def run_under_lock(command: list[str], cwd: Path | None, use: dict, name: str) -> int:
+def run_under_lock(command: list[str], cwd: Path | None, use: dict, name: str, *, stopped=None) -> int:
     """Runs the command of `lock` in its own process group, so the hold limit or a stop ends everything it
     started. 124 means the hold limit stopped it, 130 that it was stopped, 127 that it couldn't start."""
     stop: list = []
@@ -4060,7 +4304,10 @@ def run_under_lock(command: list[str], cwd: Path | None, use: dict, name: str) -
             old[sig] = signal.signal(sig, lambda signum, frame: stop.append(signum))
         except ValueError:  # not the main thread
             pass
+    proc = None
     try:
+        if stopped and stopped():
+            return 130
         try:
             proc = subprocess.Popen(command, cwd=cwd, start_new_session=True)
         except OSError as e:
@@ -4073,7 +4320,7 @@ def run_under_lock(command: list[str], cwd: Path | None, use: dict, name: str) -
                 return proc.wait(timeout=0.25)
             except subprocess.TimeoutExpired:
                 pass
-            if stop:
+            if stop or (stopped and stopped()):
                 kill_group(proc)
                 return 130
             if deadline and time.time() >= deadline:
@@ -4082,6 +4329,8 @@ def run_under_lock(command: list[str], cwd: Path | None, use: dict, name: str) -
                 print("lock: " + hold_limit_note(name, limit, shlex.join(command)), file=sys.stderr, flush=True)
                 return 124
     finally:
+        if proc is not None and name == "quiet":
+            stop_leftovers(proc.pid)
         for sig, handler in old.items():
             signal.signal(sig, handler)
 
@@ -4189,8 +4438,95 @@ def run_holder_info(worktree: Path, name: str) -> dict:
     rec = next((r for r in live_loops(clean=False, processes=False)[0] if r.get("pid") == pid), None)
     if not rec:
         return {"pid": pid}
-    return {"pid": pid, **{k: rec.get(k) for k in ("role", "work_package", "worktree", "host")},
+    return {"pid": pid, **{k: rec.get(k) for k in ("role", "work_package", "worktree", "host", "accepting_messages")},
             "since": iso(rec.get("started_at"))}
+
+
+def active_builds(worktree: Path) -> list[dict]:
+    return [r for r in live_loops(repository_of(git_common_dir(worktree)), clean=False, processes=False)[0]
+            if r.get("role") == "build"]
+
+
+def plan_prompt(worktree: Path, tree: Path, prof: dict, scope: str | None, host: str, task: str, kind: str) -> str:
+    active = sorted({f"{r['module']} {r['work_package']}" for r in active_builds(worktree)
+                     if r.get("module") and r.get("work_package") and not r.get("checks_only")
+                     and (not scope or r["module"].upper() == scope)})
+    note = ("\n\nBuilders are working on " + ", ".join(active) +
+            ". Keep their work packages and items as they are unless the task calls for changing them. "
+            "Changing a running work package's items makes its builder yield. "
+            "If new work needs to land first, place it before the running work package in DONE.json, "
+            "or add a dependency when the fix belongs to another module.") if active else ""
+    return PLAN_TEMPLATE.format(task=task, active=note, skill=skill_note("planner", host), kind=kind_text(kind),
+                                kind_name=PLAN_KINDS[kind], loop=LOOP, **paths_for_prompt(tree, prof),
+                                glossary=project_file(prof, "glossary"), scope=scope_text(scope))
+
+
+def build_inbox(worktree: Path, key: str) -> Path:
+    return loop_dir(worktree) / "messages" / key
+
+
+def build_message_lock(worktree: Path, key: str):
+    inbox = build_inbox(worktree, key)
+    inbox.mkdir(parents=True, exist_ok=True)
+    return file_lock(inbox / "inbox.lock")
+
+
+def save_build_message(worktree: Path, key: str, mid: str, message: str) -> Path:
+    inbox = build_inbox(worktree, key)
+    inbox.mkdir(parents=True, exist_ok=True)
+    path = inbox / f"{time.time_ns()}-{uuid.uuid4().hex}.json"
+    write_private(path, {"work_package": mid, "message": message})
+    return path
+
+
+def build_messages(worktree: Path, key: str, mid: str) -> list[tuple[Path, str]]:
+    messages = []
+    for path in sorted(build_inbox(worktree, key).glob("*.json")):
+        row = read_json_file(path) or {}
+        if row.get("work_package") == mid and row.get("message"):
+            messages.append((path, row["message"]))
+    return messages
+
+
+def maintenance_pending(worktree: Path, key: str | None = None) -> str | None:
+    folder = loop_dir(worktree)
+    if lock_held(folder / "rename.lock"):
+        return "a milestone rename is waiting for running turns to finish"
+    if key and lock_held(folder / f"design-review-{key}.lock"):
+        return "the design review is waiting for the builder's turn to finish"
+    return None
+
+
+def wait_for_maintenance(worktree: Path, module: str | None = None) -> None:
+    install_stop()
+    while why := maintenance_pending(worktree, module):
+        if _STOP:
+            emit("PAUSED", module=module, reason=why)
+        time.sleep(PLANNER_POLL_S)
+
+
+def build_plan_changed(worktree: Path, prof: dict, ref: str, key: str, mid: str,
+                       authorised_hash: str, initial: dict) -> str | None:
+    stem = initial["stem"]
+    if (show(worktree, ref, done_rel(prof, stem)) is None and
+            show(worktree, ref, record_rel(prof, stem)) is None):
+        return f"{stem} was removed from the plan"
+    current = project(worktree, prof, ref)
+    row = current.get(key)
+    if not row or row["problems"]:
+        return None  # a planner's files may have landed just before their authorisation record
+    step = next_step(key, current)
+    if step["status"] == "invalid":
+        return None
+    stamped = (row["record"].get("work_packages", {}).get(mid) or {}).get("definitions")
+    if stamped != authorised_hash:
+        return f"the authorised items for {stem} {mid} changed"
+    if step.get("work_package") == mid and step["status"] == "ready_for_review" and \
+            not ready_current(row["record"]["work_packages"].get(mid)):
+        return None  # the builder's Done is not yet a Ready for Review record
+    if step.get("work_package") != mid or step["status"] != "can_start":
+        return f"the current plan is {step['status'].replace('_', ' ')} for {stem} {step.get('work_package') or 'design'}"
+    return None
 
 
 def holder_text(info: dict) -> str:
@@ -4202,13 +4538,14 @@ def holder_text(info: dict) -> str:
     return f" ({what + ', ' if what else ''}pid {info['pid']}{where}{since})"
 
 
-def lock_held(path: Path) -> bool:
+def lock_held(path: Path, check_shared: bool = False) -> bool:
     """Whether a live process holds the flock on `path`. The kernel drops a flock when its process dies, however it
     dies, so this is never fooled by a dead process or a reused pid. Opens read-only, so it works on a read-only .git."""
     try:
         with open(path) as handle:
             try:
-                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                mode = fcntl.LOCK_EX if check_shared else fcntl.LOCK_SH
+                fcntl.flock(handle, mode | fcntl.LOCK_NB)
                 return False
             except BlockingIOError:
                 return True
@@ -4330,9 +4667,19 @@ def loop_note(**fields) -> None:
         pass
 
 
+def run_record_is_live(pid: int, started_at: float) -> bool:
+    record = read_json_file(LOOPS_DIR / f"{pid}.json") or {}
+    return record.get("started_at") == started_at and lock_held(LOOPS_DIR / f"{pid}.lock")
+
+
 def loop_end(run_locks: bool = True) -> None:
     """Removes this process's record, and forgets its run locks when it ends (their files stay; see run_lock).
     Runs at exit; never raises."""
+    if LIVE:
+        try:
+            stop_run_jobs(LIVE)
+        except (OSError, SystemExit):
+            pass
     if run_locks:
         _RUN_LOCKS.clear()
     for handle in _LIVE_LOCK:
@@ -4687,14 +5034,8 @@ def loop_line(v: dict) -> str:
 
 # --------------------------------------------------------------------------------------- merging, as the script
 
-# A checkout is kept between uses so its ignored build output stays warm, and each costs that output's size: in Thrum
-# 24 of them held 148 GB, 3-13 GB each, some untouched for two days, and builders stalled when the disk ran low. So a
-# checkout nobody has used for a while is removed, sooner when the disk is low, and made again when it is next needed,
-# at the price of one cold build. A process that is using a checkout holds a shared kernel lock on it until it exits,
-# so a checkout in use is never removed, however long ago it was made. Only the script's own last-used mark counts:
-# a checkout without one wasn't used by this version, and its folder's time moves whenever someone deletes its build
-# output by hand, which in Thrum kept five stale checkouts looking fresh. Pruning runs before every builder turn and
-# on `status`, as well as whenever a checkout is made or reused, because one turn can fill gigabytes.
+# Verify checkouts are removed on exit. A process using one holds a kernel lock until it is finished.
+# These thresholds also reclaim older copies, or those left behind when a process was killed.
 TREE_IDLE_S = 6 * 3600.0
 TREE_IDLE_LOW_DISK_S = 1800.0
 LOW_DISK_BYTES = 30 * 1024 ** 3
@@ -4741,22 +5082,55 @@ def prune_idle_trees(worktree: Path, keep: Path | None = None, now: float | None
             continue
         if now - last < idle:
             continue
-        with open(inuse, "a") as handle:
-            try:
+        try:
+            with open(inuse, "a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                continue  # a live process is using it
-            if drop_tree(worktree, path.name):
-                removed.append(path.name)
-            used.unlink(missing_ok=True)
+                if disposable_verify(path) and drop_tree(worktree, path.name):
+                    removed.append(path.name)
+                    used.unlink(missing_ok=True)
+        except (OSError, WriteBlocked):
+            continue  # in use, or a leftover this process cannot remove
     return removed
 
 
+def disposable_verify(path: Path) -> bool:
+    if path.is_symlink():
+        return False
+    if path.name == BATCH_TREE.upper() or not (path / ".git").exists():
+        return True
+    status = git(path, "status", "--porcelain", "--untracked-files=no")
+    return status.returncode == 0 and not status.stdout
+
+
+def release_verify_tree(worktree: Path, path: Path) -> None:
+    """Remove a disposable checkout when its last user leaves. Keep unexpected edits for recovery."""
+    handle = _TREE_HOLDS.pop(str(path), None)
+    if handle is None:
+        return
+    try:
+        if LIVE.get("agent_worktree") == str(path):
+            stop_run_jobs(LIVE)
+    except (OSError, SystemExit):
+        pass
+    finally:
+        handle.close()
+    try:
+        lock, used = tree_marks(path)
+        if (exclusive := take_file_lock(lock)) is not None:
+            with exclusive:
+                if path.exists() and disposable_verify(path) and drop_tree(worktree, path.name):
+                    used.unlink(missing_ok=True)
+    except (OSError, WriteBlocked):
+        pass
+
+
 def verify_tree(worktree: Path, name: str, ref: str) -> Path:
-    """A loop-owned checkout at `ref`, one per module, kept between uses so ignored build caches stay warm. Making or
-    reusing one also removes the other checkouts that have sat idle (see TREE_IDLE_S)."""
+    """A script-owned checkout at `ref`, reused within the command and removed when its last user exits.
+    Making or reusing one also prunes disposable copies that sat idle (see TREE_IDLE_S)."""
     path = loop_dir(worktree) / "verify" / name.upper()
-    hold_tree(path)
+    if str(path) not in _TREE_HOLDS:
+        hold_tree(path)
+        atexit.register(release_verify_tree, Path(repository_of(git_common_dir(worktree))), path)
     prune_idle_trees(worktree, keep=path)
     if (path / ".git").exists():
         if git(path, "checkout", "--quiet", "--force", "--detach", ref).returncode == 0:
@@ -4780,10 +5154,23 @@ def drop_tree(worktree: Path, name: str) -> bool:
     path = loop_dir(worktree) / "verify" / name.upper()
     if not path.exists():
         return False
+    return remove_detached_checkout(worktree, path)
+
+
+def remove_detached_checkout(worktree: Path, path: Path) -> bool:
+    """Remove a script-owned checkout, leaving its shared evidence and caches in place."""
+    if path.is_symlink() or not path.is_dir():
+        return False
     if git(worktree, "worktree", "remove", "--force", str(path)).returncode != 0:
-        shutil.rmtree(path, ignore_errors=True)
-    git(worktree, "worktree", "prune")
-    return True
+        # A registered checkout can be locked or busy. Leave it for the next cleanup in that case.
+        if (path / ".git").exists():
+            return False
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            return False
+        git(worktree, "worktree", "prune")
+    return not path.exists()
 
 
 def holder_of(tree: Path, branch: str) -> Path | None:
@@ -4800,7 +5187,8 @@ def holder_of(tree: Path, branch: str) -> Path | None:
 LAND_TRIES = 6  # a merge whose push loses the race to a record tries again from the new tip
 
 
-def land(tree: Path, prof: dict, check: bool = False) -> tuple[bool, str]:
+def land(tree: Path, prof: dict, check: bool = False, building: dict | None = None,
+         landed_from: list[str] | None = None) -> tuple[bool, str]:
     """Merges the commits in `tree`: rebase onto the base, optionally run the project's test command, then push
     (push) or fast-forward the local branch (local). Returns (ok, merged commit or the problem).
 
@@ -4820,6 +5208,11 @@ def land(tree: Path, prof: dict, check: bool = False) -> tuple[bool, str]:
                     return False, f"git fetch failed: {f.stderr.strip()[-300:]}"
                 git(tree, "update-ref", f"refs/remotes/{prof['remote']}/{prof['branch']}", "FETCH_HEAD")
             base = base_ref(prof)
+            if building or landed_from is not None:
+                base = git(tree, "rev-parse", base).stdout.strip() or base
+            if building:
+                if problem := merge_order_problem(tree, prof, base, building):
+                    return False, problem
             r = git(tree, *ident(tree), "rebase", "--quiet", base)
             if r.returncode != 0:
                 git(tree, "rebase", "--abort")
@@ -4840,6 +5233,8 @@ def land(tree: Path, prof: dict, check: bool = False) -> tuple[bool, str]:
                     return False, (f"Test command `{prof['test_command']}` exited {r['exit']}.{whole} The end of its "
                                    f"stdout: {r['out'][-400:]} The end of its stderr: {r['err'][-400:]}")
             new = head_commit(tree)
+            if landed_from is not None:
+                landed_from[:] = [base]  # the base of this attempt, used only if publication succeeds
             if prof["merge"] == "push":
                 p = git(tree, "push", "--quiet", prof["remote"], f"HEAD:refs/heads/{prof['branch']}")
                 if p.returncode == 0:
@@ -5112,7 +5507,8 @@ def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plan
     # `env` adds variables for the check, which don't change what it tests, so a pass is reused whatever they hold
     name = text_hash(command)[:16]
     memo = folder / f"{key[:24]}-{name}.json" if key else None
-    full_env = {**os.environ, **env} if env else None
+    output_env = build_output_env(tree)
+    full_env = {**(output_env or os.environ), **(env or {})} if env or output_env else None
     if memo and memo.exists():
         try:
             saved = json.loads(memo.read_text())
@@ -5190,6 +5586,34 @@ def setup_key(tree: Path, command: str) -> str | None:
     return text_hash(json.dumps([command, rows, changed]))
 
 
+def build_output_env(tree: Path, prof: dict | None = None, module: str | None = None) -> dict | None:
+    """Expose the project's opt-in shared build output to commands, without linking any checkout paths."""
+    if prof is None:
+        try:
+            text = (tree / PROFILE_FILE).read_text()
+        except OSError:
+            return None
+        prof = {"build_output": profile_value(text, "build output")}
+    root = prof.get("build_output")
+    if not root or root.lower() == "none" or PLACEHOLDER.search(root):
+        return None
+    if not module:
+        folder = loop_dir(tree)
+        if tree.parent == folder / "verify":
+            module = tree.name
+        elif tree.parent.parent == folder / MAIN_CHECKS_DIR:
+            module = "main-check-" + tree.parent.name
+        else:
+            branch = git(tree, "branch", "--show-current").stdout.strip()
+            module = branch.removeprefix("build/") if branch.startswith("build/") else "_project"
+    leaf = re.sub(r"[^A-Za-z0-9._-]", "_", module).upper()
+    if leaf in ("", ".", ".."):
+        leaf = "_PROJECT"
+    path = (main_checkout(tree) / Path(root).expanduser() / leaf).resolve()
+    path.mkdir(parents=True, exist_ok=True)
+    return {**os.environ, "ORCHESTRATE_BUILD_OUTPUT": str(path)}
+
+
 def run_setup(tree: Path, prof: dict) -> dict | None:
     """Runs the project's setup command in a checkout before its tests and checks, when that checkout hasn't been
     set up yet or the files the setup depends on have changed since it last was (see `setup_key`). A checkout whose
@@ -5207,7 +5631,7 @@ def run_setup(tree: Path, prof: dict) -> dict | None:
     except (OSError, ValueError, AttributeError):
         pass
     loop_note(step="running the setup command")
-    code, out, err = run_proc(command, tree, SETUP_TIMEOUT_S, shell=True)
+    code, out, err = run_proc(command, tree, SETUP_TIMEOUT_S, shell=True, env=build_output_env(tree, prof))
     if code != 0:
         if mark:
             mark.unlink(missing_ok=True)
@@ -5292,18 +5716,6 @@ def state_refusal(found: list[tuple[str, str, str]], old_branch: bool = False) -
             if old_branch else f"Your commits set {what}. ")
     return (said + SCRIPT_SETS_STATE.format(
         what="the status" if len(found) == 1 else "each status", done=" and ".join(rels)))
-
-
-def authorised_at_tip(worktree: Path, prof: dict, stem: str, mid: str) -> str | None:
-    """The definitions the record at the main branch's tip authorises for `mid`: "" when the record no longer has
-    the work package, None when the tip or the record can't be read."""
-    try:
-        rec = json.loads(show(worktree, tip(worktree, prof), record_rel(prof, stem)) or "")
-    except (TipError, SystemExit, json.JSONDecodeError):
-        return None
-    if not isinstance(rec, dict):
-        return None
-    return ((rec.get("work_packages") or {}).get(mid) or {}).get("definitions") or ""
 
 
 def ready_problems(worktree: Path, prof: dict, stem: str, work_package: dict, done: dict, authorised_hash: str,
@@ -5761,6 +6173,15 @@ def quota_report(worktree: Path | None, budget_s: float = QUOTA_BUDGET_S, readin
     acc["recent"] = {"hours": round(recent_h, 1), "runs_pct": recent["runs"], "other_pct": recent["other"],
                      "burn": codex_quota.burn(reading, fit, since, now_s, elsewhere)}
     acc["rate"] = quota_rate(acc["used_percent"], acc["hours_left"], recent)
+    samples = [(at, used) for at, used, reset in codex_quota.samples(reading["recs"])
+               if since <= at <= now_s and codex_quota.same_window(reset, acc["resets_ts"])]
+    if samples:
+        first_at, first_used = samples[0]
+        last_at, last_used = samples[-1]
+        span = (last_at - first_at) / 3600
+        if span >= 0.5 and last_used > first_used:
+            acc["rate"]["observed"] = {"hours": span, "used_pct": last_used - first_used,
+                                       "pct_per_hour": (last_used - first_used) / span}
     history, open_ms, notes = [], [], {}
     if worktree:
         try:
@@ -5797,14 +6218,12 @@ def rate_line(acc: dict) -> str:
     r = acc.get("rate")
     if not r:
         return f"{max(0.0, 100.0 - acc['used_percent']):.0f}% left and {acc['hours_left']:.0f} h to the reset."
-    lo, mid, hi = r["left_at_reset_pct"]
-    at_reset = f"about {mid:.0f}% left at the reset" + (f" ({lo:.0f}%-{hi:.0f}%)" if round(lo) != round(hi) else "")
-    if mid <= 0:
-        hours = r["left_pct"] / r["pct_per_hour"][1] if r["pct_per_hour"][1] else 0
-        at_reset = f"it runs out in about {hours:.0f} h, before the reset"
-    return (f"{r['left_pct']:.0f}% left and {r['hours_left']:.0f} h to the reset. All use on the account ran at "
-            f"{r['pct_per_hour'][1]:.2f}%/h over the last {r['over_hours']:.0f} h ({r['used_pct'][1]:.1f}% in all); "
-            f"at that rate, {at_reset}.")
+    prefix = f"{r['left_pct']:.0f}% left and {r['hours_left']:.0f} h to the reset."
+    if observed := r.get("observed"):
+        return (f"{prefix} Account readings rose by {observed['used_pct']:g}% over {observed['hours']:.1f} h "
+                f"({observed['pct_per_hour']:.2f}%/h).")
+    return (f"{prefix} Estimated account use was {r['pct_per_hour'][1]:.2f}%/h over the last "
+            f"{r['over_hours']:.0f} h ({r['used_pct'][1]:.1f}% in all).")
 
 
 def burn_line(acc: dict) -> str:
@@ -5829,13 +6248,27 @@ def quota_summary(acc: dict | None) -> dict | None:
     if not acc:
         return None
     f = acc["forecast"]
-    recent = acc["recent"]["burn"].get("per_active_hour")
     out = {"rate": rate_line(acc), "used_percent": acc["used_percent"], "resets_at": acc["resets_at"],
            "burn": burn_line(acc),
            "verdict": f.get("verdict"), "warn": bool(f.get("warn"))}
-    if f.get("runs_out"):
-        out["runs_out"] = f["runs_out"]
-    if not acc.get("complete"):
+    if r := acc.get("rate"):
+        left = r["left_pct"]
+        pace = (r.get("observed") or {}).get("pct_per_hour", r["pct_per_hour"][1])
+        hours = r["hours_left"]
+        if acc["used_percent"] >= 100:
+            out.update(verdict=f"Codex weekly quota is exhausted. It resets at {acc['resets_at']}.", warn=True)
+        elif pace > 0 and left / pace < hours:
+            reset = acc.get("resets_ts") or datetime.fromisoformat(acc["resets_at"]).timestamp()
+            out["runs_out"] = host_quota.iso(reset - (hours - left / pace) * 3600)
+            out.update(verdict=f"At this pace, Codex weekly quota runs out by {out['runs_out']}, before its "
+                               f"reset at {acc['resets_at']}. Route upcoming work to another available host.",
+                       warn=True)
+        elif pace > 0:
+            out.update(verdict=f"At this pace, Codex weekly quota lasts until its reset at {acc['resets_at']}.",
+                       warn=False)
+        else:
+            out.update(verdict="The recent Codex readings show no measurable depletion.", warn=False)
+    if not acc.get("complete") and not (acc.get("rate") or {}).get("observed") and acc["used_percent"] < 100:
         out["verdict"] = (f"No forecast yet: up to {acc['behind_mb']} MB of Codex rollouts are still unread "
                           "(each result line reads more; `quota` reads them all).")
         out["warn"] = False
@@ -5973,15 +6406,21 @@ def host_command(host: str, prof: dict, model: str, effort: str, worktree: Path,
     that are orchestrate's own: Codex's sandbox and approvals, the role in the agent's environment, no subagents for
     reviewers and planners, and the repository's shared .git folder writable. `new_id` names a new Claude session."""
     shared = git_common_dir(worktree)
+    output = build_output_env(worktree, prof, LIVE.get("module"))
+    env = {"ORCHESTRATE_ROLE": role}
+    if output:
+        env["ORCHESTRATE_BUILD_OUTPUT"] = output["ORCHESTRATE_BUILD_OUTPUT"]
+        prof = {**prof, "roots": [*(prof.get("roots") or []), env["ORCHESTRATE_BUILD_OUTPUT"]],
+                "host_build_output": env["ORCHESTRATE_BUILD_OUTPUT"]}
     if host == "codex":
-        req = relay.Request(prompt=prompt, cwd=str(worktree), session=session, add_dirs=[shared], env={"ORCHESTRATE_ROLE": role},
+        req = relay.Request(prompt=prompt, cwd=str(worktree), session=session, add_dirs=[shared], env=env,
                             args=codex_flags({**prof, "model": model, "effort": effort}, role))
         args, env = relay_codex.Codex().command(req)
         return [CODEX, *args[1:]], env
     if host == "claude":
         req = relay.Request(prompt=prompt, cwd=str(worktree), model=model, effort=effort, session=session,
                             mode=prof.get("claude_permissions", "auto"), add_dirs=[shared], name=title or None,
-                            env={"ORCHESTRATE_ROLE": role},
+                            env=env,
                             args=["--disallowedTools", "Agent"] if role in ("review", "plan") else [])
         args, env = relay_claude.Claude().command(req, new_id=new_id)
         return [CLAUDE, *args[1:]], env
@@ -5990,7 +6429,7 @@ def host_command(host: str, prof: dict, model: str, effort: str, worktree: Path,
         # agy's default and takes no setting, and skip-permissions only the user chooses, in the settings.
         req = relay.Request(prompt=prompt, cwd=str(worktree), model=model, effort=effort, session=session,
                             mode=(prof.get("antigravity_permissions") or "auto").lower(), add_dirs=[shared],
-                            env={"ORCHESTRATE_ROLE": role})
+                            env=env)
         args, env = relay_agy.Antigravity().command(req)
         return [AGY, *args[1:]], env
     template = prof.get("hosts", {}).get(host)
@@ -5998,7 +6437,7 @@ def host_command(host: str, prof: dict, model: str, effort: str, worktree: Path,
         raise SystemExit(f"error: unknown host {host!r}; use codex, claude, antigravity, or add a "
                          f"'- **Host {host}:** <command>' line to ORCHESTRATE.md")
     values = {"prompt": prompt, "model": model, "effort": effort, "cwd": str(worktree)}
-    return [token.format(**values) for token in shlex.split(template)], {**os.environ, "ORCHESTRATE_ROLE": role}
+    return [token.format(**values) for token in shlex.split(template)], {**os.environ, **env}
 
 
 def agy_env(role: str = "build") -> dict:
@@ -6120,7 +6559,8 @@ def run_turn(host: str, prof: dict, model: str, effort: str, worktree: Path, pro
     if LIVE:
         same = bool(session) and session == LIVE.get("session")
         loop_note(host=host, model=model, effort=effort, session=session, activity_at=time.time(),
-                  transcript=LIVE.get("transcript") if same else None, turn_started_at=time.time())
+                  transcript=LIVE.get("transcript") if same else None, turn_started_at=time.time(),
+                  agent_worktree=str(worktree.resolve()))
     # A Codex turn's tokens are the rise in its session's running total across the turn, both read from the rollout
     # file. `codex exec` prints its own figures only when a turn completes, so a turn stopped at the turn limit
     # recorded none (about 61 million input tokens for one work package in Thrum), and they count a resumed session's
@@ -6316,11 +6756,19 @@ def _run_turn(host: str, prof: dict, model: str, effort: str, worktree: Path, pr
                                      "won't write to it at the same time", None
     args, env = host_command(host, prof, model, effort, worktree, prompt, session, role, new_id, title)
     watch = HeadlessWatch(host, session or new_id) if host in APP_HOSTS else None
-    code, stdout, stderr = run_proc(args, worktree, timeout_s, env=env, watch=watch)
+
+    def yield_turn() -> bool:
+        if not (watch and watch.open_call()) and quiet_for_builder(worktree, role):
+            loop_note(quiet_interrupted=True)
+            return True
+        return False
+
+    stop = {"stop": yield_turn} if role == "build" and LIVE else {}
+    code, stdout, stderr = run_proc(args, worktree, timeout_s, env=env, watch=watch, **stop)
     if host == "antigravity":
         if code == 0 and not stdout.strip():
             # `agy -p` is reported to print nothing when its stdout isn't a terminal; run the turn again in a pty
-            code, stdout, stderr = run_in_pty(args, worktree, timeout_s, env)
+            code, stdout, stderr = run_in_pty(args, worktree, timeout_s, env, **stop)
         for line in agy_denials(stderr):
             WARNINGS.append(f"Antigravity refused a tool call this turn without stopping it: {line}. Allow it with "
                             "`Antigravity permissions:` in the settings, or a `permissions.allow` rule in agy's "
@@ -6331,8 +6779,9 @@ def _run_turn(host: str, prof: dict, model: str, effort: str, worktree: Path, pr
     TURN_USAGE.update(usage_of(host, stdout))
     if host == "claude":
         TURN_SIZE.update(session_tokens(host, new_session or session or new_id, stdout))
-    if error and code == 0:
-        code, stderr = 1, (stderr + "\n" + message)[-800:]
+    if error:
+        code = code or 1
+        stderr = (stderr + "\n" + message).strip()[-800:]
     return code, new_session or session, message, stderr[-800:], seen
 
 
@@ -6410,7 +6859,7 @@ def new_command() -> None:
     COMMAND_STARTED[0] = time.time()
 
 
-VERSION = "3.4.0"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
+VERSION = "3.5.0"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
 
 
 def version_tuple(text: str) -> tuple[int, ...] | None:
@@ -6450,6 +6899,32 @@ def newer_install() -> str | None:
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.5.0": [
+        "The lead now keeps records of its own that outlive a compaction: `human ask` before each question to the "
+        "user (closed by `human answer` or `human dismiss`), `human consent` for something the user agreed will come "
+        "up again, and `human hold` for ready work held back on purpose. `report` lists them. If the conversation "
+        "has questions open or work held back, record them now.",
+        "`defect` records a fault in the script for whoever maintains orchestrate; use it rather than a workaround "
+        "that edits the records.",
+        "`plan` queues itself behind planners that would clash, and `runs` shows which wait, so a planner can be "
+        "started as soon as one is needed. A planner can now park a work package with its reason; `plan` warns "
+        "when the parked attempt's commits already reached the main branch, and reverting them is your decision.",
+        "Runs that an upgrade stopped start again, fix work packages go before the module's other work, a worktree "
+        "that has fallen behind is brought up to date or replaced with the old one saved, and a `--message` to a "
+        "running builder waits for its next turn.",
+        "Builders use `lock quiet` around a measurement that needs the machine to itself. `run --quiet` reopens a "
+        "saved `needs_quiet` block. Builders keep going while a main-branch check is red, and only a regression that fails "
+        "on the tip suggests a fix planner.",
+        "New settings lines, which `settings --template` explains: Build output, Done evidence retention, Display "
+        "wake and Access check. `cleanup --apply` clears the script's own disposable copies without asking.",
+        "`ready` shows a design the script approved at the round limit, `next --within-design` checks a split or "
+        "trim against the approved design, and `review --design --brief` judges a design against what the user "
+        "names. Read stage 4 of the lead skill again.",
+        "Routing now skips a host whose program failed to start an agent in the last few minutes, and an Agents "
+        "table cell can end in `backup`, used only when no other cell can take the work. `run --host` and `plan "
+        "--host` need `--why` where the table could route. `quota` forecasts when each window runs out, and a wake "
+        "comes before it does. Run `models` once to check the table against the installed programs.",
+    ],
     "3.4.0": [
         "Builders and reviewers now judge visual work as a whole before its checklist: seen as end users see it, "
         "beside the reference, does it read as the thing? A no is a Must Fix that says what gives it away, whatever "
@@ -6703,6 +7178,8 @@ def result_name(module: str | None, work_package: str | None, command: str | Non
 def result_file(worktree: Path, fields: dict) -> Path | None:
     """Where this result is also written, so a lead that ran the command in the background reads it from a known
     file: in Thrum the lead spent 40 commands digging the JSON line out of mixed output."""
+    if not worktree.is_dir() or git(worktree, "rev-parse", "--git-common-dir").returncode:
+        return None
     try:
         path = loop_dir(worktree) / "results" / result_name(fields.get("module"), fields.get("work_package"),
                                                             sys.argv[1] if len(sys.argv) > 1 else "")
@@ -6734,7 +7211,8 @@ def argv_target(argv: list[str], worktree: str | None = None) -> dict:
     return {"command": argv[0] if argv and not argv[0].startswith("-") else None,
             "worktree": worktree or argv_flag(argv, "--worktree"),
             "module": argv_flag(argv, "--module"), "work_package": argv_flag(argv, "--work-package") or
-            ("design" if argv[:1] == ["review"] and argv_flag(argv, "--kind") == "design" else None)}
+            ("design" if argv[:1] == ["review"] and ("--design" in argv or argv_flag(argv, "--kind") == "design")
+             else None)}
 
 
 def results_to_mark(target: dict) -> list[Path]:
@@ -6885,6 +7363,8 @@ def emit(result: str, **fields) -> None:
     more = fit_nexts({k: v for k, v in EMIT_EXTRA.items() if k not in fields})
     codex = "codex" in HOSTS_USED or "codex" in LAUNCH_HOSTS
     worktree = QUOTA_WORKTREE[0] if QUOTA_WORKTREE else None
+    if result == "PAUSED" and worktree and LIVE and paused_on_request(loop_dir(worktree), LIVE):
+        fields["paused_on_request"] = True
     changed = version_change(worktree) if worktree else None
     line = {"result": result, **fields, **more, **SESSION_PATH, **extra, "version": VERSION,
             **({"changed": changed} if changed else {}),
@@ -6899,6 +7379,9 @@ def emit(result: str, **fields) -> None:
         except OSError:
             pass
         note_result(path.parent.parent, line)
+    elif worktree and not STEPS_PARENT and (line.get("host_pin") or any(
+            step.get("host_pin") for step in line.get("steps_run") or [])):
+        note_result(loop_dir(worktree), line)
     if STEPS_RUN:  # a command that ran several steps: every file it marked RUNNING gets its last result
         for marked in list(MARKED):
             try:
@@ -6921,6 +7404,11 @@ def note_result(folder: Path, line: dict) -> None:
     try:
         row = {"at": now(), "command": sys.argv[1] if len(sys.argv) > 1 else "",
                **{k: (v[:400] if isinstance(v, str) else v) for k in RESULT_KEPT if (v := line.get(k)) is not None}}
+        pins = [step["host_pin"] for step in line.get("steps_run") or [] if step.get("host_pin")]
+        if not pins and line.get("host_pin"):
+            pins.append(line["host_pin"])
+        if pins:
+            row["host_pins"] = list({tuple(pin.items()): pin for pin in pins}.values())
         with open(folder / "results.jsonl", "a") as handle:
             handle.write(json.dumps(row) + "\n")
     except Exception:
@@ -6928,6 +7416,13 @@ def note_result(folder: Path, line: dict) -> None:
 
 
 def finish(state_path: Path, state: dict, result: str, **extra) -> None:
+    if worktree := LIVE.get("worktree"):
+        tree = Path(worktree)
+        key, mid = state["module"].upper(), state["work_package"]
+        with build_message_lock(tree, key):
+            loop_note(accepting_messages=False)
+            if pending := build_messages(tree, key, mid):
+                extra["pending_messages"] = [str(path) for path, _ in pending]
     if state.get("host") == "codex" and state.get("thread"):
         state["goal"] = goal_status(state["thread"]) or "none"  # read now, so the result doesn't carry an old one
     state.update(result=result, finished=time.time(), **extra)
@@ -6937,22 +7432,45 @@ def finish(state_path: Path, state: dict, result: str, **extra) -> None:
     emit(result, module=state["module"], work_package=state["work_package"], thread=state.get("thread"), **noted, **extra)
 
 
-def resolve(a: argparse.Namespace, prof: dict, role: str) -> tuple[str, str, str]:
+def check_host_pin(a: argparse.Namespace, prof: dict, role: str) -> None:
+    if a.host and role in ("plan", "build") and route_role(prof, role) and not (getattr(a, "why", None) or "").strip():
+        raise SystemExit("error: --host overrides the Agents table; give --why, or omit --host to route automatically")
+
+
+def resolve(a: argparse.Namespace, prof: dict, role: str, preferred: str | None = None,
+            avoid: str | None = None, stick: str | None = None) -> tuple[str, str, str]:
     """The host, model and effort for this launch. Each is the first of these that is set: what the lead passed; the
     settings line for this kind of agent on this host; for the effort, its line for this kind of agent on any host;
     the settings' line for the host (`Codex model`) or for every agent (`Effort`); the built-in default. A planner's
-    default effort is high. `role` is plan, build, review or design. A planner with no --host runs on the settings'
-    `Planner host`, if it names one."""
-    host = (a.host or (prof.get("planner_host") if role == "plan" else None) or "").lower()
-    if not host and (routed := routed_host(a, prof, role)):
+    default effort is high. `role` is plan, build, review or design. Settings without an Agents table row still
+    use `Planner host` and `Review host` as before."""
+    explicit = (a.host or "").lower()
+    prior = preferred or (prof.get("planner_host") if role == "plan" else None)
+    why = (getattr(a, "why", None) or "").strip()
+    check_host_pin(a, prof, role)
+    if explicit and why and why != FAILOVER_WHY and role in ("plan", "build"):
+        EMIT_EXTRA["host_pin"] = {"host": explicit, "model": a.model or launch_model(prof, role, explicit),
+                                  "why": why}
+    routed = routed_host(a, prof, role, explicit, avoid, stick=stick)
+    if routed is not None:
         host = routed["host"]
-    host = host or default_host(prof)
-    line_model, line_effort = role_setting(prof, role, host)
-    model = a.model or line_model or prof["models"].get(host) or ""
+    else:
+        default = default_host(prof)
+        allowed = (prof.get("agents_table") or {}).get("allowed", {}).get(route_role(prof, role)) or []
+        host = explicit or next((h for h in (stick if allowed else None, prior, default, *allowed)
+                                 if h and (not allowed or (h in allowed and host_installed(h)))), None)
+        if not host and allowed:
+            raise NoRoute({"why": "routing could not read availability and no configured host is installed"})
+    if not host:
+        raise NoRoute(routed)
+    _, line_effort = role_setting(prof, role, host)
+    # The explicitly named model and effort belong to the requested host.
+    model = (a.model if not explicit or host == explicit else None) or launch_model(prof, role, host)
     if not model:  # never left to the host's own default
         raise SystemExit(f"error: host {host} needs --model, or a '- **{host.capitalize()} model:** <model>' line in "
                          "the project settings, because every launch names its model")
-    effort = a.effort or line_effort or ("high" if role == "plan" else prof["effort"])
+    effort = (a.effort if not explicit or host == explicit else None) or line_effort or (
+        "high" if role == "plan" else prof["effort"])
     if effort not in EFFORTS:
         raise SystemExit(f"error: effort {effort!r} isn't one of {sorted(EFFORTS)}")
     LAUNCH_HOSTS.add(host)
@@ -6961,25 +7479,28 @@ def resolve(a: argparse.Namespace, prof: dict, role: str) -> tuple[str, str, str
     return host, model, effort
 
 
-def routed_host(a: argparse.Namespace, prof: dict, role: str) -> dict | None:
-    """Routing's choice for a launch that names no host, when the settings have an Agents table row for `role`; it
-    goes on the result line as `routed`. A build stays on the host its module's last run used while that host is
-    open, so the builder's session resumes."""
-    worktree = getattr(a, "worktree", None)
-    module = getattr(a, "module", None)
-    stick = known_run(str(worktree), module).get("host") if worktree and module and role == "build" else None
-    try:
-        picked = route(prof, role, worktree=Path(worktree) if worktree else None, stick=stick)
-    except Exception as e:  # quota reading must never stop a launch
-        WARNINGS.append(f"routing failed ({e}); this run uses the default host")
-        return None
-    if not picked or not picked.get("host"):
-        return None
-    EMIT_EXTRA.setdefault("routed", {k: picked.get(k) for k in ("host", "model", "effort", "why", "others")
-                                     if picked.get(k)})
-    if picked.get("all_out"):
-        WARNINGS.append("every host in the Agents table is out of quota or unavailable, so this run uses the default "
-                        "host; `quota` shows when each resets")
+class NoRoute(Exception):
+    """The configured hosts cannot take this launch now."""
+
+    def __init__(self, picked: dict):
+        super().__init__(picked["why"])
+        self.fields = {"reason": str(self), "routing_unavailable": True,
+                       "next": next_cmd(loop_cmd("quota", "--worktree", QUOTA_WORKTREE[0] if QUOTA_WORKTREE else "."),
+                                        "lead", "check when a configured host can take the work again")}
+
+
+def launch_model(prof: dict, role: str, host: str) -> str:
+    return role_setting(prof, role, host)[0] or (prof.get("models") or {}).get(host) or ""
+
+
+def routed_host(a: argparse.Namespace, prof: dict, role: str, pinned: str | None = None,
+                avoid: str | None = None, stick: str | None = None) -> dict | None:
+    worktree = Path(a.worktree) if getattr(a, "worktree", None) else None
+    picked = try_route(prof, role, worktree=worktree, stick=stick, pinned=pinned,
+                       model_override=a.model, avoid=avoid)
+    if picked:
+        EMIT_EXTRA["routed"] = {k: picked.get(k) for k in ("host", "model", "effort", "why", "others")
+                                if picked.get(k) is not None}
     return picked
 
 
@@ -7141,9 +7662,38 @@ def build_prompt(host: str, headless: bool, prof: dict, stem: str, mid: str, wor
         lead=f"\nFrom the lead:\n{lead}\n" if lead else "",
         feedback=("\n" + feedback_note(feedback, mid, record_rel(prof, stem)) + "\n") if feedback else "",
         handoff=handoff_rel(prof, stem, mid), earlier=earlier, captures=f"{prof['evidence']}/{stem}/{mid}",
-        needs="".join(f"- {line}\n" for line in needs_rules(work_package, headless)),
+        needs="".join(f"- {line}\n" for line in [*needs_rules(work_package, headless), access_rule(prof),
+                                               quiet_rule(work_package)]
+                      if line),
         resources=resources_rule(prof), session=session_rule(headless, host, prof),
         rules="".join(f"- {human_rules_line([x])}\n" for x in rules))
+
+
+def quiet_rule(work_package: dict | None) -> str:
+    needed = ("This work package's proof needs quiet measurements. For each timing pair or capture that needs "
+              "the machine to itself, run"
+              if (work_package or {}).get("alone") else
+              "If a timing pair or capture needs the machine to itself, run")
+    return (f"{needed} the script's `lock quiet -- COMMAND...` in the foreground. "
+            "Wrap just the measurement commands so other work can continue while you build and fix.")
+
+
+def access_probe(tree: Path, prof: dict) -> dict:
+    """Try the project's display wake and access check in order, even if waking fails."""
+    results = {}
+    for key in ("display_wake", "access_check"):
+        if command := prof.get(key):
+            code, out, err = run_proc(command, tree, 30, shell=True)
+            results[key] = {"exit": code, "tail": stream_end(err or out, 8)}
+    return results
+
+
+def access_rule(prof: dict) -> str:
+    steps = [f"wake the display with `{prof['display_wake']}`" if prof.get("display_wake") else "",
+             f"check the required access with `{prof['access_check']}`" if prof.get("access_check") else ""]
+    steps = [step for step in steps if step]
+    return ("Before reporting `BLOCKED needs_access`, " + ", then ".join(steps) + ". If the result conflicts with "
+            "what the user said about the machine, report both and describe which operation still fails.") if steps else ""
 
 
 def needs_rules(work_package: dict | None, headless: bool) -> list[str]:
@@ -7197,8 +7747,12 @@ def binding(prof: dict, role: str, mid: str = "", work_package: dict | None = No
                 f"merged with `python3 {LOOP} merge --worktree .`. In {done}, change only {mid}'s items' "
                 "`builder_result` and `evidence`; the script sets the status.")
         if not lead_spoke:
-            for line in needs_rules(work_package, headless):
+            for line in [*needs_rules(work_package, headless), access_rule(prof)]:
+                if not line:
+                    continue
                 text += " " + line
+        if (work_package or {}).get("alone"):
+            text += " " + quiet_rule(work_package)
     if any(prof.get("bounds", {}).values()):
         text += f" The project's rules are in {PROFILE_FILE}; re-read them if this conversation no longer holds them."
     if rules:
@@ -7510,6 +8064,11 @@ def codex_thread_create(prof: dict, model: str, effort: str, worktree: Path, rol
     # The app's own app-server runs this thread's turns, in the app's environment, which has no ORCHESTRATE_ROLE;
     # Codex's shell environment policy sets it for the agent's commands, as the headless path's environment does.
     config = {"model_reasoning_effort": effort, "shell_environment_policy.set.ORCHESTRATE_ROLE": role}
+    if output := build_output_env(worktree, prof, LIVE.get("module")):
+        path = output["ORCHESTRATE_BUILD_OUTPUT"]
+        config["shell_environment_policy.set.ORCHESTRATE_BUILD_OUTPUT"] = path
+        if policy["type"] == "workspaceWrite":
+            policy["writableRoots"].append(path)
     if role in ("review", "plan"):
         config["features.multi_agent"] = False
     approvals = {"approvalPolicy": "on-request", "approvalsReviewer": "auto_review"}
@@ -7681,6 +8240,8 @@ def codex_visible_turn(prof: dict, model: str, effort: str, worktree: Path, prom
     began = time.time()
     deadline, running, started, quiet, woken = began + timeout_s, set(), False, began, 0
     message, error, aborted = "", "", False
+    quiet_stop = quiet_paused_goal = False
+    quiet_requested = None
     hung_before = HUNG_THREADS.pop(thread, None)
     step_before = LIVE.get("step")
     # The app runs the tools, so the script follows the calls in the rollout file, as it does for `codex exec`: a
@@ -7729,8 +8290,16 @@ def codex_visible_turn(prof: dict, model: str, effort: str, worktree: Path, prom
         if _STOP:
             stop_turn()
             return 130, thread, message, "(stopped)", None
+        claim = quiet_for_builder(worktree, role)
+        if claim and claim["pid"] != quiet_requested:
+            quiet_requested = claim["pid"]
+            if goal_status(thread) == "active":
+                quiet_paused_goal = codex_goal_activate(thread, "paused")
+        if claim and started and running and not quiet_stop and CODEX_CONTROL_SOCK.exists() and not watch.open_call():
+            quiet_stop = codex_interrupt(thread)
         hung = watch.hung()
-        if hung or time.time() > deadline:
+        # A visible turn the app won't interrupt still counts as active until the app reports its end.
+        if (hung or time.time() > deadline) and not (claim and started and running):
             if not started:
                 codex_unqueue(thread)
             goal = goal_status(thread)
@@ -7763,6 +8332,9 @@ def codex_visible_turn(prof: dict, model: str, effort: str, worktree: Path, prom
                 loop_note(step=f"{step_before or 'a turn'}: the Codex app hasn't started it after {ago(waited)}; if "
                                f"the thread is stuck, `pause --module` this run and start it again with --fresh")
         elif not running and time.time() - quiet >= SETTLE_S and not codex_queued(thread):
+            if quiet_stop or quiet_paused_goal:
+                loop_note(quiet_interrupted=True)
+                return 130, thread, message, "(yielded for a quiet window)", None
             if aborted:
                 return 130, thread, message, "the turn was stopped in the Codex app", None
             return (1 if error and not message else 0), thread, message, error, None
@@ -7800,7 +8372,7 @@ def claude_live_elsewhere(session: str) -> str | None:
 # ------------------------------------------------------------------------------------------------------- building
 
 RUN_RESULTS = {"ready_for_review": "NEEDS_REVIEW", "waiting": "WAITING", "design_not_approved": "DESIGN_NOT_APPROVED", "blocked": "BLOCKED",
-               "finished": "FINISHED", "in_progress_elsewhere": "IN_PROGRESS_ELSEWHERE", "invalid": "INVALID"}
+               "parked": "WAITING", "finished": "FINISHED", "in_progress_elsewhere": "IN_PROGRESS_ELSEWHERE", "invalid": "INVALID"}
 
 
 def block_for(current: dict, named: str | None, what: str) -> tuple[str, list[str], str]:
@@ -7976,11 +8548,11 @@ def slot_waiters(loops: list[dict]) -> list[dict]:
                   key=lambda r: (r.get("waiting_since") or 0, r.get("pid") or 0))
 
 
-# A quiet window: a work package whose done-when entry has `"alone": true`, such as precise timings, is measured with no
-# other agent working, because a lock keeps out only runs that take it. Its run claims the window in QUIET_FILE and
-# waits for the agents already working to finish their turns, while no new builder turn, review, planner or
-# main-branch check run starts until it ends.
+# A quiet window drains this repository's work before one measurement command starts. Builders can yield
+# between tool calls, then resume after the window. Reviews, planners and main-branch checks finish their work.
 QUIET_FILE = "quiet.json"
+QUIET_DRAIN_S = 120.0
+QUIET_WARN_S = 15 * 60.0
 
 
 def pid_alive(pid) -> bool:
@@ -7991,69 +8563,135 @@ def pid_alive(pid) -> bool:
         return False
 
 
-def quiet_claim(worktree: Path) -> dict | None:
+def quiet_claim(worktree: Path, folder: Path | None = None) -> dict | None:
     """The live quiet window another process holds in this repository, or None."""
-    claim = read_json_file(loop_dir(worktree) / QUIET_FILE)
-    if not claim or claim.get("pid") == os.getpid() or not pid_alive(claim.get("pid")):
+    path = (folder if folder is not None else loop_dir(worktree)) / QUIET_FILE
+    claim = read_json_file(path)
+    if not claim or claim.get("pid") == os.getpid():
+        return None
+    if claim.get("lease"):
+        if not lock_held(path.with_suffix(".lease")):
+            return None
+    elif claim.get("run_started_at"):
+        if not run_record_is_live(claim["pid"], claim["run_started_at"]):
+            return None
+    elif claim.get("process_started"):
+        identity = process_identity(claim["pid"])
+        if not identity or identity[0] != claim["process_started"]:
+            return None
+    elif not pid_alive(claim.get("pid")):
         return None
     return claim
 
 
-def agents_working(worktree: Path, prof: dict) -> list[str]:
+def quiet_for_builder(worktree: Path, role: str) -> dict | None:
+    """Check for a window during a builder's turn without invoking git on every poll."""
+    if role == "build" and LIVE.get("git_dir"):
+        claim = quiet_claim(worktree, Path(LIVE["git_dir"]) / "orchestrate")
+        if claim and claim.get("owner") != [LIVE["pid"], LIVE["started_at"]]:
+            return claim
+    return None
+
+
+def agents_working(worktree: Path, owner: list | None = None) -> list[str]:
     """What else works in this repository now: builder turns, reviews, planners and main-branch check runs."""
-    try:
-        loops, _ = live_loops(repository_of(git_common_dir(worktree)), clean=False, processes=False)
-    except Exception:
-        loops = []
-    mine = {os.getpid(), int(STEPS_PARENT) if STEPS_PARENT else None}
+    loops, _ = live_loops(repository_of(git_common_dir(worktree)), clean=False, processes=False)
     busy = [f"{r.get('role')} {r.get('module') or ''} {r.get('work_package') or ''}".strip() for r in loops
-            if r.get("pid") not in mine and r.get("step") != WAITING_FOR_QUIET and not r.get("waiting_for") and
-            (r.get("role") in ("review", "plan") or r.get("role") == "build" and not r.get("checks_only") and
+            if r["pid"] != os.getpid() and [r["pid"], r["started_at"]] != owner and
+            r.get("step") != WAITING_FOR_QUIET and not r.get("waiting_for") and
+            (r.get("role") in ("review", "plan") or r.get("role") == "build" and
              r.get("step") != WAITING_FOR_SLOT)]
-    for name in prof.get("main_checks") or {}:
-        try:
-            flight = main_check_flight(main_check_dir(worktree, name))
-        except Exception:
-            flight = None
-        if flight and flight.get("state") in ("running", "bisecting"):
-            busy.append(f"main-branch check {name}")
+    for folder in (loop_dir(worktree) / MAIN_CHECKS_DIR).glob("*"):
+        flight = main_check_flight(folder)
+        if flight and flight.get("state") not in ("starting", "scheduled", "waiting_for_quiet"):
+            busy.append(f"main-branch check {folder.name}")
+    owners = {(r["pid"], r.get("started_at")) for r in loops}
+    for job in job_rows(worktree):
+        job_owner = job.get("owner_pid"), job.get("owner_started")
+        if job_state(job)[0] == "running":
+            if job_owner[0] and job_owner not in owners:
+                try:
+                    request_job_stop(job)
+                except OSError:
+                    pass
+            busy.append(f"background job {job['id']}")
     return busy
 
 
-def quiet_wait(worktree: Path, prof: dict, alone: str | None = None, what: str = "") -> None:
-    """Waits out another process's quiet window. With `alone` (the work package, as `MODULE Mn`), claims the window
-    for this process, in turn after any other claim, and waits until nothing else works."""
+def quiet_wait(worktree: Path, *, on_ready=None, before_wait=None) -> None:
+    """Wait for a quiet window to end. Main checks publish their start under the same lock as the claim."""
+    path = loop_dir(worktree) / QUIET_FILE
     noted = False
-    while True:
-        claim = quiet_claim(worktree)
-        if alone and claim is None:
-            with file_lock(loop_dir(worktree) / f"{QUIET_FILE}.lock"):
-                if quiet_claim(worktree) is None:
-                    write_atomically(loop_dir(worktree) / QUIET_FILE, {"pid": os.getpid(), "work_package": alone,
-                                                                       "at": now()})
-                    atexit.register(quiet_release, worktree)
-            busy = agents_working(worktree, prof)
-            if not busy:
+    while not _STOP:
+        with file_lock(path.with_suffix(".json.lock")):
+            claim = quiet_claim(worktree)
+            if claim is None:
                 if noted:
                     loop_note(step=None, quiet_for=None)
+                if on_ready:
+                    on_ready()
                 return
-            loop_note(step=WAITING_FOR_QUIET, quiet_for=alone, busy=busy[:5])
-        elif claim is None:
-            if noted:
-                loop_note(step=None, quiet_for=None)
-            return
-        else:
-            loop_note(step=WAITING_FOR_QUIET, quiet_for=claim.get("work_package"), what=what or None)
+            loop_note(step=WAITING_FOR_QUIET, quiet_for=quiet_holder(claim))
+        if not noted and before_wait:
+            before_wait()
         noted = True
-        if _STOP:
-            return
-        time.sleep(SLOT_POLL_S)
+        time.sleep(RUN_POLL_S)
 
 
-def quiet_release(worktree: Path) -> None:
-    path = loop_dir(worktree) / QUIET_FILE
-    if (read_json_file(path) or {}).get("pid") == os.getpid():
-        path.unlink(missing_ok=True)
+def quiet_holder(claim: dict) -> str:
+    return claim.get("work_package") or claim.get("command") or f"pid {claim['pid']}"
+
+
+def run_quiet_command(where: Path, command: list[str], wait_s: float, limit_s: float | None) -> int:
+    """Claim the window for one foreground command, excluding only the builder taking the measurement."""
+    install_stop()
+    checkout = Path(git(where, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
+    owner = checkout_run(where, checkout, active=True)
+    if os.environ.get("ORCHESTRATE_ROLE") in ("plan", "review") or owner and owner["role"] != "build":
+        raise SystemExit("error: take a quiet window from a builder turn or from a terminal")
+    owner_key = [owner["pid"], owner["started_at"]] if owner else None
+    path = loop_dir(where) / QUIET_FILE
+    lease = None
+
+    def stopped() -> bool:
+        if _STOP or not owner:
+            return _STOP
+        current = read_json_file(LOOPS_DIR / f"{owner['pid']}.json") or {}
+        return current.get("turn_started_at") != owner["turn_started_at"] or not run_record_is_live(*owner_key)
+
+    try:
+        with file_lock(path.with_suffix(".json.lock")):
+            if claim := quiet_claim(where):
+                # Returning closes the caller's tool call, so its builder can yield to the current holder.
+                print(f"lock: {quiet_holder(claim)} has the quiet window. Retry after it ends.", file=sys.stderr)
+                return 75
+            lease = take_file_lock(path.with_suffix(".lease"))
+            if lease is None:
+                print("lock: the quiet window still has a holder. Retry after it ends.", file=sys.stderr)
+                return 75
+            write_atomically(path, {
+                "pid": os.getpid(), "id": uuid.uuid4().hex, "at": now(), "owner": owner_key,
+                "work_package": f"{owner['module']} {owner['work_package']}" if owner else None,
+                "lease": True, "command": shlex.join(command)[:300],
+            })
+        deadline = time.monotonic() + wait_s
+        while not stopped():
+            busy = agents_working(where, owner_key)
+            if not busy:
+                return run_under_lock(command, where, {"limit_s": limit_s}, "quiet", stopped=stopped)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                print(f"lock: the quiet window did not start within {limit_text(wait_s)}. Still working: "
+                      + ", ".join(busy[:5]), file=sys.stderr)
+                return 124
+            time.sleep(min(RUN_POLL_S, left))
+        return 130
+    finally:
+        if lease is not None:
+            with lease, file_lock(path.with_suffix(".json.lock")):
+                if (read_json_file(path) or {}).get("pid") == os.getpid():
+                    path.unlink(missing_ok=True)
+                lease.close()  # release before another command can claim the window
 
 
 @contextmanager
@@ -8081,13 +8719,13 @@ BUILDERS_FILE = "builders.json"  # under <git common dir>/orchestrate: the lead'
 def working_builders(worktree: Path) -> dict:
     """The lead's working number of builders, set with `builders --set`: {count, why, at}, or {} when none is set."""
     got = read_json_file(loop_dir(worktree) / BUILDERS_FILE) or {}
-    return got if isinstance(got.get("count"), int) and got["count"] > 0 else {}
+    return got if isinstance(got.get("count"), int) and got["count"] >= 0 else {}
 
 
 def builder_limit(worktree: Path, prof: dict) -> int | None:
     """How many builders may run at once: the lead's working number, never past the user's most on the settings'
     Builders line. None when neither sets one, and the work alone decides."""
-    counts = [n for n in (prof.get("builders"), working_builders(worktree).get("count")) if n]
+    counts = [n for n in (prof.get("builders"), working_builders(worktree).get("count")) if n is not None]
     return min(counts) if counts else None
 
 
@@ -8113,6 +8751,14 @@ def run_again(a: argparse.Namespace, stem: str, worktree: Path, host: str | None
                         ("--effort", None if host else getattr(a, "effort", None))):
         if value:
             args += [flag, value]
+    if why := (FAILOVER_WHY if host else getattr(a, "why", None)):
+        args += ["--why", why]
+    if getattr(a, "quiet", False):
+        args.append("--quiet")
+    if (getattr(a, "quiet", False) or host) and a.work_package:
+        args.extend(["--work-package", a.work_package])
+    if host and (message := getattr(a, "message", None)):
+        args.extend(["--message", message])
     if getattr(a, "one_step", False) and not STEPS_PARENT:
         args.append("--one-step")
     return loop_cmd(*args)
@@ -8125,7 +8771,6 @@ def run_again(a: argparse.Namespace, stem: str, worktree: Path, host: str | None
 # for a banked reset (`quota --plan agree`), it favours that host until the reset is worth redeeming. A host that is
 # out of quota, not installed or at its own builder cap is passed over.
 
-QUOTA_READ_S = 10 * 60.0  # a host's reading younger than this is used without asking the host again
 PLAN_WEIGHT = 50.0  # how strongly an agreed reset plan that is short of its target pulls work to its host
 
 
@@ -8137,7 +8782,7 @@ def host_installed(host: str) -> bool:
 def read_codex_quota() -> dict:
     srv = None
     try:
-        srv = CodexAppServer()
+        srv = relay_codex.AppServer(CODEX, timeout=15)
         return host_quota.read_codex(lambda method, params: srv.call(method, params, timeout=20))
     except Exception as e:
         return {"host": "codex", "read_at": time.time(), "source": "app-server", "error": str(e)[:200],
@@ -8151,22 +8796,30 @@ def host_reading(host: str, refresh: bool = False) -> dict | None:
     """`host`'s latest quota reading: the stored one while it is fresh, else read now from the host itself, which
     costs no model call on any host. A failed read keeps the last good one, with the error beside it."""
     stored = host_quota.latest(host)
-    if SERVING_READ_ONLY or os.environ.get("ORCHESTRATE_NO_QUOTA_READ") or not refresh and stored and \
-            time.time() - (stored.get("read_at") or 0) < QUOTA_READ_S:
+    if SERVING_READ_ONLY or os.environ.get("ORCHESTRATE_NO_QUOTA_READ") or not refresh and host_quota.is_fresh(stored):
         return stored
     if not host_installed(host):
         return stored
     if host == "codex":
-        if not Path(CODEX_APP_CLI).exists():
-            return stored
-        reading = read_codex_quota()
+        reading = read_codex_quota() or {}
+        if not (reading.get("windows") or reading.get("banked") or reading.get("blocked")):
+            sample = codex_quota.latest_sample(CODEX_HOME)
+            if sample:
+                at, used, reset = sample
+                if time.time() - host_quota.FRESH_S <= at <= time.time() < reset and (
+                        not stored or at > stored.get("read_at", 0)):
+                    others = [w for w in (stored or {}).get("windows") or [] if w["name"] != "seven_day"]
+                    reading = {"host": host, "source": "local-rollouts", "read_at": at,
+                               "banked": (stored or {}).get("banked") or [],
+                               "windows": [{"name": "seven_day", "label": "weekly", "used_pct": used,
+                                            "resets_at": reset}, *others]}
     elif host == "claude":
         reading = host_quota.read_claude(CLAUDE, env=clean_env("quota"))
     elif host == "antigravity":
         reading = host_quota.read_agy(AGY, env=agy_env("quota"))
     else:
         return stored
-    if reading.get("windows") or reading.get("banked"):
+    if reading.get("windows") or reading.get("banked") or reading.get("blocked"):
         return host_quota.record(reading)
     return {**stored, "error": reading.get("error"), "stale": True} if stored else reading
 
@@ -8186,40 +8839,116 @@ def builders_on(worktree: Path | None) -> dict:
     return out
 
 
-def route(prof: dict, role: str, exclude=(), fallback: str | None = "default", worktree: Path | None = None,
-          stick: str | None = None, refresh: bool = False) -> dict | None:
-    """The host, model and effort for one agent of kind `role`, chosen among the hosts its row of the Agents table
-    gives, less `exclude`. Returns {"host", "model", "effort", "why", "others"}, or None with no table row for the
-    role. `host` is None when every host in the row is out, with `fallback` given, else the default host. `stick` is
-    the host the work package ran on last: it stays there while that host is open, so its session resumes."""
-    table = prof.get("agents_table") or {}
-    r = role
-    while r and r not in (table.get("allowed") or {}):
-        r = ROLE_FALLBACK.get(r)
-    allowed = [h for h in (table.get("allowed") or {}).get(r or "", []) if h not in set(exclude)]
-    if not table or not r:
+HOST_RETRY_S = 10 * 60
+
+
+def launch_failure(error: str, code: int | None) -> str | None:
+    """Identify failures that another model or host can get around."""
+    if code in (None, 0, 124, 130):
         return None
+    if code == 127 or re.search(
+            r"not logged in|please (?:log|sign) in|please (?:run|use) /login|log out and sign in again|"
+            r"authentication failed|\bunauthorized\b", error, re.I):
+        return "host"
+    if re.search(r"unrecognized model|unknown model|invalid model|model (?:is )?not (?:found|available|supported)",
+                 error, re.I):
+        return "model"
+    if re.search(r"\b(?:quota (?:has been )?exceeded|quota exhausted|out of quota|rate[- ]limit(?:ed|s? (?:exceeded|reached))|"
+                 r"usage limit(?:ed| exceeded| reached)|hit your (?:usage )?limit|resource[_ ]exhausted|"
+                 r"too many requests)\b|\b(?:HTTP|status(?: code)?)[:= ]+429\b", error, re.I):
+        return "quota"
+    if re.search(r"\b(?:service unavailable|connection refused|temporarily unavailable|overloaded_error)\b|"
+                 r"\b(?:HTTP|status(?: code)?)[:= ]+(?:50[23]|529)\b", error, re.I):
+        return "transient"
+    return None
+
+
+def recent_launch_failures(worktree: Path | None, supervised: bool = False) -> dict:
+    """Keep recent failures for routing. Supervised starts also wait for a successful turn after a confirmed CLI
+    failure, since an elapsed cooldown says nothing about whether the CLI has recovered."""
+    failures, blips = {}, {}
+    if worktree is None:
+        return failures
+    cutoff = since_stamp(HOST_RETRY_S / 3600)
+    try:
+        for row in ledger_rows(worktree):
+            host, model = row.get("host"), row.get("model")
+            at = row.get("at") or ""
+            if not host or not at:
+                continue
+            run = (host, model, row.get("role"), row.get("module"), row.get("work_package"))
+            failure = launch_failure(row.get("stderr") or "", row.get("exit"))
+            if failure == "transient":
+                previous = blips.get(run)
+                blips[run] = at
+                if not previous or (datetime.fromisoformat(at) - datetime.fromisoformat(previous)).total_seconds() > HOST_RETRY_S:
+                    continue
+            else:
+                blips.pop(run, None)
+            if row.get("exit") == 0:
+                failures.pop((host, None), None)
+                failures.pop((host, model), None)
+                continue
+            if failure and (at >= cutoff or (supervised and failure != "quota")):
+                failures[host, model if failure in ("model", "quota") else None] = at
+    except (Exception, SystemExit):
+        pass
+    return failures
+
+
+def route_role(prof: dict, role: str) -> str | None:
+    table = prof.get("agents_table") or {}
+    roles = table.get("roles") or {}
+    allowed = table.get("allowed") or {}
+    if role == "design" and role not in roles and "review" in allowed:
+        return "review"
+    return role if role in allowed else None
+
+
+def route(prof: dict, role: str, exclude=(), worktree: Path | None = None,
+          stick: str | None = None, refresh: bool = False, pinned: str | None = None,
+          model_override: str | None = None, avoid: str | None = None, supervised: bool = False) -> dict | None:
+    """Choose among the Agents table cells. Prefer a usable pin, then the current host, then a primary cell.
+    When all cells are unavailable, return the reasons without selecting a host."""
+    table = prof.get("agents_table") or {}
+    r = route_role(prof, role)
+    if r is None:
+        return None
+    allowed = [h for h in table["allowed"][r] if h not in exclude]
+    # An intentional override can name a host outside the row. Failover still uses the agreed cells.
+    if pinned and pinned not in allowed and pinned not in exclude:
+        allowed.insert(0, pinned)
+    supervised = supervised or os.environ.get(SUPERVISED_ENV) == "1"
+    failures = recent_launch_failures(worktree, supervised)
     caps = prof.get("builders_by_host") or {}
     running = builders_on(worktree) if role == "build" and caps else {}
     plans = host_quota.plans()
     views, others = [], []
     for order, host in enumerate(allowed):
-        model, effort = role_setting(prof, role, host)
+        model = (model_override if not pinned or host == pinned else None) or launch_model(prof, role, host)
+        _, effort = role_setting(prof, role, host)
         effort = effort or ("high" if role == "plan" else prof.get("effort"))
+        backup = (((table.get("roles") or {}).get(r) or {}).get("hosts") or {}).get(host, {}).get("backup", False)
         if not host_installed(host):
             others.append({"host": host, "open": False, "why": "not installed"})
             continue
-        if role == "build" and host in caps and running.get(host, 0) >= caps[host]:
+        if failed := (failures.get((host, None)) or failures.get((host, model))):
+            others.append({"host": host, "model": model, "open": False,
+                           "why": f"CLI failed at {failed}. Automatic routing waits for recovery." if supervised else
+                                  f"CLI failed at {failed}. Retry after {HOST_RETRY_S // 60} minutes."})
+            continue
+        if host != pinned and role == "build" and host in caps and running.get(host, 0) >= caps[host]:
             others.append({"host": host, "open": False, "why": f"at its cap of {caps[host]} builders"})
             continue
         try:
             reading = host_reading(host, refresh)
             view = host_quota.summary(reading) if reading else None
+            assessment = host_quota.loss_score(view, model) if view and (view.get("windows") or view.get("blocked")) else None
         except Exception as e:
-            view, reading = None, {"error": str(e)[:200]}
-        if view and view.get("windows"):
-            lost, why, open_ = host_quota.loss_score(view, model)
-            known = True
+            view, reading, assessment = None, {"error": str(e)[:200]}, None
+        if assessment is not None:
+            lost, why, open_ = assessment
+            known = why != "no quota reading"
         else:
             lost, why, open_, known = 0.0, "no quota reading" + (f" ({reading.get('error')})" if reading and
                                                                   reading.get("error") else ""), True, False
@@ -8230,26 +8959,36 @@ def route(prof: dict, role: str, exclude=(), fallback: str | None = "default", w
                 pull = max(pull, PLAN_WEIGHT + gap)
                 why += f"; agreed plan for the banked reset expiring {host_quota.when_text(p.get('expires_at'))}"
         views.append({"host": host, "model": model, "effort": effort, "open": open_, "known": known,
-                      "score": lost + pull, "why": why, "order": order})
+                      "score": lost + pull, "why": why, "order": order, "backup": backup})
     open_views = [v for v in views if v["open"]]
-    others += [{"host": v["host"], "open": False, "why": v["why"]} for v in views if not v["open"]]
+    others += [{k: v[k] for k in ("host", "model", "open", "why")} for v in views if not v["open"]]
     if not open_views:
-        if fallback is None:
-            return {"host": None, "why": "every host in the Agents table is out or unavailable", "others": others}
-        host = default_host(prof)
-        model, effort = role_setting(prof, role, host)
-        return {"host": host, "model": model, "effort": effort, "why": "every host in the Agents table is out or "
-                "unavailable, so the default host", "others": others, "all_out": True}
-    open_views.sort(key=lambda v: (not v["known"], -v["score"], v["order"]))
+        return {"host": None, "why": "every host in the Agents table is out or unavailable",
+                "others": others, "all_out": True}
+    open_views.sort(key=lambda v: (v["host"] != pinned, v["host"] != stick, v["backup"],
+                                   v["host"] == avoid, not v["known"], -v["score"], v["order"]))
     pick = open_views[0]
-    if stick and any(v["host"] == stick for v in open_views) and stick != pick["host"]:
-        pick = next(v for v in open_views if v["host"] == stick)
-        pick = {**pick, "why": f"stays on {stick}, where this work package ran last and its session resumes; " +
-                pick["why"]}
-    others += [{"host": v["host"], "open": True, "why": v["why"]} for v in open_views if v is not pick and
-               v["host"] != pick["host"]]
-    return {"host": pick["host"], "model": pick["model"], "effort": pick["effort"], "why": pick["why"],
-            "others": others}
+    why = pick["why"]
+    if pinned and pick["host"] != pinned:
+        why = f"{pinned} is unavailable; {why}"
+    if pick["backup"] and pick["host"] != pinned:
+        why = f"using a backup cell; {why}"
+    if stick == pick["host"] and stick != pinned:
+        why = f"stays on {stick} to resume its session; {why}"
+    others += [{k: v[k] for k in ("host", "model", "open", "why", "backup")} for v in open_views[1:]]
+    return {"host": pick["host"], "model": pick["model"], "effort": pick["effort"], "why": why, "others": others}
+
+
+def try_route(prof: dict, role: str, **kwargs) -> dict | None:
+    """A broken routing read leaves the caller's ordinary host selection available."""
+    try:
+        return route(prof, role, **kwargs)
+    except (Exception, SystemExit):
+        return None
+
+
+def failover_host(prof: dict, role: str, host: str, worktree: Path) -> str | None:
+    return (try_route(prof, role, exclude={host}, worktree=worktree) or {}).get("host")
 
 
 def builders_by_host(text: str, hosts) -> dict:
@@ -8280,10 +9019,10 @@ def other_host(host: str, prof: dict | None = None, role: str = "build") -> str:
     prof = prof or LAST_PROFILE.get("prof")
     if prof:
         try:
-            picked = route(prof, role, exclude={host}, fallback=None)
+            picked = route(prof, role, exclude={host})
         except Exception:  # routing reads quota, which must never cost a result line its `next`
             picked = None
-        if picked:
+        if (picked or {}).get("host"):
             return picked["host"]
     return "claude" if host == "codex" else "codex"
 
@@ -8299,45 +9038,119 @@ def not_ready_message(why: str, checkout: Path | None) -> str:
              "be met as written` and why.")
 
 
+def forward_run_message(a: argparse.Namespace, worktree: Path, stem: str) -> None:
+    if not getattr(a, "message", None):
+        return
+    key = stem.upper()
+    with build_message_lock(worktree, key):
+        who = run_holder_info(worktree, key)
+        if who.get("role") != "build":
+            return
+        mid = who.get("work_package")
+        flags = [flag for flag, attr, default in (
+            ("--human-rule", "human_rule", None), ("--clear-human-rules", "clear_human_rules", False),
+            ("--fresh", "fresh", False), ("--host", "host", None), ("--model", "model", None),
+            ("--effort", "effort", None), ("--review-host", "review_host", None),
+            ("--checks-only", "checks_only", False), ("--no-design-review", "no_design_review", False),
+            ("--no-progress-hours", "no_progress_hours", 4.0),
+            ("--turn-timeout-hours", "turn_timeout_hours", TURN_TIMEOUT_HOURS),
+        ) if getattr(a, attr, default) not in (None, default)]
+        if flags:
+            note = f"Run the full command again when the active run stops so it can apply {', '.join(flags)}."
+            receipt = {"unapplied_flags": flags}
+        elif not mid or not who.get("accepting_messages") or a.work_package not in (None, mid):
+            note = "The active run is outside the requested work package's builder turns. Retry when it stops."
+            receipt = {}
+        else:
+            path = save_build_message(worktree, key, mid, a.message)
+            note = ("Queued for the next builder turn on this work package. If this run ends first, "
+                    "the message stays pending for the same work package.")
+            receipt = {"message_queued": True, "message_file": str(path)}
+    unmark(None)  # a message is not a new run and must not replace its result
+    print(json.dumps({"result": "IN_PROGRESS_ELSEWHERE", "module": stem, "work_package": mid,
+                      "message_queued": False, **receipt, "note": note, "version": VERSION}))
+    raise SystemExit(0 if receipt.get("message_queued") else 1)
+
+
 def cmd_run(a: argparse.Namespace) -> None:
     new_command()
+    if getattr(a, "quiet_max", None):
+        if not getattr(a, "quiet", False):
+            raise SystemExit("error: --quiet-max was a run-wide limit and requires the old --quiet flag")
+        print("warning: --quiet-max no longer limits a run. Each measurement under lock quiet uses Lock hold limit.",
+              file=sys.stderr)
     worktree = Path(a.worktree).resolve()
+    if not worktree.is_dir() or git(worktree, "rev-parse", "--show-toplevel").returncode:
+        emit("INVALID", module=a.module, problems=[f"{worktree} is not an existing git worktree"],
+             next=next_cmd(loop_cmd("ready", "--worktree", "."), "lead",
+                           "run from an existing checkout, and the script can find or make the module worktree"))
+    older_ref = None
     if not_yet := unplanned(worktree):
-        emit("INVALID", module=a.module, problems=[not_yet["reason"]], next=not_yet["next"])
-    prof = profile(worktree, strict=True)
-    host, model, effort = resolve(a, prof, "build")
-    preflight(host, worktree, "build")
-    stem = module_stem(worktree, prof, a.module)
+        older_ref = not_yet.get("behind")
+        if not older_ref:
+            emit("INVALID", module=a.module, problems=[not_yet["reason"]], next=not_yet["next"])
+    try:
+        prof = profile(worktree, strict=True)
+    except SystemExit as refused:
+        # The local checkout may predate the plan layout or the settings themselves.
+        # Only a current tip that passes the strict checks can supersede that refusal.
+        if not older_ref and " migrate --worktree " not in str(refused):
+            raise
+        try:
+            if older_ref:
+                ref = git(worktree, "rev-parse", older_ref).stdout.strip()
+            else:
+                preliminary = profile(worktree, flat_ok=True, old_ok=True, read_tip=True)
+                ref = tip(worktree, preliminary)
+            if ref == head_commit(worktree):
+                raise refused
+            prof = profile(verify_tree(worktree, "_settings", ref), strict=True)
+        except (TipError, SystemExit):
+            raise refused from None
+    stem = stem_at_tip(worktree, prof, a.module)
     key = stem.upper()
-    lead_tree = worktree  # where the lead runs it, and where plan files it hasn't merged would be
-    worktree, how = module_worktree(worktree, prof, stem)
-    if how:
-        a.worktree = str(worktree)
-        EMIT_EXTRA["worktree"] = {"path": str(worktree), "branch": build_branch(stem), "how": how}
+    forward_run_message(a, worktree, stem)
+    check_host_pin(a, prof, "build")
+    wait_for_maintenance(worktree, module=key)
+    lead_tree = worktree
     again = run_again(a, stem, worktree)
-    # Items that need access or hardware are done only in a session the user can see and answer.
-    headless = host not in APP_HOSTS or visible_unavailable(host) is not None
     if not run_lock(worktree, key):
+        forward_run_message(a, worktree, stem)
         who = run_holder_info(worktree, key)
         emit("IN_PROGRESS_ELSEWHERE", module=stem, by="another run on this repository" + holder_text(who),
              **({"holder": who} if who else {}), next=next_cmd(
                  again, "lead", f"another `run` on this repository holds {stem}{holder_text(who)}; run it again once "
                                 "that one stops (`runs` shows whether it's still working)"))
+    with file_lock(build_tree_lock(worktree, stem)):
+        worktree, how = module_worktree(worktree, prof, stem)
+    if how:
+        a.worktree = str(worktree)
+        EMIT_EXTRA["worktree"] = {"path": str(worktree),
+                                  "branch": git(worktree, "branch", "--show-current").stdout.strip(), "how": how}
+    again = run_again(a, stem, worktree)
     install_stop()
-    loop_register(worktree, "build", module=stem, host=host, model=model, effort=effort,
+    loop_register(worktree, "build", module=stem,
                   **({"checks_only": True} if getattr(a, "checks_only", False) else {}))
-    git_dir = git(worktree, "rev-parse", "--absolute-git-dir").stdout.strip()
-    state_dir = Path(git_dir) / "orchestrate"
+    state_path = build_state_path(worktree, stem)
+    state_dir = state_path.parent
     state_dir.mkdir(parents=True, exist_ok=True)
-    state_path = state_dir / f"{stem}.json"
     run_started = time.time()  # a refusal `merge` saved for a broken main branch counts only from this run on
 
     sync_worktree(worktree, prof)
+    link_evidence(worktree, prof["evidence"], remember=True)
 
     def unlanded(then: dict | None) -> dict:
         """`next` for a run that stops short, or `adopt` when plan files haven't merged (only looked for here, since
         plans are read at the tip and a run that builds needn't pay for the look)."""
         return drift_fields(plan_drift(lead_tree, prof, start_tip), lead_tree, then)
+
+    def run_builder_limit(mid: str) -> int | None:
+        limit = builder_limit(worktree, prof)
+        if limit == 0 and not getattr(a, "checks_only", False):
+            emit("REFUSED", module=stem, work_package=mid, problems=["builders --set 0 holds new builders"],
+                 next=next_cmd(loop_cmd("builders", "--worktree", str(worktree), "--clear"), "lead",
+                               "clear the working number when builders can start again", then=again))
+        return limit
 
     # An owed design review runs here first, as `review --work-package design` would, unless the lead opted out; a
     # DESIGN OK carries on to build in the same run.
@@ -8357,17 +9170,49 @@ def cmd_run(a: argparse.Namespace) -> None:
                  **unlanded(next_cmd(
                      loop_cmd("plan", "--worktree", str(worktree), *module_args(stem), "--task", f"Plan module {stem}"), "lead",
                      f"{stem} isn't planned at the main branch's tip")))
-        step = next_step(key, proj, holds(worktree), me(worktree))
-        lifts = (("needs_access", "needs_hardware") if not headless else ()) + \
-            (("needs_context",) if getattr(a, "message", None) else ())
-        gone = block_gone(worktree, prof, step, start_tip)
-        if step["status"] == "blocked" and (step.get("reason") in lifts or gone):
+        step = next_step(key, proj, holds(worktree), me(worktree), include_design_package=True)
+        if not attempt:
+            previous = read_json_file(state_path) or {}
+            stick = previous.get("host") if previous.get("work_package") == step.get("work_package") and \
+                previous.get("thread") and not a.fresh else None
+            unavailable = None
+            try:
+                host, model, effort = resolve(a, prof, "build", stick=stick)
+            except NoRoute as e:
+                # Local checks and reviews can proceed while every builder is unavailable.
+                unavailable = e.fields
+                host = default_host(prof)
+                model, line_effort = role_setting(prof, "build", host)
+                effort = line_effort or prof["effort"]
+            else:
+                preflight(host, worktree, "build")
+            loop_note(host=host, model=model, effort=effort)
+            # Access and hardware blocks require a session the user can see.
+            headless = host not in APP_HOSTS or visible_unavailable(host) is not None
+        if a.work_package:
+            requested = next((m for m in (proj[key]["doc"] or {}).get("work_packages", [])
+                              if isinstance(m, dict) and m.get("id") == a.work_package), {})
+            if requested.get("status") == "parked" and requested.get("park_reason"):
+                emit("WAITING", module=stem, work_package=a.work_package, status="parked",
+                     reason=requested["park_reason"])
+        lifts = ("needs_access", "needs_hardware") if not headless else ()
+        if getattr(a, "quiet", False) and a.work_package in (None, step.get("work_package")):
+            lifts += ("needs_quiet",)
+        message_answers = (a.work_package in (None, step.get("work_package")) and
+                           getattr(a, "message", None) and
+                           step.get("reason") not in ("too_many_failed_reviews", "needs_human_feedback", "needs_quiet"))
+        gone = block_gone(worktree, prof, step, start_tip) if step.get("reason") != "needs_quiet" else None
+        if step["status"] == "blocked" and (step.get("reason") in lifts or gone or message_answers):
+            if step.get("reason") == "needs_quiet":
+                run_builder_limit(step["work_package"])
             # what this block waits for is here: a visible run with the user at the machine, the missing fact in
             # the lead's --message, or the builder's work merged since it stopped. The run unblocks it itself
             def reopen(tree, mid=step["work_package"]):
                 path = tree / done_rel(prof, stem)
                 doc = json.loads(path.read_text())
                 m = find(doc, mid)
+                if m.get("status") != "blocked" or blocked_of(m) != step["blocked"]:
+                    return []
                 m["status"] = "in_progress"
                 m.pop("blocked", None)
                 write_json(path, doc)
@@ -8383,29 +9228,39 @@ def cmd_run(a: argparse.Namespace) -> None:
             sync_worktree(worktree, prof)
             start_tip = tip(worktree, prof)
             proj = project(worktree, prof, start_tip)
-            step = next_step(key, proj, holds(worktree), me(worktree))
+            step = next_step(key, proj, holds(worktree), me(worktree), include_design_package=True)
         if step["status"] != "design_not_approved" or getattr(a, "no_design_review", False) or \
                 getattr(a, "checks_only", False) or attempt:
             break
+        pending = {}
+        if a.message and (target := a.work_package or step.get("work_package")):
+            path = save_build_message(worktree, key, target, a.message)
+            pending = {"pending_messages": [str(path)]}
+            a.message = None
         reviewer = design_review_host(prof, proj[key]["record"], host, getattr(a, "review_host", None))
         # `--model` and `--effort` on `run` are the builder's. The design review takes them only where the project settings
         # has no line for a design reviewer (or a reviewer) on that host.
         set_model, set_effort = role_setting(prof, "design", reviewer)
         review = review_once(argparse.Namespace(module=stem, work_package="design", commit=None, worktree=str(worktree),
-                                                host=reviewer,
-                                                model=None if set_model or reviewer != host else a.model,
-                                                effort=None if set_effort else a.effort,
+                                                host=getattr(a, "review_host", None) if route_role(prof, "design") else reviewer,
+                                                model=None if route_role(prof, "design") or set_model or reviewer != host else a.model,
+                                                effort=None if route_role(prof, "design") or set_effort else a.effort,
                                                 turn_timeout_hours=a.turn_timeout_hours), locked=True)
         # the build row starts its own count; the design review's turns and tokens are under `design_review`
-        loop_note(role="build", work_package=None, turns=0, usage={}, turn_started_at=None)
+        loop_note(role="build", host=host, model=model, effort=effort, work_package=None,
+                  turns=0, usage={}, turn_started_at=None)
+        if review.get("result") == "HOST_FAILED" and (review.get("host_failover") or review.get("routing_unavailable")):
+            emit("HOST_FAILED", module=stem, work_package="design", design_review=review, **pending,
+                 **{k: review[k] for k in ("reason", "host_failover", "routing_unavailable") if k in review},
+                 **unlanded(review.get("next")))
         if review.get("counted") is False:  # it judged a plan that changed while it ran
-            emit("DESIGN_NOT_APPROVED", module=stem, design_review=review, **unlanded(review.get("next")))
+            emit("DESIGN_NOT_APPROVED", module=stem, design_review=review, **pending, **unlanded(review.get("next")))
         if review.get("verdict") != "DESIGN OK":
-            emit("DESIGN_NOT_APPROVED", module=stem, design_review=review,
-                 **unlanded(design_review_next(review, stem, worktree, prof)))
+            emit("DESIGN_NOT_APPROVED", module=stem, design_review=review, **pending,
+                 **unlanded(review.get("next") or design_review_next(review, stem, worktree, prof)))
         # Every later result of this run says the review ran, with its verdict and tokens, so cost adds up.
         EMIT_EXTRA["design_review"] = {k: review.get(k) for k in ("result", "verdict", "host", "model", "effort",
-                                                                  "review", "review_commit", "session", "usage")
+                                                                  "review", "review_commit", "session", "usage", "routed")
                                        if review.get(k) is not None}
         sync_worktree(worktree, prof)
     if a.work_package and step.get("work_package") != a.work_package:
@@ -8416,6 +9271,11 @@ def cmd_run(a: argparse.Namespace) -> None:
     if step["status"] != "can_start":
         emit(RUN_RESULTS[step["status"]], **step, **unlanded(next_for(step, worktree, prof, proj)))
     mid = step["work_package"]
+    if unavailable and not getattr(a, "checks_only", False):
+        if a.message:
+            path = save_build_message(worktree, key, mid, a.message)
+            unavailable["pending_messages"] = [str(path)]
+        emit("HOST_FAILED", module=stem, work_package=mid, **unavailable)
     loop_note(work_package=mid)
     if host == "codex":  # the browser warning covers only the work package this run builds
         for w in browser_warnings(worktree, stem, mid):
@@ -8431,8 +9291,11 @@ def cmd_run(a: argparse.Namespace) -> None:
                      "--said", "<what the user said>"), "lead", why, decides="human",
             ask="Before the first build: which programs should the agents build with, and is there a most you want "
                 "running at once, or no limit?", then=again))
-    limit = builder_limit(worktree, prof)
-    if limit and not getattr(a, "checks_only", False):
+    limit = run_builder_limit(mid)
+    if getattr(a, "quiet", False):
+        a.message = "\n\n".join(filter(None, (
+            a.message, "The saved block asks you to retry the measurement with `lock quiet`.")))
+    if limit is not None and not getattr(a, "checks_only", False):
         # A new run counts the builders waiting for a slot as holding one, so a builder coming back after a review or
         # a planner goes first
         with slot_lock(worktree):
@@ -8445,7 +9308,8 @@ def cmd_run(a: argparse.Namespace) -> None:
                 others = builders_running(worktree, waiting=True)
                 working = [r for r in others if "waiting_since" not in r]
                 ahead = [r for r in others if "waiting_since" in r and (r["waiting_since"], r["pid"]) < (since, os.getpid())]
-                if len(working) + len(ahead) < builder_limit(worktree, prof):
+                limit = builder_limit(worktree, prof)
+                if limit is None or len(working) + len(ahead) < limit:
                     loop_note(step=None, waiting_since=None)
                     others = working
                     break
@@ -8453,7 +9317,7 @@ def cmd_run(a: argparse.Namespace) -> None:
             if _STOP:
                 emit("PAUSED", module=stem, work_package=mid, reason="stopped while waiting for a builder slot")
             time.sleep(SLOT_POLL_S)
-        if len(others) >= limit:
+        if limit is not None and len(others) >= limit:
             names = ", ".join(f"{r['module'] or '?'} {r['work_package'] or ''}".strip() for r in others)
             be = "is" if len(others) == 1 else "are"
             running = f"{plural(len(others), 'builder')} {be} already running in this repository ({names})"
@@ -8482,6 +9346,19 @@ def cmd_run(a: argparse.Namespace) -> None:
              next=next_for({**step, "status": "in_progress_elsewhere", "by": holder}, worktree, prof, proj))
 
     # Only now is this run sure to build, so only now does it move the builder's branch.
+    authorised_hash = proj[key]["record"]["work_packages"][mid]["definitions"]
+    asks = lambda doc: next((definitions(m) for m in doc.get("work_packages") or [] if m.get("id") == mid), None)
+    recovery_note = ""
+    if not getattr(a, "checks_only", False):
+        parked = {m["id"] for m in proj[key]["doc"]["work_packages"] if m.get("status") == "parked"}
+        worktree, recovery_note = prepare_build_tree(worktree, prof, stem, mid, start_tip, authorised_hash, parked)
+        a.worktree = str(worktree)
+        loop_note(worktree=str(worktree))
+        link_evidence(worktree, prof["evidence"], remember=True)
+        again = run_again(a, stem, worktree)
+        state_path = build_state_path(worktree, stem)
+        state_dir = state_path.parent
+        state_dir.mkdir(parents=True, exist_ok=True)
     caught = {}
     try:
         if caught := catch_up(worktree, prof, tip(worktree, prof)):
@@ -8489,8 +9366,6 @@ def cmd_run(a: argparse.Namespace) -> None:
     except TipError:
         pass
     done = load_done(worktree, stem, prof)
-    authorised_hash = proj[key]["record"]["work_packages"][mid]["definitions"]
-    asks = lambda doc: next((definitions(m) for m in doc.get("work_packages") or [] if m.get("id") == mid), None)
     behind = ""  # what the builder settles first, when the script couldn't rebase its branch onto new plan files
     if asks(done) != authorised_hash and not is_ancestor(worktree, start_tip, "HEAD") and \
             (at_tip := show(worktree, start_tip, done_rel(prof, stem))) is not None:
@@ -8529,7 +9404,8 @@ def cmd_run(a: argparse.Namespace) -> None:
     # with `Review host: other` only a review host the lead named is kept: otherwise each review decides its own,
     # against the builder for a work package and the planner for a design
     note_run(worktree, stem, host, getattr(a, "review_host", None) if prof.get("review_host") == "other" else
-             review_host(prof, host, getattr(a, "review_host", None)))
+             (getattr(a, "review_host", None) if route_role(prof, "review") else
+              review_host(prof, host, getattr(a, "review_host", None))))
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
     # "PIN" is the name before 2.1.0, still in the state files of runs started earlier.
     fresh = (a.fresh or state.get("work_package") != mid or state.get("result") in ("WRONG_MODEL_OR_EFFORT", "PIN")
@@ -8562,18 +9438,10 @@ def cmd_run(a: argparse.Namespace) -> None:
     resumable = host in BUILT_IN_HOSTS
 
     def routed_away() -> str | None:
-        """With an Agents table, the host routing moves this work to when its own host runs out: the user agreed
-        to every cell in the row, so moving needs no question while another host has quota."""
-        if not (prof.get("agents_table") or {}).get("allowed", {}).get("build"):
-            return None
-        try:
-            picked = route(prof, "build", exclude={host}, fallback=None, worktree=worktree, refresh=True)
-        except Exception:
-            return None
-        return (picked or {}).get("host")
+        return failover_host(prof, "build", host, worktree)
 
-    def floor_next() -> dict:
-        if moved := routed_away():
+    def floor_next(moved: str | None) -> dict:
+        if moved:
             return next_cmd(run_again(a, stem, worktree, moved), "lead",
                             f"the {host} host failed or ran out (quota, sign-in or outage); the Agents table allows "
                             f"{moved}, which has quota, so the work moves there")
@@ -8581,11 +9449,11 @@ def cmd_run(a: argparse.Namespace) -> None:
                                        "once it's back, or on the other host", alternative=run_again(
                                            a, stem, worktree, other_host(host)))
 
-    def limit_next(status: str) -> dict:
+    def limit_next(status: str, moved: str | None) -> dict:
         """A Codex goal that hit its usage or budget limit: whether to wait for the reset or move the work to the
         other host spends the user's plan, so it is theirs to choose, unless the Agents table already allows a host
         that has quota."""
-        if moved := routed_away():
+        if moved:
             return next_cmd(run_again(a, stem, worktree, moved), "lead",
                             f"the Codex goal stopped: {status.replace('_', ' ')}; the Agents table allows {moved}, "
                             "which has quota, so the work moves there")
@@ -8648,15 +9516,23 @@ def cmd_run(a: argparse.Namespace) -> None:
         if source.is_file() and source.read_text(errors="replace").strip():
             blocked["handoff"] = rel
 
+        parked = False
+
         def change(tree):
+            nonlocal parked
             path = tree / done_rel(prof, stem)
             doc = json.loads(path.read_text())
             m = find(doc, mid)
+            parked = m.get("status") == "parked"
+            if parked:
+                return []
             m.update(status="blocked", blocked=blocked)
             write_json(path, doc)
             return [done_rel(prof, stem)]
         loop_write(worktree, prof, key, change, f"orchestrate: {stem} {mid} blocked: {reason}")
         drop_hold(worktree, prof, key, mid)
+        if parked:
+            continue_from_plan(f"{stem} {mid} was parked while the builder was recording its block")
         return blocked
 
     def broken_main_seen() -> dict | None:
@@ -8682,10 +9558,16 @@ def cmd_run(a: argparse.Namespace) -> None:
                    **({"main_broken": saved["main_broken"]} if saved else {}),
                    next={**then, "alternative": run_again(a, stem, worktree)})
         reason, items, what = block_for(current, named, what)
+        probe = access_probe(worktree, prof) if reason == "needs_access" else {}
+        if SESSION_PATH.get("path") == "visible" and probe.get("access_check", {}).get("exit") == 0:
+            reason = "needs_context"
+            what = ("The project's access check passed after the builder reported an access problem. "
+                    "Find which operation still fails and reconcile it with what the user said. " + what)
         blocked = record_block(reason, items, what)
         if host == "codex" and state.get("thread") and goal_status(state["thread"]) == "active":
             codex_goal_activate(state["thread"], "paused")  # `run` sets it active again
         finish(state_path, state, "BLOCKED", reason=reason, blocked=blocked, report=tail(message, 1500),
+               **({"access_probe": probe} if probe else {}),
                next=next_for({"module": stem, "work_package": mid, "status": "blocked", "reason": reason,
                               "blocked": blocked}, worktree, prof))
 
@@ -8719,7 +9601,13 @@ def cmd_run(a: argparse.Namespace) -> None:
         head = head_commit(worktree)
         review = needs_review(current, done, (tip_rec.get("work_packages") or {}).get(mid))
 
+        deferred = None
+
         def change(tree):
+            nonlocal deferred
+            deferred = build_plan_changed(tree, prof, head_commit(tree), key, mid, authorised_hash, proj[key])
+            if deferred:
+                return []
             doc = json.loads((tree / done_rel(prof, stem)).read_text())
             rec = record_in(tree, prof, stem, doc)
             e = entry(rec, mid)
@@ -8746,15 +9634,18 @@ def cmd_run(a: argparse.Namespace) -> None:
                    reason=f"the script couldn't record that {mid} is Ready for Review: {detail}",
                    next=next_cmd(again, "lead", "the checks passed but the record couldn't be written; run it again, "
                                                 "and the script re-checks and records it"))
+        if deferred:
+            continue_from_plan(deferred)
         if not review:
             drop_hold(worktree, prof, key, mid)
         if state.get("usage"):
             state["ready_usage_at"] = dict(state["usage"])  # the next record on this session counts from here
         reviewer = review_host(prof, host, getattr(a, "review_host", None))
+        named_reviewer = getattr(a, "review_host", None) if route_role(prof, "review") else reviewer
         then = (next_cmd(loop_cmd("review", "--module", stem, "--work-package", mid, "--commit", head,
-                                  "--worktree", str(worktree), "--host", reviewer), "lead",
+                                  "--worktree", str(worktree), *(["--host", named_reviewer] if named_reviewer else [])), "lead",
                          f"{stem} {mid} is Ready for Review at {head[:12]}"
-                         + (f", on {reviewer}, the review host" if reviewer != host else ""))
+                         + (f", on {reviewer}, the review host" if named_reviewer and reviewer != host else ""))
                 if review else
                 next_cmd(run_again(a, stem, worktree), "lead",
                          f"{stem} {mid} is Done on its checks alone (no item needs a reviewer); run "
@@ -8788,6 +9679,46 @@ def cmd_run(a: argparse.Namespace) -> None:
         if ok:
             state["reopened"] = checked
 
+    def continue_from_plan(why: str) -> None:
+        if host == "codex" and state.get("thread") and goal_status(state["thread"]) == "active":
+            codex_goal_activate(state["thread"], "paused")
+        finish(state_path, state, "WAITING", reason=why, continue_run=True,
+               next=next_cmd(again, "lead", "start from the current plan; the previous worktree keeps its work"))
+
+    def reconsider_plan(fetch: bool = True) -> None:
+        if newer_install():
+            continue_from_plan(UPGRADE_STOP)
+        if why := maintenance_pending(worktree, key):
+            continue_from_plan(why)
+        try:
+            ref = tip(worktree, prof, fetch=fetch)
+        except TipError:
+            return
+        paths = [done_rel(prof, stem), record_rel(prof, stem), design_rel(prof, stem)]
+        if ref != start_tip and git(worktree, "diff", "--quiet", start_tip, ref, "--", *paths).returncode == 1:
+            if why := build_plan_changed(worktree, prof, ref, key, mid, authorised_hash, proj[key]):
+                continue_from_plan(why)
+
+    if a.message and not getattr(a, "checks_only", False):
+        save_build_message(worktree, key, mid, a.message)
+        a.message = None
+    reconsider_plan()
+
+    def wait_for_quiet() -> None:
+        waiting_since = None
+
+        def drain_jobs() -> None:
+            nonlocal waiting_since
+            waiting_since = time.time()
+            stop_run_jobs(LIVE)
+
+        quiet_wait(worktree, before_wait=drain_jobs)
+        if waiting_since is not None:
+            state["progress_at"] += time.time() - waiting_since
+        if _STOP:
+            finish(state_path, state, "PAUSED")
+
+    wait_for_quiet()
     # A work package whose work is already merged, with every item passing, is checked before any builder turn. That is
     # a merge that finished after the run had stopped (in Thrum a builder's merge, run in the background, pushed after
     # its turn was stopped, and the run reported a failure), or a work package a builder set Ready for Review before
@@ -8822,6 +9753,12 @@ def cmd_run(a: argparse.Namespace) -> None:
             "the builder fixes what `reasons` names and merges, then runs the checks again"))
     if behind:
         script_note = behind + ("\n\n" + script_note if script_note else "")
+    elif (EMIT_EXTRA.get("worktree") or {}).get("how") == "resumed" and not is_ancestor(worktree, start_tip, "HEAD"):
+        script_note = ("The earlier worktree was restored after the preceding work landed. Its edits are still here. "
+                       f"Save them and bring this branch onto {base_ref(prof)} before relying on the changes there."
+                       + ("\n\n" + script_note if script_note else ""))
+    if recovery_note:
+        script_note = recovery_note + ("\n\n" + script_note if script_note else "")
 
     # `run` again carries on, as the app's play button would: after a pause, and after a block the lead has cleared
     # (the work package is runnable again, so a goal left `blocked` would only end every resumed turn as BLOCKED). This
@@ -8831,24 +9768,33 @@ def cmd_run(a: argparse.Namespace) -> None:
     if host == "codex" and state.get("thread") and goal_status(state["thread"]) in ("paused", "blocked") \
             and not codex_goal_activate(state["thread"]):
         new_session(f"the goal of session {state['thread']} was paused and couldn't be set active again")
-    lead_pending = bool(a.message)  # the lead's own --message, not one the script writes after a turn
     resume_retried = False
+    loop_note(accepting_messages=True)
     while True:
+        reconsider_plan(fetch=False)
         prune_idle_trees(worktree)
         # Checked before every turn, because a long run fills its session turn by turn.
         if resumable and state.get("thread") and (why := stale_session(state)):
             new_session(why)
         status = goal_status(state.get("thread")) if host == "codex" else None
         if status in ("usage_limited", "budget_limited"):
-            finish(state_path, state, "HOST_FAILED", reason=f"goal {status}", next=limit_next(status))
+            moved = routed_away()
+            finish(state_path, state, "HOST_FAILED", reason=f"goal {status}", next=limit_next(status, moved),
+                   **({"host_failover": True} if moved and status == "usage_limited" else {}))
         if status == "paused" or _STOP:
             finish(state_path, state, "PAUSED")
+        # Wait before reading the inbox, so a message sent during a quiet window reaches the upcoming turn.
+        wait_for_quiet()
+        reconsider_plan(fetch=False)
+        before_messages = a.message
+        queued = build_messages(worktree, key, mid)
+        if queued:
+            a.message = "\n\n".join(filter(None, [a.message, *(note for _, note in queued)]))
         first = state.get("thread") is None or not resumable
         feedback = (proj[key]["record"]["work_packages"].get(mid) or {}).get("human_feedback") or []
         told = text_hash(json.dumps(feedback, sort_keys=True))
         new_feedback = bool(feedback) and (first or told != state.get("feedback_told"))  # new, or more came in
         if first:
-            lead_pending = False
             lead = a.message or ("This continues earlier work on the same work package; the files show where it got to."
                                  if state["turns"] and not resumable else "")
             earlier = earlier_handoff(worktree, prof, stem, mid)
@@ -8859,16 +9805,13 @@ def cmd_run(a: argparse.Namespace) -> None:
                 earlier += earlier_session_note(worktree, find(load_done(worktree, stem, prof), mid),
                                                 state.get("last_exit"), a.turn_timeout_hours, base_ref(prof), mid,
                                                 state.get("stopped_turn"))
-            resent = a.message
             a.message = None
             prompt = build_prompt(host, headless, prof, stem, mid, find(load_done(worktree, stem, prof), mid),
                                   lead=lead, feedback=feedback if new_feedback else None, earlier=earlier, rules=rules)
         else:
-            lead_spoke, lead_pending = lead_pending, False
             if script_note:
                 a.message = script_note + (f"\n\nFrom the lead:\n{a.message}" if a.message else "")
                 script_note = ""
-            resent = a.message
             now_done = find(load_done(worktree, stem, prof), mid)
             facts = resume_facts(worktree, now_done, state.get("last_exit"), a.turn_timeout_hours,
                                  short=bool(a.message), base=base_ref(prof), stop=state.get("stopped_turn"))
@@ -8880,18 +9823,13 @@ def cmd_run(a: argparse.Namespace) -> None:
             # may postdate the goal, so they go every time.
             if status != "active":
                 prompt += "\n\n" + (binding(prof, "build", mid, work_package, done_rel(prof, stem), rules=rules,
-                                              headless=headless, lead_spoke=True)[0] if lead_spoke else restate)
+                                              headless=headless, lead_spoke=True)[0] if queued else restate)
             elif rules:
                 prompt += "\n\n" + human_rules_line(rules)
         if new_feedback:
             if not first:
                 prompt += "\n\n" + feedback_note(feedback, mid, record_rel(prof, stem))
             state["feedback_told"] = told
-        # a work package measured with no other agent working claims the machine; any other waits out such a claim
-        quiet_wait(worktree, prof, f"{stem} {mid}" if find(load_done(worktree, stem, prof), mid).get("alone") else None,
-                   f"{stem} {mid}")
-        if _STOP:
-            finish(state_path, state, "PAUSED")
         loop_note(step=f"builder turn {LIVE.get('turns', 0) + 1}" + (" (a new session)" if first and state["turns"] else ""))
         code, session, message, err, seen = run_turn(host, prof, model, effort, worktree, prompt,
                                                      None if first else state["thread"], timeout_s,
@@ -8900,12 +9838,13 @@ def cmd_run(a: argparse.Namespace) -> None:
         if not TURN_STOP:
             state.pop("stopped_turn")
         resumed_from = None if first else state.get("thread")
+        failed_launch = launch_failure(err, code)
         if resumable:
             if first:
                 state["version"] = VERSION  # the version that started this session
                 state["basis"] = session_basis()  # what it was given, which decides when it must start again
-            state["thread"] = session
-            note_thread(worktree, host, session, "build", session_title(worktree, stem, f"{mid} build"))
+            state["thread"] = (resumed_from or session) if failed_launch == "transient" else session
+            note_thread(worktree, host, state["thread"], "build", session_title(worktree, stem, f"{mid} build"))
         state.update(TURN_SIZE)
         state["turns"] += 1
         # A turn stopped at the turn limit (124) is a long turn, not a failing host: in Thrum two in a row stopped
@@ -8915,24 +9854,50 @@ def cmd_run(a: argparse.Namespace) -> None:
         state["path"] = SESSION_PATH.get("path")
         if TURN_USAGE:
             state["usage"] = add_usage(state.get("usage"), TURN_USAGE)
+        if LIVE.get("quiet_interrupted") and not _STOP:
+            loop_note(quiet_interrupted=False)
+            a.message = before_messages  # the interrupted turn may have missed these
+            state_path.write_text(json.dumps(state, indent=2))
+            if waited := wait_for_merges(worktree):
+                state["waited_for_merge"] = waited
+            wait_for_quiet()
+            # Interrupting a Codex app turn pauses its goal. The same run and checkout carry on.
+            if host == "codex" and session and goal_status(session) == "paused" and not codex_goal_activate(session):
+                new_session("the goal paused for the quiet window couldn't be set active again")
+            continue
         # A resume that failed before its turn started (no tokens) gets one try in a new session before the run
         # stops HOST_FAILED: in Thrum the lead restarted runs with --fresh 15 times for this, mostly sessions the
         # Codex app had started that `codex exec` couldn't resume.
-        if resumed_from and code not in (0, 124, 127, 130) and not _STOP and not resume_retried and \
+        if resumed_from and code not in (0, 124, 127, 130) and not failed_launch and not _STOP and not resume_retried and \
                 not any(TURN_USAGE.get(k) for k in TOKEN_KEYS):
             resume_retried = True
             new_session(f"resuming session {resumed_from} failed before its turn started"
                         + (f": {err.strip().splitlines()[-1][:300]}" if err.strip() else ""))
-            a.message = resent
+            a.message = before_messages
             state_path.write_text(json.dumps(state, indent=2))
             continue
+        if code != 127 and not failed_launch:  # a failed launch may not have received the queued messages
+            for path, _ in queued:
+                path.unlink(missing_ok=True)
         state_path.write_text(json.dumps(state, indent=2))
 
         if _STOP or code == 130:
             finish(state_path, state, "PAUSED", **({} if _STOP else {"reason": err.strip()}))
-        if code == 127 or (resumable and state["thread"] is None) or state["failed_turns"] >= 2:
-            finish(state_path, state, "HOST_FAILED", reason=floor_reason(host, code, err), exit_code=code, stderr=err,
-                   next=floor_next())
+        if failed_launch == "transient" and state["failed_turns"] == 1:
+            a.message = before_messages
+            if new_feedback:
+                state.pop("feedback_told", None)
+            continue
+        if failed_launch or (resumable and state["thread"] is None) or state["failed_turns"] >= 2:
+            moved = routed_away()
+            reason = floor_reason(host, code, err)
+            if failed_launch:
+                a.message = before_messages
+                if a.message and not moved and route_role(prof, "build"):
+                    save_build_message(worktree, key, mid, a.message)
+            fields = NoRoute({"why": reason}).fields if not moved and failed_launch and route_role(prof, "build") else {
+                "reason": reason, "next": floor_next(moved), **({"host_failover": True} if moved else {})}
+            finish(state_path, state, "HOST_FAILED", exit_code=code, stderr=err, **fields)
         bad, seen_now = pin_check(host, state.get("thread"), seen, model, effort)
         state["observed"] = still_observed(state.get("observed"), seen_now)
         if bad:
@@ -8941,7 +9906,9 @@ def cmd_run(a: argparse.Namespace) -> None:
         if host == "codex":
             state["goal"] = status or "none"  # whether the builder created its goal; without one, turns restate
         if status in ("usage_limited", "budget_limited"):
-            finish(state_path, state, "HOST_FAILED", reason=f"goal {status}", next=limit_next(status))
+            moved = routed_away()
+            finish(state_path, state, "HOST_FAILED", reason=f"goal {status}", next=limit_next(status, moved),
+                   **({"host_failover": True} if moved and status == "usage_limited" else {}))
         if status == "paused":
             finish(state_path, state, "PAUSED")
         # A `merge` the builder started in the background can outlast its turn. The run waits for it rather than
@@ -8951,19 +9918,7 @@ def cmd_run(a: argparse.Namespace) -> None:
             state["waited_for_merge"] = waited
         if _STOP:
             finish(state_path, state, "PAUSED")
-        # A planner may have re-planned this work package while the builder worked. Its checks would then never pass,
-        # since they compare the tip with the definitions this run started from, so the run stops for a new one.
-        if (now_authorised := authorised_at_tip(worktree, prof, stem, mid)) not in (None, authorised_hash):
-            finish(state_path, state, "INVALID", problems=[
-                f"a planner changed {mid}'s definitions on {base_ref(prof)} while this run was building it, so the "
-                "work can't be checked against the ones this run started from"], next=next_cmd(
-                    run_again(a, stem, worktree) + " " + shlex.join([
-                        "--message", f"A planner changed {mid}'s items on {base_ref(prof)} while you were building "
-                                     f"it. Read {done_rel(prof, stem)} again and build to the items as they now "
-                                     "stand."]), "lead",
-                    f"`run` again brings the builder's branch onto the new plan files and builds {mid} as it now "
-                    "stands; nothing is wrong with the builder's work"))
-
+        reconsider_plan()
         done = load_done(worktree, stem, prof)
         if behind and asks(done) != authorised_hash:  # the builder hasn't brought its branch onto the tip yet
             finish(state_path, state, "INVALID", problems=[
@@ -9123,12 +10078,19 @@ def review_once(a: argparse.Namespace, locked: bool = False) -> dict:
     straight into the working folder, so a review that isn't counted (invalid, stopped, or not merged) is taken back
     out of it, leaving the review that was there before."""
     undo: list = []
+    extras = dict(EMIT_EXTRA) if locked else None
     try:
         out = review_turn(a, locked, undo)
+        if locked and EMIT_EXTRA.get("routed") != extras.get("routed"):
+            out["routed"] = EMIT_EXTRA.get("routed")
     except BaseException:
         for step in undo:
             step()
         raise
+    finally:
+        if locked:
+            EMIT_EXTRA.clear()
+            EMIT_EXTRA.update(extras)
     if out.get("result") != "REVIEWED":
         for step in undo:
             step()
@@ -9151,6 +10113,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     """`review_once`'s work. It adds to `undo` what takes an uncounted review back out of the working folder."""
     worktree = Path(a.worktree).resolve()
     prof = profile(worktree, strict=True)
+    role = "design" if a.work_package == "design" else "review"
+    preferred = avoid = None
     if not a.host and prof.get("review_host"):  # the settings' Review host, against whoever made what's judged
         builder, rec = default_host(prof), {}
         try:
@@ -9159,12 +10123,20 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
         except (json.JSONDecodeError, SystemExit):
             pass
         if a.work_package == "design":  # whoever wrote the plan, when the script knows
-            reviewer = design_review_host(prof, rec, builder)
+            author = (rec.get("planner") or {}).get("host")
+            if not route_role(prof, role):
+                preferred = design_review_host(prof, rec, builder)
         else:  # whoever built it
             ready = ready_record((rec.get("work_packages") or {}).get(a.work_package))
-            reviewer = review_host(prof, ready.get("host") or builder)
-        a = argparse.Namespace(**{**vars(a), "host": reviewer})
-    host, model, effort = resolve(a, prof, "design" if a.work_package == "design" else "review")
+            author = ready.get("host") or builder
+            if not route_role(prof, role):
+                preferred = review_host(prof, author)
+        if prof.get("review_host") == "other":
+            avoid = author
+    try:
+        host, model, effort = resolve(a, prof, role, preferred, avoid)
+    except NoRoute as e:
+        return _result("HOST_FAILED", module=a.module, work_package=a.work_package, **e.fields)
     before = list(WARNINGS)
     preflight(host, worktree, "review")
     if locked:  # keep the build's loader warnings beside the review's
@@ -9172,16 +10144,27 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     stem = stem_at_tip(worktree, prof, a.module)
     key, mid, design = stem.upper(), a.work_package, a.work_package == "design"
     info = dict(host=host, model=model, effort=effort, module=stem, work_package=mid)
+    if not locked:
+        wait_for_maintenance(worktree)
     if not locked and not run_lock(worktree, key):
         who = run_holder_info(worktree, key)
-        return _result("IN_PROGRESS_ELSEWHERE", **info, by="another run on this repository" + holder_text(who),
-                       **({"holder": who} if who else {}))
+        waiting = (take_file_lock(loop_dir(worktree) / f"design-review-{key}.lock")
+                   if design and who.get("role") == "build" else None)
+        if not waiting:
+            return _result("IN_PROGRESS_ELSEWHERE", **info, by="another run on this repository" + holder_text(who),
+                           **({"holder": who} if who else {}))
+        _HELD.append(waiting)
+        loop_register(worktree, "review", **info, waiting_for="the builder's turn to finish")
+        while not run_lock(worktree, key):
+            if _STOP:
+                return _result("PAUSED", **info, reason="stopped while waiting for the builder's turn")
+            time.sleep(PLANNER_POLL_S)
     install_stop()
     if locked:  # a design review inside `run`: the same process, doing a review for now
         loop_note(role="review", work_package=mid, host=host, model=model, effort=effort)
     else:
         loop_register(worktree, "review", module=stem, work_package=mid, host=host, model=model, effort=effort)
-    quiet_wait(worktree, prof, what=f"review {stem} {mid}")
+    quiet_wait(worktree)
     if _STOP:
         return _result("PAUSED", **info, reason="stopped while waiting for a quiet window to end")
     try:
@@ -9308,7 +10291,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
               and (d.get("at") or "") >= counted_since(e_)]  # only a judgement on the reviews the counts still cover
     changed, any_change = design_changes(worktree, rec, done_path, proj[key]["doc"], design_rel(prof, stem),
                                          show(worktree, start, design_rel(prof, stem))) if design else ("", None)
-    if design and any_change is False and (rec.get("design") or {}).get("verdict") == "changes":
+    if design and any_change is False and (rec.get("design") or {}).get("verdict") == "changes" and \
+            not (getattr(a, "brief", None) and a.brief != rec["design"].get("brief")):
         why = (f"nothing in {stem}'s items or design has changed since its design review asked for changes "
                f"({rec['design'].get('review')}), so a new review would only repeat it; the planner hasn't acted yet")
         return _result("INVALID", **info, problems=[why], next=design_review_next(
@@ -9322,9 +10306,11 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
               + ("If it asks for changes, the script approves the planner's revision without another review, so ask "
                  "now for everything that has to change." if round_no >= DESIGN_REVIEW_ROUNDS else "")
               if design else "")
+    if design and getattr(a, "brief", None) and a.brief != (rec.get("design") or {}).get("brief"):
+        changed = "The lead supplied new criteria. Review the parts of the design they reach, including unchanged parts."
     context = " ".join(x.strip() for x in (changed, tasks, rounds) if x.strip())
     prompt = review_prompt(host, prof, stem, mid, start, done_path, review_path, None if design else under_review, e_,
-                           feedback, judged, moved_note, context, design, tree)
+                           feedback, judged, moved_note, context, design, tree, getattr(a, "brief", None))
     wanted = ("DESIGN OK", "DESIGN CHANGES") if design else ("PASS", "FAIL")
     try:  # the tip as the turn starts, to check what reaches it while the reviewer works
         launch_tip = tip(worktree, prof)
@@ -9342,12 +10328,26 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
                       a.turn_timeout_hours * 3600,
                       title=session_title(worktree, stem, f"{mid} review"),
                       restate=binding(prof, "review", done="" if design else done_path,
-                                      review=f"{review_path} (and files under {captures}/)")[0])
+                                      review=f"{review_path} (and files under {captures}/)")[0] +
+                      (f"\n\nThe lead's design criteria:\n{a.brief}" if getattr(a, "brief", None) else ""))
     result = out.pop("result")
     launch = launch_record(host, model, effort, SESSION_PATH.get("path"), out.pop("observed", None))
     if out.get("usage"):
         launch["usage"] = out["usage"]
     if result != "FINISHED":
+        if result == "HOST_FAILED" and launch_failure(out.get("stderr") or "", out.get("exit_code")):
+            if latest.is_file() and latest.read_text(errors="replace") != before_review:
+                archived, _ = keep_review(evidence_root(worktree), latest)
+                out["unmerged_review"] = str(evidence_root(worktree) / archived)
+            out.update(keep_leftovers(tree, prof, f"{stem} {mid}", actor="reviewer"))
+            if needs_preservation(tree, start, out):
+                out["next"] = preserve_before_retry(tree)
+            elif moved := failover_host(prof, role, host, worktree):
+                then = loop_cmd("review", "--module", stem, "--work-package", mid, "--worktree", str(worktree),
+                                *([] if design else ["--commit", a.commit]), "--host", moved, *review_brief(a))
+                out.update(host_failover=True, next=next_cmd(then, "lead", f"{host} failed; review on {moved}"))
+            elif route_role(prof, role):
+                out.update(routing_unavailable=True, next=NoRoute({"why": out["reason"]}).fields["next"])
         return _result(result, **info, **out)
 
     # Check what the reviewer did before anything merges.
@@ -9369,17 +10369,25 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     if named == "needs_access":
         # In Thrum a reviewer that couldn't reach the Mac's locked screen failed the work package on it, and the builder
         # lost a review to a problem that wasn't in the work (F1). Access is the user's to give, not the builder's.
+        probe = access_probe(tree, prof)
+        again_visible = "ORCHESTRATE_VISIBLE=1 " + loop_cmd(
+            "review", "--module", stem, "--work-package", mid, "--commit", a.commit, "--worktree", str(worktree),
+            "--host", host)
+        if SESSION_PATH.get("path") == "visible" and probe.get("access_check", {}).get("exit") == 0:
+            return _result("BLOCKED", **info, reason="needs_context", what=what, access_probe=probe, merged=False,
+                           commit=start, next=next_cmd(again_visible, "lead",
+                               "the project's access check passed. Compare it with the reviewer's failed operation "
+                               "and the user's account before retrying"))
         what = repo_relative(what, worktree_roots(worktree)) or "the reviewer couldn't reach the product"
         why = (f"the reviewer of {stem} {mid} couldn't reach the product from its session: {sentence(what)} Nothing "
                "was merged and no review was counted, and the work package is still Ready for Review. The lead runs the "
                "same review again in a visible session while the user is at the machine to unlock or approve it")
         return _result("BLOCKED", **info, reason="needs_access", what=what, merged=False, commit=start,
+                       **({"access_probe": probe} if probe else {}),
                        last_line=out["last_line"], session=out.get("session"),
                        **({"usage": out["usage"]} if out.get("usage") else {}),
                        **({"stopped_turn": out["stopped_turn"]} if out.get("stopped_turn") else {}),
-                       next=next_cmd("ORCHESTRATE_VISIBLE=1 " + loop_cmd(
-                           "review", "--module", stem, "--work-package", mid, "--commit", a.commit, "--worktree",
-                           str(worktree), "--host", host), "lead", why,
+                       next=next_cmd(again_visible, "lead", why,
                            ask=f"The review of {stem} {mid} needs you at the machine: {sentence(what)} Are you there "
                                "now?", decides="human"))
     # The review and its captures are in the working folder, which git ignores, so the only file a reviewer changes
@@ -9450,7 +10458,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
             here = (t / design_at).read_text() if (t / design_at).exists() else None
             moved = changed_items(before_doc, doc) + (["the design document"] if read != here else [])
             entry_ = {"verdict": "ok" if passed else "changes", "review": review_path, "commit": start,
-                      "hash": text_hash(read), "by": "review", **launch, "at": now()}
+                      "hash": text_hash(read), "by": "review", **launch, "at": now(),
+                      **({"brief": a.brief} if getattr(a, "brief", None) else {})}
             if moved:  # it judged a plan that has since changed: it merges, listed, but doesn't count
                 stale["moved"] = moved
                 record.setdefault("design_history", []).append({**entry_, "not_counted": "the plan changed while "
@@ -9543,7 +10552,7 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
                        review=review_path, review_commit=landed, last_line=out["last_line"],
                        session=out.get("session"), **({"usage": out["usage"]} if out.get("usage") else {}),
                        next=next_cmd(loop_cmd("review", "--module", stem, "--work-package", "design", "--worktree",
-                                              str(worktree), "--host", host), "lead", why))
+                                              str(worktree), "--host", host, *review_brief(a)), "lead", why))
     if not passed and not design:
         word = escalation_of(counts)
         action = escalation_next(word, stem, mid, counts, worktree, prof)
@@ -9600,7 +10609,7 @@ def after_pass(worktree: Path, prof: dict, key: str) -> dict:
     except (TipError, SystemExit, KeyError) as e:
         return next_cmd(loop_cmd("ready", "--worktree", str(worktree)), "lead", f"see what's ready ({e})")
     if step["status"] == "finished":
-        drop_tree(worktree, step["module"])
+        release_verify_tree(worktree, loop_dir(worktree) / "verify" / key)
         repo = repository_of(git_common_dir(worktree))
         gone = ("`ready` removes its worktree once nothing in it is unmerged" if prof.get("worktrees") else
                 "remove the worktree it was built in once nothing in it is unmerged, since its build output takes "
@@ -9611,6 +10620,33 @@ def after_pass(worktree: Path, prof: dict, key: str) -> dict:
                                                             f"{step['module']} is {step['status']}; see what's ready")
 
 
+def review_revision_modules(text: str, worktree: Path, prof: dict, ref: str, stem: str) -> list[str]:
+    """Other modules named by open Must Fix findings, including path citations in earlier review formats."""
+    findings, in_section = [], False
+    for line in text.splitlines():
+        heading = re.match(r"^\s*#{1,6}\s+(.*)", line)
+        labelled = re.match(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*{0,2}Must Fix\b", line, re.I)
+        other = re.match(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*{0,2}(?:Suggestion|Previous Must Fix)\b", line, re.I)
+        if heading:
+            in_section = bool(re.match(r"Must Fix\b", heading[1], re.I))
+        elif labelled:
+            in_section = True
+        elif other:
+            in_section = False
+        if in_section:
+            findings.append(line)
+    explicit = [line.partition(":")[2] for line in findings
+                if line.strip().lower().startswith("affected plan files:")]
+    found = "\n".join(explicit or findings)
+    plans = prof["plans"].rstrip("/")
+    start = r"(?:^|[\s(`\[<\"'=,:])"
+    root = rf"(?:\./)?{re.escape(plans)}/"
+    blob = rf"https?://[^\s)`\]]+/blob/[^/\s]+/{re.escape(plans)}/"
+    filenames = "|".join(re.escape(name) for name in (*MODULE_FILES.values(), OLD_RECORD))
+    return [mod for mod in modules_at(worktree, prof, ref) if mod.upper() != stem.upper() and re.search(
+        rf"{start}(?:{root}|{blob}|\.\./){re.escape(mod)}/(?:{filenames})(?![\w/-]|\.\w)", found)]
+
+
 def design_review_next(out: dict, stem: str, worktree: Path, prof: dict) -> dict:
     """What follows a design review that didn't say DESIGN OK."""
     wt = str(worktree)
@@ -9618,23 +10654,32 @@ def design_review_next(out: dict, stem: str, worktree: Path, prof: dict) -> dict
         m = re.search(r"(\d+)\s+must_fix", out.get("line") or "")
         found = f"its {m.group(1)} Must Fix findings" if m else "its Must Fix findings"
         task = f"The design review of {stem} at {out.get('review')} asked for changes, with {found}."
+        across, rounds = [], 0
         try:
-            text = show(worktree, tip(worktree, prof, fetch=False), record_rel(prof, stem))
+            ref = tip(worktree, prof, fetch=False)
+            text = show(worktree, ref, record_rel(prof, stem))
             rounds = len(design_changes_in_a_row(json.loads(text))) if text else 0
-        except (TipError, ValueError, KeyError, OSError, SystemExit):  # no record to read: count none
-            rounds = 0
+            if out.get("review"):
+                report = evidence_file(worktree, prof, out["review"])
+                across = review_revision_modules(report.read_text(errors="replace"), worktree, prof, ref, stem)
+        except (TipError, ValueError, KeyError, OSError, SystemExit):
+            pass
+        scope = [] if across else module_args(stem)
+        fields = {"revision_modules": across} if across else {}
+        if across:
+            task += f" Revise {stem} and {', '.join(across)} wherever those findings call for a plan change."
         if rounds >= DESIGN_REVIEW_ROUNDS:
             task += (f" That makes {DESIGN_REVIEW_ROUNDS} design reviews in a row that asked for changes, so the "
                      "script approves the design you leave without another review, and building starts from it.")
-            return next_cmd(loop_cmd("plan", "--worktree", wt, *module_args(stem), "--kind", "revise", "--task", task), "lead",
+            return next_cmd(loop_cmd("plan", "--worktree", wt, *scope, "--kind", "revise", "--task", task), "lead",
                             f"{DESIGN_REVIEW_ROUNDS} design reviews in a row found Must Fix findings; send these to "
                             "the planner. The script approves its revision without another review, "
                             "and the module can be built after that. Report the module only if a finding needs a "
-                            "user decision", findings=out.get("review"))
-        return next_cmd(loop_cmd("plan", "--worktree", wt, *module_args(stem), "--kind", "revise", "--task", task), "lead",
+                            "user decision", findings=out.get("review"), **fields)
+        return next_cmd(loop_cmd("plan", "--worktree", wt, *scope, "--kind", "revise", "--task", task), "lead",
                         "the design review found Must Fix findings; send them to the planner, then review the design "
                         "again. Report the module only if a Must Fix finding returns after the planner fixed it, or "
-                        "needs a user decision", findings=out.get("review"))
+                        "needs a user decision", findings=out.get("review"), **fields)
     host = out.get("host") or default_host(prof)
     return next_cmd(loop_cmd("review", "--module", stem, "--work-package", "design", "--worktree", wt, "--host",
                              other_host(host)), "lead",
@@ -9644,14 +10689,16 @@ def design_review_next(out: dict, stem: str, worktree: Path, prof: dict) -> dict
 
 def review_prompt(host: str, prof: dict, stem: str, mid: str, commit: str, done: str, review: str,
                   work_package: dict | None, entry: dict, feedback: list[dict] | None, judged: list[dict], moved: str = "",
-                  context: str = "", design: bool = False, tree: Path | None = None) -> str:
+                  context: str = "", design: bool = False, tree: Path | None = None, brief: str | None = None) -> str:
     """A reviewer's prompt. `entry` is the work package's entry in the record file, `judged` the diagnoses that kept
     the plan and blamed the reviews, `moved` the note on a Ready for Review the script set after the builder's
     commit, `context` what changed since the last design review, and `tree` the reviewer's checkout, where a design
     reviewer finds the vision and scope document and the module list."""
     template = DESIGN_REVIEW_TEMPLATE if design else REVIEW_TEMPLATE
     headless = host not in APP_HOSTS or visible_unavailable(host) is not None
-    return template.format(session=session_rule(headless, host, prof),
+    criteria = (f"\nJudge the design's fitness against these criteria from the lead as well. If a criterion changes "
+                f"the agreed scope, explain the difference as a Suggestion.\n\n{brief}\n" if brief else "")
+    return template.format(session=session_rule(headless, host, prof), criteria=criteria,
                            **paths_for_prompt(tree or Path.cwd(), prof),work_package=mid, module=stem, commit=commit, done=done, captures=review[:-len(".md")],
                            loop=LOOP, checks="" if design else checks_note(prof, work_package,
                                                                             ready_record(entry).get("checked")),
@@ -9682,6 +10729,10 @@ def module_next(worktree: Path, module: str, why: str) -> dict:
     return {**then, "why": f"{why}; {then['why']}"}
 
 
+def review_brief(a: argparse.Namespace) -> list[str]:
+    return ["--brief", a.brief] if getattr(a, "brief", None) else []
+
+
 def cmd_review(a: argparse.Namespace) -> None:
     new_command()
     out = review_once(a)
@@ -9689,7 +10740,7 @@ def cmd_review(a: argparse.Namespace) -> None:
     if result in ("HOST_FAILED", "SCRIPT_FAILED", "INVALID", "WRONG_MODEL_OR_EFFORT") and "next" not in out:
         again = ["review", "--module", out.get("module") or a.module, "--work-package", a.work_package]
         again += [] if a.work_package == "design" else ["--commit", a.commit]
-        again += ["--worktree", str(Path(a.worktree).resolve())]
+        again += ["--worktree", str(Path(a.worktree).resolve()), *review_brief(a)]
         if result == "INVALID" and "merged" not in out:
             # The review was refused before any reviewer started, so the same review would be refused again: the
             # module's own next step is what to run, such as `run` for a work package that isn't Ready for Review.
@@ -9704,6 +10755,17 @@ def cmd_review(a: argparse.Namespace) -> None:
         else:  # a work package's reviewer follows the settings' Review host, which never picks the builder's host
             out["next"] = next_cmd(loop_cmd(*again), "lead", "nothing merged; run the review again. Without --host, "
                                    "the settings' Review host picks the reviewer, which keeps it off the builder's host")
+    if (out.get("host_failover") or result == "REVIEWED" and (out.get("next") or {}).get("revision_modules")) and not STEPS_PARENT and \
+            not getattr(a, "one_step", False) and getattr(a, "command", None) == "review":
+        worktree = Path(a.worktree).resolve()
+        key = out["module"].upper()
+        release_run_lock(worktree, key)
+        request = loop_dir(worktree) / f"design-review-{key}.lock"
+        for handle in list(_HELD):
+            if Path(handle.name) == request:
+                _HELD.remove(handle)
+                handle.close()
+        run_steps(a, sys.argv[1:], first_line=_result(result, **out))
     emit(result, **out)
 
 
@@ -9874,24 +10936,34 @@ def done_docs_at(worktree: Path, prof: dict, ref: str) -> dict:
     return out
 
 
-def keep_leftovers(tree: Path, prof: dict, task: str) -> dict:
-    """Keeps what a planner left in the script's planner checkout before the next plan resets it. Uncommitted files go
-    to a stash, and commits the tip lacks go to a branch; every worktree of the repository sees both. Returns
-    {stash, branch} for what was kept, so the result can name it."""
+def keep_leftovers(tree: Path, prof: dict, task: str, actor: str = "planner") -> dict:
+    """Keep edits and commits that the next agent would otherwise lose when its checkout is reset."""
     kept = {}
-    label = f"planner: {task.splitlines()[0][:60] if task.strip() else ''}"
+    label = f"{actor}: {task.splitlines()[0][:60] if task.strip() else ''}"
     try:
         ahead = git(tree, "rev-list", f"{tip(tree, prof, fetch=False)}..HEAD").stdout.split()
     except TipError:
         ahead = []
     if ahead:  # named by the commit, so the same commit kept twice is one branch
-        branch = f"orchestrate/planner-{head_commit(tree)[:12]}"
+        branch = f"orchestrate/{actor}-{head_commit(tree)[:12]}"
         if git(tree, "branch", "--force", branch, "HEAD").returncode == 0:
             kept["branch"] = branch
     if git(tree, "status", "--porcelain").stdout.strip():
         if git(tree, "stash", "push", "--include-untracked", "-m", label).returncode == 0:
             kept["stash"] = f"the latest stash, '{label}'"
     return kept
+
+
+def needs_preservation(tree: Path, start: str, kept: dict) -> bool:
+    """Whether a retry that resets this checkout could still lose work."""
+    return bool(git(tree, "status", "--porcelain").stdout.strip() or
+                (head_commit(tree) != start and not kept.get("branch")))
+
+
+def preserve_before_retry(tree: Path) -> dict:
+    return next_cmd(shlex.join(["git", "-C", str(tree), "status", "--short", "--branch"]), "lead",
+                    "the script could not preserve all of this attempt's files or commits. Keep them before retrying",
+                    decides="lead")
 
 
 def kept_where(kept: dict) -> str:
@@ -9917,8 +10989,19 @@ PLANNER_POLL_S = 2.0  # how often a second planner checks whether the first has 
 def cmd_plan(a: argparse.Namespace) -> None:
     new_command()
     worktree = Path(a.worktree).resolve()
-    prof = profile(worktree, missing_ok=True)  # the settings may still lack the test command a first plan adds
-    host, model, effort = resolve(a, prof, "plan")
+    wait_for_maintenance(worktree)
+    preliminary = profile(worktree, missing_ok=True, flat_ok=True, old_ok=True, read_tip=True)
+    if git(worktree, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() == preliminary["branch"] and \
+            not any(r.get("worktree") == str(worktree) for r in active_builds(worktree)):
+        try:
+            fast_forward(worktree, tip(worktree, preliminary))
+        except TipError:
+            pass
+    prof = profile(worktree, missing_ok=True)  # a first plan may still need a test command
+    try:
+        host, model, effort = resolve(a, prof, "plan")
+    except NoRoute as e:
+        emit("HOST_FAILED", module=getattr(a, "module", None), merged=False, **e.fields)
     preflight(host, worktree, "plan")
     info = dict(host=host, model=model, effort=effort)
     task_line = a.task.splitlines()[0][:80] if a.task.strip() else ""
@@ -9958,9 +11041,20 @@ def cmd_plan(a: argparse.Namespace) -> None:
             time.sleep(PLANNER_POLL_S)
     install_stop()
     loop_register(worktree, "plan", module=scope, task=task_line, **info)
-    quiet_wait(worktree, prof, what="plan")
+    quiet_wait(worktree)
     if _STOP:
         emit("PAUSED", **info, merged=False, reason="stopped while waiting for a quiet window to end")
+    if route_role(prof, "plan"):
+        try:
+            refreshed = resolve(a, prof, "plan")
+        except NoRoute as e:
+            emit("HOST_FAILED", module=scope, merged=False, **e.fields)
+        if refreshed != (host, model, effort):
+            host, model, effort = refreshed
+            info = dict(host=host, model=model, effort=effort)
+            EMIT_EXTRA["ran_on"] = info
+            loop_note(**info)
+            preflight(host, worktree, "plan")
     if empty := no_base(worktree, prof):  # say so before a planner spends a turn whose files couldn't merge
         emit("SCRIPT_FAILED", **info, reason=str(empty), next=empty.next)
     if (worktree / PROFILE_FILE).exists():
@@ -10017,11 +11111,19 @@ def cmd_plan(a: argparse.Namespace) -> None:
                 f"the planner's turn ended without PLANNED, KEEP, BLOCKED or NEEDS_CONTEXT, so nothing merged"
                 f"{kept_text(kept)}; give it the task again")}
         if result in ("HOST_FAILED", "WRONG_MODEL_OR_EFFORT"):
+            if needs_preservation(tree, start, kept):
+                return {"next": preserve_before_retry(tree)}
+            moved = failover_host(prof, "plan", host, worktree) if route_role(prof, "plan") else None
+            if result == "HOST_FAILED" and not moved and route_role(prof, "plan") and launch_failure(
+                    out.get("stderr") or "", out.get("exit_code")):
+                return {k: v for k, v in NoRoute({"why": out["reason"]}).fields.items() if k != "reason"}
             return {"next": next_cmd(plan_again(
                 "An earlier turn on this stopped on the host" + (f"; what it wrote is kept in {where}" if where
-                                                                  else "") + ".", other_host(host)), "lead",
+                                                                  else "") + ".", moved or other_host(host)), "lead",
                 f"the planner's host failed ({out.get('reason') or result}), so nothing merged{kept_text(kept)}; "
-                "run it again, on the other host if you can")}
+                "run it again, on the other host if you can"),
+                    **({"host_failover": True} if moved and result == "HOST_FAILED" and
+                       launch_failure(out.get("stderr") or "", out.get("exit_code")) and tree != worktree else {})}
         return {}
 
     def not_merged(why: str) -> None:
@@ -10041,9 +11143,6 @@ def cmd_plan(a: argparse.Namespace) -> None:
     seen = reflog_size(tree)
     before = done_docs_at(tree, prof, start)
     kind = a.kind or default_kind(tree, prof)
-    prompt = PLAN_TEMPLATE.format(task=a.task, skill=skill_note("planner", host), kind=kind_text(kind),
-                                  kind_name=PLAN_KINDS[kind], loop=LOOP, **paths_for_prompt(tree, prof),
-                                  glossary=project_file(prof, "glossary"), scope=scope_text(scope))
     if getattr(a, "merge_kept", None):
         # The plan a planner finished earlier, kept while the main branch was broken: its files go through every
         # check below as if this turn had left them.
@@ -10062,6 +11161,7 @@ def cmd_plan(a: argparse.Namespace) -> None:
         git(tree, "reset", "--quiet")
         out = {"result": "FINISHED", "report": f"PLANNED: the plan kept on {a.merge_kept}"}
     else:
+        prompt = plan_prompt(worktree, tree, prof, scope, host, a.task, kind)
         out = one_session(host, prof, model, effort, tree, prompt, "plan", lambda msg: plan_owed(tree, start, msg),
                           a.turn_timeout_hours * 3600, title=plan_title(worktree, tree, prof, a.task))
     result = out.pop("result")
@@ -10293,12 +11393,19 @@ def cmd_plan(a: argparse.Namespace) -> None:
             if diagnosed and stem == diagnosed[0]:
                 waits[:] = next((m.get("depends_on") or [] for m in doc["work_packages"]
                                  if m.get("id") == diagnosed[1]), [])
-            if added and (record.get("design") or {}).get("verdict") == "ok":
-                # work packages added to an approved design wait for a design reviewer to read their items
+            previous = {m["id"]: m for m in (was or {}).get("work_packages", [])}
+            review_items = added | {m["id"] for m in doc["work_packages"] if m["id"] in previous and (
+                kind == "revise" and not scope and changed_items(
+                    {"work_packages": [previous[m["id"]]]}, {"work_packages": [m]}))}
+            if review_items and (record.get("design") or {}).get("verdict") == "ok":
                 d = record["design"]
-                d["items_owed"] = sorted(set(d.get("items_owed") or []) | added)
-            # every planner task, whole, where design reviewers and later planners are pointed to read the ask
-            record.setdefault("tasks", []).append({"task": a.task, "at": now()})
+                d["items_owed"] = sorted(set(d.get("items_owed") or []) | review_items)
+            # Keep the whole task for later planners. A check fix stays pending while these definitions are open.
+            task = {"task": a.task, "at": now()}
+            if a.task.startswith("[check-failure:"):
+                task["work_packages"] = {m["id"]: definitions(m) for m in doc["work_packages"]
+                                         if m["id"] not in previous or definitions(m) != definitions(previous[m["id"]])}
+            record.setdefault("tasks", []).append(task)
             if stem in modules:  # who wrote the plan, so its design review goes elsewhere
                 record["planner"] = {"host": host, "at": now()}
             reviews = design_changes_in_a_row(record)
@@ -10308,7 +11415,9 @@ def cmd_plan(a: argparse.Namespace) -> None:
                 record.setdefault("design_history", []).append(record["design"])
                 record["design"] = {"verdict": "ok", "by": "review_limit",
                                     "hash": text_hash(design.read_text() if design.exists() else None),
-                                    "after": [d.get("review") for d in reviews], "at": now()}
+                                    "after": [d.get("review") for d in reviews], "at": now(),
+                                    "unreviewed_revision": landed,
+                                    "reason": "approved by the round limit without another design review"}
                 at_limit.append(stem)
             write_json(path, doc)
             write_json(rec_path, record)
@@ -10325,9 +11434,19 @@ def cmd_plan(a: argparse.Namespace) -> None:
         emit("PLANNED", **info, **out, merged=True, commit=landed, problems=[f"couldn't record the definitions: {detail}"])
     ref = tip(worktree, prof, fetch=False)
     proj = project(worktree, prof, ref)
+    was_parked = {(stem, m["id"]) for stem in modules
+                  for m in (before.get(stem) or {}).get("work_packages", [])
+                  if isinstance(m, dict) and m.get("id") and m.get("status") == "parked"}
+    parked = {(stem, m["id"]) for stem in modules
+              for m in (proj.get(stem.upper(), {}).get("doc") or {}).get("work_packages", [])
+              if isinstance(m, dict) and m.get("id") and m.get("status") == "parked"}
+    for (stem, mid), commits in parked_landed(worktree, ref, parked - was_parked).items():
+        WARNINGS.append(f"{stem} {mid}: {landed_parked_note(commits)}")
+    revised_designs = {m[0] for path in changed if (m := module_of(prof, path)) and m[1] == "design"} \
+        if kind == "revise" and not scope else set()
     owed = [e["stem"] for e in proj.values() if not e["problems"] and
-            (not design_ok(e["record"], e["design"]) or (e["record"].get("design") or {}).get("items_owed"))
-            and next_step(e["stem"].upper(), proj)["status"] != "finished"]
+            (not design_ok(e["record"], e["design"]) or (e["record"].get("design") or {}).get("items_owed")) and
+            (e["stem"] in revised_designs or next_step(e["stem"].upper(), proj)["status"] != "finished")]
     # in build order, as the module table lists them, so the module the others build in is reviewed first
     order = [r["module"].upper() for r in module_table(show(worktree, ref, project_file(prof, "architecture"))) or []]
     owed.sort(key=lambda m: order.index(m.upper()) if m.upper() in order else len(order))
@@ -10349,9 +11468,9 @@ def cmd_plan(a: argparse.Namespace) -> None:
     elif owed:
         reviewer = design_review_host(prof, proj[owed[0].upper()]["record"], host)
         then = next_cmd(loop_cmd("review", "--module", owed[0], "--work-package", "design", "--worktree", str(worktree),
-                                 "--host", reviewer), "lead",
+                                 *([] if route_role(prof, "design") else ["--host", reviewer])), "lead",
                         f"{', '.join(owed)} {'is' if len(owed) == 1 else 'are'} owed a design review before building; "
-                        f"review {owed[0]}'s design" + (" on the host the planner didn't use" if reviewer != host else
+                        f"review {owed[0]}'s design" + (" on the host the planner didn't use" if reviewer != host and not route_role(prof, "design") else
                                                         "") + " (or `run` does it first, unless --no-design-review)")
     else:
         then = next_cmd(loop_cmd("ready", "--worktree", str(worktree)), "lead", "see what's ready now")
@@ -10408,7 +11527,7 @@ def cmd_ready(a: argparse.Namespace) -> None:
     worktree = Path(a.worktree).resolve()
     prof = profile(worktree, missing_ok=True)
     empty = {"can_start": [], "waiting": [], "ready_for_review": [], "design_not_approved": [], "blocked": [], "in_progress_elsewhere": [],
-             "finished": [], "invalid": []}
+             "finished": [], "invalid": [], "parked": []}
     if not_yet := unplanned(worktree):
         try:
             ref = tip(worktree, prof)
@@ -10425,11 +11544,22 @@ def cmd_ready(a: argparse.Namespace) -> None:
         step = next_step(key, proj, held, mine)
         steps.append(dict(step))
         if step["status"] == "finished" and run_holder(folder, step["module"].upper()) is None:
-            drop_tree(worktree, step["module"])  # also frees checkouts left from before this was done on finishing
+            checkout = loop_dir(worktree) / "verify" / key
+            if str(checkout) in _TREE_HOLDS:
+                release_verify_tree(worktree, checkout)
+            elif checkout.exists():
+                cleanup_remove(worktree, {"kind": "checkouts", "path": str(checkout)})
         if step_key(step) in ("waiting:for_diagnosis", "waiting:for_planning", "blocked:too_many_failed_reviews",
-                              "can_start"):
+                              "blocked:needs_quiet", "can_start"):
             step["next"] = next_for(step, worktree, prof, proj)  # not the builder's, or the run that starts one
-        out[step.pop("status")].append(step)
+        status = step.pop("status")
+        if status != "parked":
+            out[status].append(step)
+        for m in (proj[key]["doc"] or {}).get("work_packages", []):
+            if isinstance(m, dict) and m.get("id") and m.get("status") == "parked" and m.get("park_reason"):
+                out["parked"].append({"module": proj[key]["stem"], "work_package": m["id"],
+                                      "name": m.get("name", ""), "reason": m["park_reason"],
+                                      "stored_status": "parked"})
     if ahead := plan_ahead(worktree, prof, ref, proj):
         out["plan_ahead"] = ahead
     if gone := finished_worktrees(worktree, prof, [s["module"] for s in out["finished"]
@@ -10534,13 +11664,44 @@ def cmd_status(a: argparse.Namespace) -> None:
                   f"\t{m.get('name', '')}" + ("\t" + "; ".join(flags) if flags else ""))
 
 
+def within_design_next(worktree: Path, prof: dict, ref: str, stem: str, m: dict, change: str) -> dict | None:
+    """Route a lead-confirmed split or trim through a planner, respecting the design and reserved decisions."""
+    if m.get("status") != "blocked" or blocked_of(m)["reason"] not in (*REPLAN_LIFTS, "too_many_failed_reviews"):
+        raise SystemExit("error: --within-design applies to a Blocked work package awaiting context, a dependency, "
+                         "or a decision after failed reviews")
+    record = json.loads(show(worktree, ref, record_rel(prof, stem)) or "{}")
+    design = text_hash(show(worktree, ref, design_rel(prof, stem)))
+    if not design_ok(record, design) or m["id"] in (record["design"].get("items_owed") or []):
+        raise SystemExit("error: --within-design needs an approved design at the main branch's tip")
+    if not authorised(m, record):
+        raise SystemExit("error: --within-design needs authorised work package definitions")
+    mid = m["id"]
+    reserved = (prof["bounds"].get("Human decides") or "").casefold()
+    verbs = r"split(?:s|ting)?" if change == "split" else r"trim(?:s|ming)?"
+    names = [stem, mid, *(i["id"] for i in m["items"])]
+    if re.search(r"\b(?:" + "|".join([verbs, *(re.escape(n.casefold()) for n in names)]) + r")\b", reserved):
+        return None
+    goal = ("Split the work into work packages that can each be proved and reviewed" if change == "split" else
+            "Trim the work package to what its approved design requires")
+    task = (f"Unblock {stem} {mid}. {goal}. Keep the approved design, user requirements and quality bar. "
+            "Use the latest review and the builder's handoff to identify what this plan must still cover. "
+            "If the change would alter the approved design or drop a user requirement, leave the plan as it is "
+            "and report the decision needed.")
+    return next_cmd(loop_cmd("plan", "--worktree", worktree, *module_args(stem), "--kind", "change", "--task", task),
+                    "lead", f"the lead confirmed an in-design {change} can unblock {stem} {mid}; a planner writes it",
+                    decides="lead")
+
+
 def cmd_next(a: argparse.Namespace) -> None:
     worktree = Path(a.worktree).resolve()
     prof = profile(worktree)
     stem = module_stem(worktree, prof, a.module)
+    ref = None
     try:  # the count at the main branch's tip, where the review was merged, rather than this worktree's older copy
-        doc = json.loads(show(worktree, tip(worktree, prof), done_rel(prof, stem)) or "")
+        ref = tip(worktree, prof)
+        doc = json.loads(show(worktree, ref, done_rel(prof, stem)) or "")
     except (TipError, json.JSONDecodeError, SystemExit):
+        ref = None
         doc = load_done(worktree, stem, prof)
     work_package = find(doc, a.work_package)
     counts = {k: int(work_package.get(k, 0) or 0) for k in COUNTS}
@@ -10555,6 +11716,20 @@ def cmd_next(a: argparse.Namespace) -> None:
     else:
         message = FINDINGS_TEMPLATE.format(work_package=work_package["id"], module=stem, evidence=prof["evidence"])
         then = escalation_next(action, stem, work_package["id"], counts, worktree, prof) if action != "none" else None
+    if change := getattr(a, "within_design", None):
+        if not ref:
+            raise SystemExit("error: can't check the approved design at the main branch's tip")
+        if proposed := within_design_next(worktree, prof, ref, stem, work_package, change):
+            then = proposed
+        else:
+            mid = work_package["id"]
+            question = f"May the lead {change} {stem} {mid} within its approved design?"
+            then = next_cmd(loop_cmd("human", "ask", "--id", f"{change}-{stem}-{mid}", "--module", stem,
+                                     "--work-package", mid, "--worktree", worktree, "--asked", question),
+                            "lead", f"the project's Human decides line reserves this {change}. Record the question "
+                            "and give the user's answer to a planner once they decide",
+                            ask=question, decides="human")
+        message = then["why"]
     emit("ESCALATION", module=stem, work_package=work_package["id"], **counts, action=action, message=message,
          **({"next": then} if then else {}))
 
@@ -10571,6 +11746,10 @@ SETTINGS_TEMPLATE = """\
 - **Graded examples:** .orchestrate/evidence/graded-examples.md  *(script: optional; with this line, `human accept` and `human rereview` add each review the user overturns to this file in the working folder, so later reviewers learn how strict the user is; left out, nothing is added. Keep it on a new project)*
 - **Test command:** none  *(script: required; the project's test command, which must pass before a merge, or `none` until the planner chooses one with the stack. It runs in a clean checkout after the setup command, and must pass before any test exists: `pytest`, for one, exits 5 when it finds no tests)*
 - **Setup command:** none  *(script: optional; installs what the tests and checks need in a fresh checkout, into ignored folders, leaving tracked files as they were, such as `npm ci` for a Node project or `pip install -e .` into a virtual environment for a Python one; `none` until the project has the files it installs from, because the script runs it on every merge, the planner's included, and a command that fails stops the merge)*
+- **Display wake:** none  *(script: optional shell command run before checking access, to wake the display)*
+- **Access check:** none  *(script: optional shell command that exits 0 when the required access works. The script runs it in the agent's checkout before accepting an access block. Each command has up to 30 seconds)*
+- **Build output:** none  *(script: optional cache root, absolute or relative to the main checkout. Setup, tests and agent turns can use ORCHESTRATE_BUILD_OUTPUT, a subfolder per module. Merged batches and main-branch checks have their own subfolders. Use tools that safely share output across checkouts)*
+- **Done evidence retention:** none  *(script: optional age such as 168h. Automatic cleanup also needs active cleanup consent with scope "done-work-package-evidence 168h", matching the configured duration exactly. Only evidence of recorded Done work packages is eligible)*
 - **Merge:** local  *(script: required; `push` rebases onto Remote/Branch and pushes without force; `local` fast-forwards the local Branch only)*
 - **Branch:** main  *(script: the main branch)*
 - **Remote:** origin  *(script)*
@@ -10600,7 +11779,7 @@ SETTINGS_TEMPLATE = """\
 | Reviewer        | gpt-6.2-sol medium | claude-opus-5-5 medium | gemini-4-neon medium |
 | Design reviewer | gpt-6.2-sol high   | claude-opus-5-5 high   | gemini-4-carbon high |
 
-*(script: optional; the lead agrees it with the user before the first build, from `models`. A column is a host the project may use and a cell the model and effort one kind of agent runs on it; `-` or a blank keeps that kind of agent off that host. Every filled cell in a row is a choice the user has agreed to, so a launch that names no host is routed: to the host that would otherwise lose the most quota at its next reset, or one the user agreed a banked-reset plan for, skipping any host out of quota, not installed or at its own count in the Builders line. A work package stays on its host while that host has quota. Drop the columns of hosts the user doesn't use; one column runs everything there, as before. `settings --set 'Agents Builder Codex' 'gpt-6.2-sol high'` sets one cell)*
+*(script: optional; the lead agrees it with the user before the first build, from `models`. A column is a host the project may use and a cell the model and effort one kind of agent runs on it; `-` or a blank keeps that kind of agent off that host. Every filled cell in a row is a choice the user has agreed to, so a launch that names no host is routed: to the host that would otherwise lose the most quota at its next reset, or one the user agreed a banked-reset plan for. Add `backup` after a cell's model and effort to use it for new work only when no unmarked cell can take the work. Routing skips exhausted windows, recent launch failures, missing CLIs and builder caps. An available builder can resume its session on either a primary or backup host. `run --host` and `plan --host` need `--why` where the table can route; the pin still yields when that launch is unavailable. Drop the columns of hosts the user doesn't use; one column runs everything there, as before. `settings --set 'Agents Builder Codex' 'gpt-6.2-sol high'` sets one cell)*
 
 ## Starting from a clean clone
 <how a new worktree gets to a running product: the setup command, seed data and test accounts, the services it
@@ -10619,7 +11798,7 @@ needs, where secrets come from, and how two worktrees avoid sharing a port or a 
 - **Test command lock:** none  *(script: a lock name, such as `gpu` or `gpu.alone`, that the script takes whenever it runs the test command, for a test command that uses a shared or exclusive resource)*
 - **Lock hold limit:** 30 minutes  *(script: the default; a command under `lock`, or a locked item check, that holds a lock longer is stopped; the test command isn't; or none)*
 - **Main-branch check <name>:** `<command>`; every <30m>; gap <leave out>; lock <resource names, or leave out>; timeout <2h>  *(script: optional, one line per check too slow to run before every merge; it runs on the main branch's tip after merges, one run covering everything merged since the last, and gates no work package: a failure that holds is traced to its commit and fixed forward. `every` spaces out the runs; `gap` spaces out every run, even one started by hand, for a check that takes a machine builders share)*
-- **Human decides:** <for example: changing the goal; spending; publishing or deploying; anything that can't be undone>  *(script: sent again on resumed turns)*
+- **Human decides:** <for example: changing the goal; spending; publishing or deploying; anything that can't be undone>  *(script: sent again on resumed turns. To reserve an in-design change, name split or trim, or the module, work package or item ID)*
 - **Licences and paths not to touch:** <for example: no GPL code, because the project ships under MIT; ../other-repo belongs to another team, so ask before changing it>  *(script: sent again on resumed turns)*
 
 ## Project guidance
@@ -10652,6 +11831,7 @@ def settings_paths(worktree: Path, prof: dict) -> dict:
         "evidence": str(worktree / prof["evidence"]), "working_folder": str(orch / "evidence"),
         "graded_examples": str(worktree / prof["graded_examples"]), "results": str(orch / "results"),
         "check_logs": str(orch / "checks"), "jobs": str(orch / "jobs"), "checkouts": str(orch / "verify"),
+        "lead_records": str(orch / LEAD_RECORDS), "defects": str(orch / DEFECTS_FILE),
         "main_checks": str(orch / "main-checks"), "usage_ledger": str(orch / "usage.jsonl"),
         "history": str(delivery_history.project_dir(Path(repository_of(git_common_dir(worktree))))),
         "runs": str(LOOPS_DIR), "script": str(LOOP),
@@ -10768,8 +11948,8 @@ def cmd_builders(a: argparse.Namespace) -> None:
         path.unlink(missing_ok=True)
         changed = "cleared"
     elif a.set is not None:
-        if a.set < 1:
-            emit("REFUSED", problems=["--set takes a number of builders, 1 or more; --clear sets none"])
+        if a.set < 0:
+            emit("REFUSED", problems=["--set takes a nonnegative number of builders; --clear removes the working number"])
         if not (a.why or "").strip():
             emit("REFUSED", problems=["--why says what the number is for, such as the machine's load or a timing "
                                       "that needs a quiet machine, so the user and a later lead can read it"])
@@ -10788,7 +11968,10 @@ def cmd_builders(a: argparse.Namespace) -> None:
 def codex_pace(report: dict | None) -> float | None:
     """The Codex forecast's measured pace, %/h of the weekly window, for plans made before the stored readings span
     enough time to measure it themselves."""
-    rate = ((report or {}).get("rate") or {}).get("pct_per_hour")
+    pace = (report or {}).get("rate") or {}
+    if observed := pace.get("observed"):
+        return observed["pct_per_hour"]
+    rate = pace.get("pct_per_hour")
     return rate[1] if isinstance(rate, list) and len(rate) > 1 else None
 
 
@@ -10827,14 +12010,67 @@ def host_quota_text(views: list[dict]) -> str:
         age = v.get("age_s") or 0
         parts = []
         for w in v.get("windows") or []:
-            text = f"{w.get('label')} {w.get('used_pct', 0):.0f}% used, resets {host_quota.when_text(w.get('resets_at'))}"
-            if w.get("left_at_reset_pct") is not None:
+            text = (f"{w.get('label')} {w.get('used_pct', 0):.0f}% used, resets "
+                    f"{host_quota.when_text(w.get('resets_at'))}")
+            if w.get("expired"):
+                text += " (waiting for a reading after the reset)"
+            elif w.get("warning"):
+                text = quota_window_warning(v["host"], w)
+            elif w.get("left_at_reset_pct") is not None:
                 text += f", about {w['left_at_reset_pct']:.0f}% unused then at {w.get('pct_per_hour')}%/h"
             parts.append(text)
         lines.append(f"{head}, read {round(age / 60)} min ago: " + "; ".join(parts))
         for p in v.get("plans") or []:
             lines.append(f"  banked reset: {p['say']}" + (" (plan agreed)" if p.get("agreed") else ""))
     return "\n".join(lines)
+
+
+def quota_window_warning(host: str, window: dict) -> str:
+    reset = host_quota.when_text(window.get("resets_at"))
+    head = f"{host} {window['label']}"
+    if window["warning"] == "exhausted":
+        return f"{head} quota is exhausted. It resets {reset}. Use another available model or host."
+    return (f"{head} has {window['left_pct']:g}% left at {window['pct_per_hour']:g}%/h. At this pace it runs out by "
+            f"{host_quota.when_text(window['runs_out_at'])}, before the reset {reset}. "
+            "Route upcoming work to another available model or host.")
+
+
+def quota_warnings(views: list[dict]) -> list[dict]:
+    return [{"host": v["host"], "window": w["name"], "status": w["warning"], "resets_at": w.get("resets_at"),
+             "runs_out_at": w.get("runs_out_at"), "text": quota_window_warning(v["host"], w)}
+            for v in views for w in v.get("windows") or [] if w.get("warning")]
+
+
+def quota_model_usage(worktree: Path, since: str, host: str | None = None) -> list[dict]:
+    """Counts this repository's actual turns and tokens by requested model. Hosts report shared limits separately."""
+    counts = {}
+    for row in ledger_rows(worktree):
+        h, model = row.get("host"), row.get("model")
+        if not h or not model or (host and host != h) or (row.get("at") or "") < since:
+            continue
+        key = (h, model)
+        counts[key] = tally(counts.get(key), row)
+    return [{"host": h, "model": model, "turns": used["runs"],
+             "tokens": {k: used.get(k, 0) for k in TOKEN_KEYS},
+             "incomplete_turns": used.get("incomplete_turns", 0)}
+            for (h, model), used in sorted(counts.items())]
+
+
+def recent_host_pins(worktree: Path, since: str) -> list[dict]:
+    pins = []
+    try:
+        with (loop_dir(worktree) / "results.jsonl").open() as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("at", "") >= since:
+                    pins.extend({**pin, "at": row["at"], "command": row.get("command"),
+                                 "module": row.get("module")} for pin in row.get("host_pins") or [])
+    except OSError:
+        pass
+    return pins
 
 
 TABLE_ROLE_NAMES = {"plan": "Planner", "build": "Builder", "review": "Reviewer", "design": "Design reviewer"}
@@ -10853,7 +12089,8 @@ def price_now(m: dict, day: str | None = None) -> dict:
     return relay_models.price_now(m, day)
 
 
-def table_findings(prof: dict, cat: dict) -> list[str]:
+def table_findings(prof: dict, cat: dict, cli: dict | None = None,
+                   only_host: str | None = None) -> list[str]:
     """What in the project's Agents table points at a model the catalogue doesn't know, one retired or retiring, or an
     effort the model doesn't take."""
     known = {(m["host"], m["id"]): m for m in cat["models"]}
@@ -10864,8 +12101,16 @@ def table_findings(prof: dict, cat: dict) -> list[str]:
         for host, cell in entry.get("hosts", {}).items():
             m = known.get((host, cell.get("model")))
             where = f"{TABLE_ROLE_NAMES.get(role, role)} on {host}: {cell.get('model')}"
-            if host not in BUILT_IN_HOSTS:
+            if host not in BUILT_IN_HOSTS or only_host and host != only_host:
                 continue
+            if ids := (cli or {}).get(host):
+                model = cell["model"]
+                # Claude accepts a context-size suffix on eligible, advertised model IDs.
+                plain = re.sub(r"\[1m\]$", "", model) if host == "claude" else model
+                effort = role_setting(prof, role, host)[1] or ("high" if role == "plan" else prof.get("effort"))
+                agy_variant = host == "antigravity" and f"{model}-{effort}" in ids
+                if model not in ids and plain not in ids and not agy_variant:
+                    out.append(f"{where} isn't advertised by the installed CLI; check the ID and account access")
             if not m:
                 out.append(f"{where} isn't in the catalogue; check the ID (the models skill can add it)")
                 continue
@@ -10878,12 +12123,39 @@ def table_findings(prof: dict, cat: dict) -> list[str]:
     return out
 
 
+
+def cli_model_ids(host: str) -> set[str]:
+    if not host_installed(host):
+        return set()
+    if host == "codex":
+        srv = relay_codex.AppServer(CODEX, timeout=15)
+        try:
+            return relay_models.cli_ids(host, CODEX, rpc=lambda method, params: srv.call(method, params, timeout=15))
+        finally:
+            srv.close()
+    if host == "claude":
+        return relay_models.cli_ids(host, CLAUDE, env=clean_env("models"))
+    return relay_models.cli_ids(host, AGY, env=agy_env("models"))
+
 def cmd_models(a: argparse.Namespace) -> None:
     cat = catalogue()
     models = [m for m in cat["models"] if not a.host or m.get("host") == a.host]
     findings = None
     if a.worktree:
-        findings = table_findings(profile(Path(a.worktree).resolve(), missing_ok=True), cat)
+        prof = profile(Path(a.worktree).resolve(), missing_ok=True)
+        configured = {host for role in (prof["agents_table"].get("roles") or {}).values() for host in role["hosts"]}
+        cli, unavailable = {}, []
+        for host in BUILT_IN_HOSTS:
+            if host not in configured or a.host and a.host != host:
+                continue
+            try:
+                cli[host] = cli_model_ids(host)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as e:
+                unavailable.append(f"{host}: CLI model list unavailable ({e})")
+            else:
+                if not cli[host]:
+                    unavailable.append(f"{host}: the CLI model list is empty or the CLI is unavailable")
+        findings = unavailable + table_findings(prof, cat, cli, only_host=a.host)
     if a.json:
         print(json.dumps({"checked": cat["checked"], "models": [{**m, "price_now": price_now(m)} for m in models],
                           **({"table": findings} if findings is not None else {})}, indent=2))
@@ -10946,28 +12218,36 @@ def cmd_quota(a: argparse.Namespace) -> None:
         except Exception:
             report = None
     views = hosts_quota(refresh=a.refresh, hosts=[a.host] if a.host else None, codex_rate=codex_pace(report))
+    usage = quota_model_usage(worktree, since_stamp(7 * 24), a.host) if worktree else None
     if a.json:
-        print(json.dumps({**(report or {}), "hosts": views, "reset_plans": reset_plans_due(views)}, indent=2,
-                         default=str))
+        print(json.dumps({**(report or {}), "outlook": quota_summary(report), "hosts": views,
+                          "warnings": quota_warnings(views), "reset_plans": reset_plans_due(views),
+                          **({"model_usage_7d": usage} if usage is not None else {})}, indent=2, default=str))
         return
     hosts_text = host_quota_text(views)
     text = quota_text(report) if report else ""
     if hosts_text:
         text += ("\n\n" if text else "") + "Every host:\n" + hosts_text
+    if usage:
+        text += ("\n\n" if text else "") + "Project turns in the last 7 days: " + ", ".join(
+            f"{row['host']} {row['model']} ({row['turns']})" for row in usage)
     print(text or "no quota reading for any host")
 
 
 def cmd_lock(a: argparse.Namespace) -> None:
     rest, worktree = list(a.command_args), a.worktree
+    wait = getattr(a, "wait", None)
     split = rest.index("--") if "--" in rest else 0
     before, command = rest[:split], rest[split + 1:] if "--" in rest else rest
     while before:
         if before[0] == "--worktree" and len(before) > 1:
             worktree, before = before[1], before[2:]
+        elif before[0] == "--wait" and len(before) > 1:
+            wait, before = before[1], before[2:]
         else:
-            raise SystemExit("error: usage: lock [--worktree PATH] NAME -- COMMAND...")
+            raise SystemExit("error: usage: lock [--worktree PATH] NAME [--wait DURATION] -- COMMAND...")
     if not command:
-        raise SystemExit("error: usage: lock [--worktree PATH] NAME -- COMMAND...")
+        raise SystemExit("error: usage: lock [--worktree PATH] NAME [--wait DURATION] -- COMMAND...")
     where = Path(worktree or Path.cwd()).resolve()
     if subprocess.run(["git", "-C", str(where), "rev-parse"], capture_output=True).returncode != 0:
         raise SystemExit(f"error: {where} is not in a git repository, so there is no shared lock location")
@@ -10981,6 +12261,14 @@ def cmd_lock(a: argparse.Namespace) -> None:
             "command only, and `merge` waits its turn in the merge queue, so wrapping either holds the resource "
             "through work that doesn't need it, and through the queue, while every other run waits. Run them "
             "without `lock`.")
+    try:
+        seconds = duration_s(wait) if wait is not None else QUIET_DRAIN_S
+    except ValueError:
+        seconds = None
+    if wait is not None and (a.name != "quiet" or not 0 < (seconds or 0) < float("inf")):
+        raise SystemExit("error: --wait takes a positive duration such as 2m and applies to lock quiet")
+    if a.name == "quiet":
+        sys.exit(run_quiet_command(where, command, seconds, settings["hold_limit_s"]))
     with held(a.name, where, what=shlex.join(command), settings=settings,
               waiting=lambda text: print(f"lock: {text}", file=sys.stderr, flush=True)) as use:
         use["exit"] = run_under_lock(command, where if worktree else None, use, a.name)
@@ -11016,7 +12304,11 @@ def job_rows(worktree: Path) -> list[dict]:
     """This repository's jobs, oldest first."""
     path = loop_dir(worktree) / JOBS_FILE
     rows = []
-    for line in (path.read_text().splitlines() if path.exists() else []):
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return rows
+    for line in lines:
         try:
             rows.append(json.loads(line))
         except ValueError:
@@ -11024,13 +12316,29 @@ def job_rows(worktree: Path) -> list[dict]:
     return rows
 
 
+def process_identity(pid: int) -> tuple[str, str, float] | None:
+    """The OS start stamp, command and elapsed seconds for a non-zombie process."""
+    if pid <= 0:
+        return None
+    try:
+        proc = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "lstart=", "-o", "etime=", "-o", "args="],
+                              capture_output=True, text=True, timeout=5)
+        fields = proc.stdout.split(None, 7)
+        if len(fields) == 8 and not fields[0].startswith("Z") and (elapsed := etime_s(fields[6])) is not None:
+            return " ".join(fields[1:6]), fields[7].strip(), elapsed
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def job_alive(pid: int) -> bool:
+    """For an explicit `wait --file --pid`, where there is no job record to verify."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    except PermissionError:  # it exists, under a sandbox that won't let this process signal it
-        return True
+    except PermissionError:
+        pass
     return True
 
 
@@ -11052,13 +12360,22 @@ def script_answer(command: str) -> bool:
 
 def job_state(job: dict) -> tuple[str, int | None]:
     """`running`, `exited` with the exit code, or `gone` (it stopped without writing one, as when it was killed)."""
-    code_file = Path(job["log"] + ".exit")
+    code_file = Path(job.get("exit_file") or job["log"] + ".exit")
     if code_file.exists():
         try:
             return "exited", int(code_file.read_text().strip() or "-1")
-        except ValueError:
+        except (OSError, ValueError):
             return "exited", None
-    return ("running", None) if job_alive(int(job["pid"])) else ("gone", None)
+    if job.get("managed"):
+        # The wrapper inherits this job's unique lock, so the PID can be reused without the new process
+        # ever looking alive as this job. This also works when the launch's sandbox hides the process table.
+        if lock_held(Path(job["lease"])):
+            return "running", None
+    elif identity := process_identity(int(job["pid"])):
+        age = time.time() - job.get("started_s", 0)
+        if identity[2] >= age - 2 and 'echo $? > "$ORCHESTRATE_JOB_EXIT"' in identity[1]:
+            return "running", None
+    return "gone", None
 
 
 def job_tail(log: str, lines: int = JOB_TAIL_LINES) -> str:
@@ -11084,7 +12401,7 @@ def worktree_jobs(worktree: Path, running_only: bool = False) -> list[dict]:
     here = str(worktree.resolve())
     out = []
     for job in job_rows(worktree):
-        if job.get("worktree") != here:
+        if here not in (job.get("checkout"), job.get("worktree")):
             continue
         state, code = job_state(job)
         if running_only and state != "running":
@@ -11114,12 +12431,29 @@ def wait_for_merges(worktree: Path, limit_s: float = MERGE_WAIT_S) -> list[str]:
     for job in worktree_jobs(worktree, running_only=True):
         if not is_merge_job(job.get("command", "")):
             continue
-        loop_note(step=f"waiting for the builder's merge, background job {job['id']}")
+        loop_note(step=f"waiting for the builder's merge, background job {job['id']}",
+                  merge_waiting_since=job.get("started_s") or time.time())
         while job_state(job)[0] == "running" and time.time() < deadline and not _STOP:
             time.sleep(MERGE_POLL_S)
         state, code = job_state(job)
         out.append(f"{job['id']}: " + (f"exited {code}" if state == "exited" else state))
     return out
+
+
+def checkout_run(where: Path, checkout: Path, *, active: bool = False) -> dict | None:
+    """Find the calling run from its checkout, including app sessions without a role in their environment."""
+    role = os.environ.get("ORCHESTRATE_ROLE")
+    owners = [r for r in live_loops(repository_of(git_common_dir(where)), clean=False, processes=False)[0]
+              if r.get("agent_worktree") and Path(r["agent_worktree"]).resolve() == checkout
+              and (not active or r.get("turn_started_at"))
+              and (r.get("role") == role if role else r.get("turn_started_at") and r.get("path") == "visible")]
+    if not role:
+        thread = os.environ.get("CODEX_THREAD_ID")
+        if active and not thread:
+            return None
+        if thread:
+            owners = [r for r in owners if r.get("host") != "codex" or r.get("session") == thread]
+    return owners[0] if len(owners) == 1 else None
 
 
 def cmd_background(a: argparse.Namespace) -> None:
@@ -11131,29 +12465,105 @@ def cmd_background(a: argparse.Namespace) -> None:
         raise SystemExit("error: usage: background [--worktree PATH] [--log PATH] -- COMMAND... (one argument runs "
                          "in the shell)")
     where = Path(a.worktree or Path.cwd()).resolve()
-    if subprocess.run(["git", "-C", str(where), "rev-parse"], capture_output=True).returncode != 0:
+    top = git(where, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
         raise SystemExit(f"error: {where} is not in a git repository, so there is no place to record the job")
-    job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    checkout = Path(top.stdout.strip()).resolve()
+    job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{uuid.uuid4().hex[:12]}"
     log = Path(a.log).resolve() if a.log else jobs_dir(where) / f"{job_id}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    exit_file = f"{log}.exit"
-    Path(exit_file).unlink(missing_ok=True)
-    # The shell around the command writes its exit code beside the log, so `wait` and `jobs` can report it after the
-    # process that started the job has gone.
-    if len(command) == 1:
-        argv = ["sh", "-c", 'sh -c "$1"; echo $? > "$ORCHESTRATE_JOB_EXIT"', "sh", command[0]]
-    else:
-        argv = ["sh", "-c", '"$@"; echo $? > "$ORCHESTRATE_JOB_EXIT"', "sh", *command]
-    with open(log, "ab") as out:
-        proc = subprocess.Popen(argv, cwd=where, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                start_new_session=True, env={**os.environ, "ORCHESTRATE_JOB_EXIT": exit_file})
-    job = {"id": job_id, "pid": proc.pid, "worktree": str(where), "command": shlex.join(command)
-           if len(command) > 1 else command[0], "log": str(log), "started": now(), "started_s": time.time(),
-           "role": os.environ.get("ORCHESTRATE_ROLE")}
-    with open(loop_dir(where) / JOBS_FILE, "a") as handle:
-        handle.write(json.dumps(job) + "\n")
+    # A custom log can be reused by several jobs, so the exit marker belongs to the job ID.
+    exit_file = jobs_dir(where) / f"{job_id}.exit"
+    timeout = getattr(a, "timeout", None)
+    if timeout is not None and not 0 < timeout < float("inf"):
+        raise SystemExit("error: --timeout must be a positive number of seconds")
+    lease = exit_file.with_suffix(".lock")
+    stop = exit_file.with_suffix(".stop")
+    role = os.environ.get("ORCHESTRATE_ROLE")
+    owner = checkout_run(where, checkout)
+    owner_key = [owner["pid"], owner["started_at"]] if owner else []
+    started_s = time.time()
+    argv = [sys.executable, str(LOOP), "_background-job", job_id, str(exit_file),
+            str(timeout) if timeout is not None else "", json.dumps(owner_key), *command]
+    folder = loop_dir(where)
+    with file_lock(folder / f"{QUIET_FILE}.lock"):
+        if claim := quiet_claim(where, folder):
+            print(f"background: {quiet_holder(claim)} has the quiet window. Retry after it ends.", file=sys.stderr)
+            raise SystemExit(75)
+        with open(log, "ab") as out, open(lease, "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            proc = subprocess.Popen(argv, cwd=where, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                    start_new_session=True, pass_fds=(handle.fileno(),))
+        job = {"id": job_id, "pid": proc.pid, "worktree": str(where), "checkout": str(checkout), "command": shlex.join(command)
+               if len(command) > 1 else command[0], "log": str(log), "exit_file": str(exit_file),
+               "started": now(), "started_s": started_s, "role": role or (owner or {}).get("role"), "managed": True,
+               **({"timeout_s": timeout} if timeout is not None else {}),
+               "lease": str(lease), "stop": str(stop),
+               **({"owner_pid": owner["pid"], "owner_started": owner["started_at"]} if owner else {})}
+        with open(folder / JOBS_FILE, "a") as handle:
+            handle.write(json.dumps(job) + "\n")
     print(json.dumps({"job": job_id, "pid": proc.pid, "log": str(log),
                       "wait": loop_cmd("wait", job_id, "--worktree", str(where))}))
+
+
+def background_job(exit_file: str, timeout: str, owner_key: str, *command: str) -> None:
+    """Owns the job's process group until it has stopped and the exit has been written."""
+    install_stop()
+    stop = Path(exit_file).with_suffix(".stop")
+    owner = json.loads(owner_key)
+
+    def stopped() -> bool:
+        if _STOP or stop.exists():
+            return True
+        if not owner:
+            return False
+        return not run_record_is_live(*owner)
+
+    # Keep streaming to the job log so `wait --until` can observe a command before it exits.
+    argv = ["sh", "-c", command[0]] if len(command) == 1 else command
+    try:
+        proc = subprocess.Popen(argv, start_new_session=True)
+    except OSError as e:
+        print(e, file=sys.stderr)
+        code = 127
+    else:
+        deadline = time.monotonic() + float(timeout) if timeout else float("inf")
+        while proc.poll() is None and not stopped() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if proc.poll() is None:
+            kill_group(proc)
+            code = 130 if stopped() else 124
+        else:
+            code = proc.returncode
+        stop_leftovers(proc.pid)
+    path = Path(exit_file)
+    part = path.with_suffix(".part")
+    part.write_text(f"{code}\n")
+    part.replace(path)
+    stop.unlink(missing_ok=True)
+    path.with_suffix(".lock").unlink(missing_ok=True)
+
+
+JOB_STOP_GRACE_S = sum(KILL_GRACE_S) + 12
+
+
+def stop_run_jobs(rec: dict) -> None:
+    """Stops jobs owned by this exact run, giving their wrapper time to drain its process group."""
+    if not rec.get("agent_worktree"):
+        return
+    repo = Path(repository_of(rec["git_dir"]))
+    jobs = [j for j in job_rows(repo)
+            if (j.get("owner_pid"), j.get("owner_started")) == (rec["pid"], rec["started_at"])]
+    for job in jobs:
+        request_job_stop(job)
+    deadline = time.monotonic() + JOB_STOP_GRACE_S
+    while time.monotonic() < deadline and any(job_state(j)[0] == "running" for j in jobs):
+        time.sleep(0.1)
+
+
+def request_job_stop(job: dict) -> None:
+    if job.get("managed") and job_state(job)[0] == "running":
+        Path(job["stop"]).touch()
 
 
 def cmd_jobs(a: argparse.Namespace) -> None:
@@ -11500,8 +12910,35 @@ def merge_setup(prof: dict) -> dict:
     return {k: prof.get(k) for k in ("merge", "remote", "branch", "test_command", "setup_command", "plans")}
 
 
-LANDED_FILE = "landed_modules.json"  # {commit: module} for each builder's commit the merge queue landed
+LANDED_FILE = "landed_modules.json"  # {commit: module or {module, work_package}} for commits the queue landed
 LANDED_KEEP = 5000
+
+
+def merge_order_problem(worktree: Path, prof: dict, ref: str, building: dict) -> str | None:
+    stem, mid = building["module"], building["work_package"]
+    try:
+        doc = json.loads(show(worktree, ref, done_rel(prof, stem)) or "{}")
+        record = json.loads(show(worktree, ref, record_rel(prof, stem)) or "{}")
+        first = next((m for m in doc.get("work_packages", [])
+                      if m.get("status") != "parked" and not recorded_done(m, record)), None)
+    except (ValueError, KeyError, TypeError):
+        return None  # the normal merge checks will report an unreadable plan
+    if not first or first["id"] != mid:
+        target = f"{first['id']} comes first in the current plan" if first else "it is no longer in the build queue"
+        return f"{stem} {mid} cannot land because {target}. Its commits are kept on its branch."
+    for other, needed in needs_of(first, stem.upper()):
+        if other == stem.upper():
+            target = next((m for m in doc["work_packages"] if m["id"] == needed), None)
+            if target and recorded_done(target, record):
+                continue
+        else:
+            row = project(worktree, prof, ref).get(other) or {}
+            target = next((m for m in (row.get("doc") or {}).get("work_packages", [])
+                           if m["id"] == needed), None)
+            if target and recorded_done(target, row["record"]):
+                continue
+        return f"{stem} {mid} is waiting for {other} {needed}. Its commits are kept on its branch."
+    return None
 
 
 def merging_module(worktree: Path, prof: dict, base: str) -> str | None:
@@ -11523,7 +12960,7 @@ def merging_module(worktree: Path, prof: dict, base: str) -> str | None:
     return subject_module(worktree, prof, "HEAD")
 
 
-def note_landed(worktree: Path, commits: list[str], module: str | None) -> None:
+def note_landed(worktree: Path, commits: list[str], module: str | None, building: dict | None = None) -> None:
     """Remembers whose each landed commit is, so a later failure on the main branch traced to one of them names the
     module. Builders' code commits change no plan files, and a commit's subject names its module only when the
     builder wrote it that way."""
@@ -11533,12 +12970,45 @@ def note_landed(worktree: Path, commits: list[str], module: str | None) -> None:
     try:
         with file_lock(loop_dir(worktree) / f"{LANDED_FILE}.lock"):
             seen = read_json_file(path) or {}
-            seen.update({c: module for c in commits})
+            for commit in commits:
+                # Keep the more specific record if a later request has no live build to identify it.
+                if building or not isinstance(seen.get(commit), dict):
+                    seen[commit] = building or module
             if len(seen) > LANDED_KEEP:
                 seen = dict(list(seen.items())[-LANDED_KEEP:])
             write_atomically(path, seen)
     except OSError:
         pass
+
+
+def parked_landed(worktree: Path, ref: str, parked: set[tuple[str, str]]) -> dict[tuple[str, str], list[str]]:
+    """Find commits on main attributed to parked work, including older commits named by the project's convention."""
+    if not parked or not ref:
+        return {}
+    found = {key: set() for key in sorted(parked)}
+    landed = read_json_file(loop_dir(worktree) / LANDED_FILE) or {}
+    for commit, row in landed.items():
+        if isinstance(row, dict):
+            key = row.get("module"), row.get("work_package")
+            if key in found and is_ancestor(worktree, commit, ref):
+                found[key].add(commit)
+    names = {f"{stem} {mid}".casefold(): (stem, mid) for stem, mid in found}
+    log = git(worktree, "log", "--fixed-strings", "--regexp-ignore-case", *(f"--grep={name}:" for name in names),
+              "--format=%H%x09%s", ref, "--")
+    for line in log.stdout.splitlines():
+        commit, _, subject = line.partition("\t")
+        name, colon, _ = subject.casefold().partition(":")
+        if colon and name in names and not isinstance(landed.get(commit), dict):
+            found[names[name]].add(commit)
+    return {key: sorted(commits) for key, commits in found.items() if commits}
+
+
+def landed_parked_note(commits: list[str]) -> str:
+    sample = ", ".join(commit[:12] for commit in commits[:3])
+    named = f"including {sample}" if len(commits) > 3 else sample
+    verb = "is" if len(commits) == 1 else "are"
+    return (f"{plural(len(commits), 'commit')} from the parked work {verb} already on the main branch ({named}). "
+            "The lead decides whether to revert them.")
 
 
 def subject_module(worktree: Path, prof: dict, commit: str) -> str | None:
@@ -11559,10 +13029,13 @@ def queue_merge(worktree: Path, prof: dict, check: bool, base: str) -> dict:
     rid = f"{time.time_ns():020d}-{os.getpid()}"
     branch = git(worktree, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     own = int(git(worktree, "rev-list", "--count", f"{base}..HEAD").stdout.strip() or 0) if base else 0
+    building = next(({"module": r["module"], "work_package": r["work_package"]} for r in active_builds(worktree)
+                     if r.get("worktree") == str(worktree) and r.get("module") and r.get("work_package")), None)
     write_atomically(folder / f"{rid}.json", {
         "id": rid, "worktree": str(worktree), "branch": branch or None, "commit": head_commit(worktree),
         "base": base or None, "check": check, "pid": os.getpid(), "at": now(), "setup": merge_setup(prof),
-        "module": merging_module(worktree, prof, base), "own": own})
+        "module": (building or {}).get("module") or merging_module(worktree, prof, base), "own": own,
+        **({"building": building} if building else {})})
     request, answer = folder / f"{rid}.json", folder / f"{rid}.result"
     try:
         while True:
@@ -11661,11 +13134,12 @@ def land_requests(worktree: Path, setup: dict, batch: list[dict]) -> dict[str, d
         if Path(git(tree, "rev-parse", "--git-path", "rebase-merge").stdout.strip() or "-").exists() or \
                 Path(git(tree, "rev-parse", "--git-path", "rebase-apply").stdout.strip() or "-").exists():
             git(tree, "rebase", "--abort")  # left by a runner that died mid-rebase
-        ok, detail = land(tree, setup, check=r["check"])
+        landed_from = []
+        ok, detail = land(tree, setup, check=r["check"], building=r.get("building"), landed_from=landed_from)
         results[r["id"]] = {"ok": ok, "detail": detail}
         if ok and r.get("own"):
-            note_landed(worktree, git(tree, "rev-list", "--first-parent", f"--max-count={r['own']}",
-                                      detail).stdout.split(), r.get("module"))
+            note_landed(worktree, git(tree, "rev-list", f"{landed_from[0]}..{detail}").stdout.split(),
+                        r.get("module"), r.get("building"))
         if not ok and detail.startswith("Test command `"):  # alone on the tip: was the tip already broken?
             try:
                 base = tip(worktree, setup)
@@ -11703,7 +13177,8 @@ def land_batch(worktree: Path, prof: dict, batch: list[dict]) -> dict[str, dict]
             use["exit"] = 0 if ok else 1
             if ok:
                 for r, prior, head in landed:
-                    note_landed(worktree, git(tree, "rev-list", f"{prior}..{head}").stdout.split(), r.get("module"))
+                    note_landed(worktree, git(tree, "rev-list", f"{prior}..{head}").stdout.split(),
+                                r.get("module"), r.get("building"))
                 names = [r.get("branch") or Path(r["worktree"]).name for r, _, _ in landed]
                 for place, (r, prior, head) in enumerate(landed, 1):
                     results[r["id"]] = {
@@ -11801,38 +13276,47 @@ def broken_base(tree: Path, prof: dict, base: str, runs: list | None = None) -> 
     reviews, adopted files, the user's decisions) without the test command, so the main branch can break with no
     builder's merge to blame. The culprit is the latest commit on `base` that changed files outside the plans folder,
     when its parent passes, or else the first such commit to fail, found by halving the last 50 commits when the
-    oldest of them passes. A commit whose setup command fails can't be told either way, so it counts as neither.
+    oldest of them passes. A checkout, setup or machine failure prevents a verdict and stops the bisect.
     The script retries a failure at `base` right away. A single timeout or intermittent failure can happen even
     when the main branch is sound, and calling it failing stops every builder's merge."""
     command = prof["test_command"]
 
-    def passes(commit: str) -> dict | None:
-        git(tree, "checkout", "--quiet", "--force", "--detach", commit)
-        git(tree, "clean", "-ffdq")
-        if run_setup(tree, prof):  # the tests would fail for want of the setup, not because the commit breaks them
-            return None
+    def attempt(commit: str) -> dict:
+        checked = git(tree, "checkout", "--quiet", "--force", "--detach", commit)
+        cleaned = git(tree, "clean", "-ffdq") if checked.returncode == 0 else checked
+        if cleaned.returncode:
+            return {"exit": cleaned.returncode, "err": cleaned.stderr, "cause": "checkout"}
+        if setup := run_setup(tree, prof):
+            return {**setup, "cause": "checkout"}
         loop_note(step=f"testing the main branch at {commit[:12]} without the branches")
         r = run_check(tree, command, prof.get("test_command_lock"), MERGE_TEST_TIMEOUT_S, prof.get("plans"),
                       hold_limit=False)
         if runs is not None and not r["reused"]:
             runs.append(r)
-        return r
-    r = passes(base)
-    if r is None or r["exit"] == 0:
+        return {**r, "cause": check_infrastructure(r["exit"], r["out"] + "\n" + r["err"])}
+
+    r = attempt(base)
+    if r["exit"] == 0:
         return None
-    r = passes(base)
-    if r is None or r["exit"] == 0:
+    if r.get("cause") != "stopped":
+        first = r
+        r = attempt(base)
+        if r["exit"] and first.get("cause") and not r.get("cause"):
+            r = first  # only one attempt judged the code
+    if r["exit"] == 0:
         return None
     out = {"commit": base, "exit": r["exit"], **({"stdout": r["stdout"], "stderr": r["stderr"]} if r.get("stdout")
                                                  else {}), "err": r["err"][-400:]}
+    if r.get("cause"):
+        return {**out, "cause": r["cause"]}
     # Only commits that change code can change what the test command sees, newest first.
     code = [c for c in git(tree, "rev-list", "--first-parent", "--max-count=50", base).stdout.split()
             if changes_code(prof, git(tree, "diff-tree", "--no-commit-id", "--name-only", "-r", c).stdout.split())]
 
     def state(commit: str) -> bool | None:
         """True when the main branch passes after `commit`, False when it fails, None when it can't be told."""
-        r = passes(commit)
-        return None if r is None else r["exit"] == 0
+        r = attempt(commit)
+        return None if r.get("cause") else r["exit"] == 0
 
     def before(c: str) -> str:
         return git(tree, "rev-parse", "--verify", "--quiet", f"{c}^").stdout.strip()
@@ -11865,6 +13349,12 @@ def broken_base(tree: Path, prof: dict, base: str, runs: list | None = None) -> 
 def main_broken_result(command: str, broken: dict) -> dict:
     """A merge request's result when the main branch fails the test command without it."""
     who = broken.get("culprit")
+    if cause := broken.get("cause"):
+        return {"ok": False, "main_broken": broken, "detail": (
+            f"The test command could not judge the main branch at {broken['commit'][:12]} "
+            f"({check_cause_text(cause)}, exit {broken['exit']}). Nothing of yours landed. "
+            "End your turn with `BLOCKED main_broken: <the test and what prevented its verdict>`. "
+            f"The end of stderr: {broken.get('err', '')}")}
     return {"ok": False, "main_broken": broken, "detail": (
         f"Test command `{command}` fails on the main branch at {broken['commit'][:12]} without your branch "
         f"(exit {broken['exit']})" + (f", since commit {who['commit'][:12]} ({who['subject']})" if who else "") +
@@ -11879,18 +13369,36 @@ def main_broken_next(worktree: Path, prof: dict, broken: dict) -> dict:
     it, when that commit is known and changed a module's plans or evidence, or else the lead."""
     who = broken.get("culprit") or {}
     command = prof.get("test_command")
+    if cause := broken.get("cause"):
+        return next_cmd(None, "lead", f"{check_cause_text(cause)}. Check the test command's output and restore "
+                        "its ability to test the main branch, then restart the builder")
     if who.get("modules"):
         mods = " and ".join(who["modules"])
-        return next_cmd(loop_cmd("plan", "--worktree", str(worktree), *module_args((who["modules"][0] if len(who["modules"]) == 1 else None)), "--kind", "fix", "--task",
+        then = next_cmd(loop_cmd("plan", "--worktree", str(worktree), *module_args((who["modules"][0] if len(who["modules"]) == 1 else None)), "--kind", "fix", "--task",
                                  f"The main branch fails its test command `{command}` since commit "
                                  f"{who['commit'][:12]} ({who['subject']}), which changed {mods}'s files, and no "
                                  "builder can merge until it passes. Find what in that commit breaks it, and fix it "
-                                 f"in {mods}'s plan, or plan the fix as {mods}'s next work package."), "lead",
+                                 f"in {mods}'s plan. If it needs a work package, place it before the first unfinished work package."), "lead",
                         f"the main branch fails its test command on its own since {who['commit'][:12]}, which "
                         f"changed {mods}'s files; a planner fixes it, and builders merge again once it passes")
-    return unowned_fix_next(worktree, f"The main branch fails its test command `{command}` at "
+    else:
+        then = unowned_fix_next(worktree, f"The main branch fails its test command `{command}` at "
                                       f"{broken['commit'][:12]} on its own", who.get("commit", ""),
                             "builders merge again once it passes")
+    return tag_check_fix(then, test_command_failure_id(prof, broken))
+
+
+def test_command_failure_id(prof: dict, broken: dict) -> str:
+    culprit = (broken.get("culprit") or {}).get("commit")
+    failure = (culprit, broken.get("exit"), (broken.get("err") or "").strip() if not culprit else "")
+    return text_hash(json.dumps([prof.get("test_command"), failure]))[:16]
+
+
+def tag_check_fix(then: dict, failure: str) -> dict:
+    words = shlex.split(then["command"])
+    task = words.index("--task") + 1
+    words[task] = f"[check-failure:{failure}] {words[task]}"
+    return {**then, "command": shlex.join(words)}
 
 
 def main_check_fix_next(worktree: Path, name: str, culprit: dict, why: str) -> dict:
@@ -11904,8 +13412,7 @@ def main_check_fix_next(worktree: Path, name: str, culprit: dict, why: str) -> d
                                  "--kind", "fix", "--task",
                                  f"The main-branch check {name} fails since commit {commit[:12]} "
                                  f"({culprit.get('subject', '')}), which changed {mods}'s files. Find what in that "
-                                 f"commit breaks it, and fix it in {mods}'s plan, or plan the fix as {mods}'s next "
-                                 "work package."), "lead", why + "; a planner plans the fix" + revert_why(commit, name),
+                                 f"commit breaks it. Plan a fix work package before the first unfinished work package in {mods}."), "lead", why + "; a planner plans the fix" + revert_why(commit, name),
                         **revert_alternative(worktree, commit))
     return unowned_fix_next(worktree, f"The main-branch check {name} fails", commit, why, name)
 
@@ -11949,8 +13456,7 @@ def unowned_fix_next(worktree: Path, what: str, commit: str, why: str, check: st
     module whose code it is, and reverting the commit, when it is known, is the alternative."""
     task = (what + (f" since commit {commit[:12]}, which no module's merge made" if commit else
                     ", and the script couldn't tell which commit broke it") +
-            ". Find what breaks it, and plan the fix in the module whose code it is, in its plan or as its next "
-            "work package.")
+            ". Find what breaks it. Plan the fix before the first unfinished work package in the module that owns the code.")
     return next_cmd(loop_cmd("plan", "--worktree", str(worktree), "--kind", "fix", "--task", task), "lead",
                     why + "; no module's merge made the commit that broke it, so a planner for the whole project "
                           "finds whose code it is and plans the fix" + revert_why(commit, check),
@@ -11968,6 +13474,9 @@ def build_batch(tree: Path, base: str, group: list[dict], results: dict,
     built = []
     for r in group:
         prior = head_commit(tree)
+        if prof and r.get("building") and (problem := merge_order_problem(tree, prof, prior, r["building"])):
+            results[r["id"]] = {"ok": False, "detail": problem}
+            continue
         start = git(tree, "merge-base", prior, r["commit"]).stdout.strip()
         rb = git(tree, *ident(tree), "rebase", "--quiet", "--onto", prior, start, r["commit"])
         if rb.returncode != 0:
@@ -12039,8 +13548,8 @@ def batch_upstream(tree: Path, req: dict, prior: str, head: str, final: str) -> 
 
 def cmd_loops(a: argparse.Namespace) -> None:
     repo = None
-    if a.repo:
-        where = Path(a.repo).resolve()
+    if worktree := (getattr(a, "worktree", None) or getattr(a, "repo", None)):
+        where = Path(worktree).resolve()
         if subprocess.run(["git", "-C", str(where), "rev-parse"], capture_output=True).returncode != 0:
             raise SystemExit(f"error: {where} is not in a git repository")
         repo = repository_of(git_common_dir(where))
@@ -12058,6 +13567,16 @@ def cmd_loops(a: argparse.Namespace) -> None:
             shown = v["repository"]
             print(f"\n{Path(shown).name} ({shown})" if shown else "\nrepository not known")
         print(loop_line(v))
+
+
+def pause_request(folder: Path, pid: int) -> Path:
+    return folder / "pause-requests" / f"{pid}.json"
+
+
+def paused_on_request(folder: Path, run: dict) -> bool:
+    path = pause_request(folder, run["pid"])
+    mark = read_json_file(path)
+    return bool(mark and abs((mark.get("started_at") or 0) - (run.get("started_at") or 0)) <= 2)
 
 
 def cmd_pause(a: argparse.Namespace) -> None:
@@ -12081,11 +13600,24 @@ def cmd_pause(a: argparse.Namespace) -> None:
         if pid is not None and stepping.get(pid) not in parents and pid not in parents:
             targets.append((name, pid))
     paused = []
+    cutoff = time.time() - 7 * 86400
+    for mark in (folder / "pause-requests").glob("*.json"):
+        try:
+            if mark.stat().st_mtime < cutoff:
+                mark.unlink(missing_ok=True)
+        except FileNotFoundError:
+            continue
+    by_pid = {r["pid"]: r for r in loops}
     for name, pid in targets:
+        mark = pause_request(folder, pid)
+        if pid in by_pid:
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            write_atomically(mark, {"started_at": by_pid[pid].get("started_at")})
         try:
             os.kill(pid, signal.SIGTERM)
             paused.append({"run": name, "pid": pid})
         except ProcessLookupError:
+            mark.unlink(missing_ok=True)
             continue
     if paused:
         emit("PAUSED", paused=paused, note="each run named stops its turn and ends with its own PAUSED result")
@@ -12252,6 +13784,8 @@ def cmd_unblock(a: argparse.Namespace) -> None:
             raise SystemExit(f"error: {mid} is Blocked with too many failed reviews, which only the user "
                              "decides: ask them, then run `human reopen`, `human accept` or `human scope` with their "
                              "words")
+        if reason == "needs_quiet":
+            raise SystemExit(f"error: {mid} needs a quiet window. Use run --quiet --work-package {mid}")
         if reason == "needs_human_feedback":
             raise SystemExit(f"error: {mid} is Blocked: Needs User Feedback. Ask the user, then record "
                              "their reply with `human feedback`, which unblocks it")
@@ -12525,6 +14059,10 @@ def report_text(worktree: Path, since=None) -> tuple[float, str]:
     the judgement: what it means, what to do next."""
     prof = profile(worktree)
     ref, proj = read_project(worktree, prof)
+    parked_on_main = parked_landed(worktree, ref, {
+        (e["stem"], m["id"]) for e in proj.values() if not e["problems"]
+        for m in (e["doc"] or {}).get("work_packages", []) if m.get("status") == "parked"
+    })
     start, window = report_window(worktree, since)
     hours = max((time.time() - start) / 3600, 1 / 60)
     stamp = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -12591,6 +14129,10 @@ def report_text(worktree: Path, since=None) -> tuple[float, str]:
                                        ", overwritten before reviews were kept" if v.get("review_in_history") else ""))
             if recorded_done(m, rec):
                 continue
+            if m.get("status") == "parked":
+                needs_you.append(f"- {stem} {m['id']} is Parked: {m.get('park_reason') or 'see its plan'}")
+                if commits := parked_on_main.get((stem, m["id"])):
+                    needs_you.append(f"  {landed_parked_note(commits)}")
             if m.get("status") == "blocked":
                 b = blocked_of(m)
                 if b["reason"] == "too_many_failed_reviews":
@@ -12651,7 +14193,7 @@ def report_text(worktree: Path, since=None) -> tuple[float, str]:
         stem = proj.get(p["module"].upper(), {}).get("stem") or p["module"]
         m = next((x for x in (proj.get(p["module"].upper(), {}).get("doc") or {}).get("work_packages") or []
                   if x.get("id") == p["work_package"]), None)
-        if m is not None and recorded_done(m, proj[p["module"].upper()]["record"]):
+        if m is not None and (m.get("status") == "parked" or recorded_done(m, proj[p["module"].upper()]["record"])):
             continue
         needs_you.append(f"- {stem} {p['work_package'] or ''}".rstrip() + f": its run was paused at {local_time(p['at'])} "
                          "and nothing is building it, so it stands still until you say to go on. The lead then "
@@ -12703,6 +14245,24 @@ def report_text(worktree: Path, since=None) -> tuple[float, str]:
     c = cost_of(ledger_rows(worktree), since=stamp, records=record_rows(worktree))
     flag = (f"The project's graded examples hold {graded_n} verdicts, fewer than about ten, so spot-check every one."
             if graded_n < 10 else "")
+    records = lead_records(worktree)
+    for q in active_asks(records, proj):
+        parts = [f"- [{q['id']}] {q['question']}"]
+        if q["design_approval"]:
+            approval = round_limit_approval(proj[q["module"].upper()]["record"], proj[q["module"].upper()]["design"]) \
+                if q["module"].upper() in proj else None
+            parts.append(f"  Holds builders on {q['module']} for design approval.")
+            if approval:
+                parts.append(f"  {approval['why']}: {approval['unreviewed_revision']}.")
+        if q["options"]:
+            parts.append("  Options: " + " / ".join(q["options"]))
+        for key in ("recommendation", "meanwhile"):
+            if q.get(key):
+                parts.append(f"  {key.capitalize()}: {q[key]}")
+        needs_you.append("\n".join(parts))
+    for q in records.get("asks", {}).values():
+        if (answer := q.get("answer") or {}).get("at", "") >= stamp:
+            decided.append(f"- [{q['id']}] asked {q['question']!r}, said {answer['words']!r}")
     total = len(proj) + sum(1 for r in rows if r["module"].upper() not in proj)
     out = [f"# Build report, {window}", "",
            f"From the records at {(ref or '')[:12]}, this machine's usage ledger and the runs going on it, up to "
@@ -12713,6 +14273,26 @@ def report_text(worktree: Path, since=None) -> tuple[float, str]:
         out += ["", "## Decisions recorded in your name (check each is one you made)", "",
                 "Every `human` command in this window, with the words recorded as yours. The script can't tell "
                 "who ran one, so a decision here that you didn't make is the thing to look for.", "", *decided]
+    if consents := records.get("consents"):
+        out += ["", "## Standing consents", "", *[
+            f"- [{c['id']}] {c['kind']} / {c['scope']} ({'withdrawn' if c.get('withdrawn') else 'active'}), "
+            f"said {c['words']!r}" + (f", then said {c['withdrawn']['words']!r}" if c.get("withdrawn") else "")
+            for c in consents.values()]]
+    if held_work := [h for h in records.get("holds", {}).values() if not h.get("released")]:
+        out += ["", "## Work held on purpose", "", *[
+            f"- [{h['id']}] {h['module']} {h.get('work_package') or 'all work packages'}: {h['reason']}"
+            for h in held_work]]
+    defects = loop_dir(worktree) / DEFECTS_FILE
+    if defects.is_file():
+        saved = []
+        for line in defects.read_text().splitlines():
+            try:
+                defect = json.loads(line)
+            except ValueError:
+                continue
+            saved.append(f"- {defect['at']} (script {defect['version']}): {defect['text']}")
+        if saved:
+            out += ["", "## Reported script faults", "", *saved]
     out += ["", "## Done", "", *(done or ["- Nothing became Done in this window."])]
     if ready:
         out += ["", "Reached Ready for Review, and waiting for a review:", "", *ready]
@@ -12824,11 +14404,19 @@ def flow_numbers(worktree: Path, hours: float, *, prof: dict | None = None,
                 jobs["script_said_no"] += 1
             else:
                 jobs["errors"] += 1
+    merge_waiting = (look or {}).get("merge_waiting", [])
     out = {"hours": hours, "tip": ref, "ready_for_review": ready, "done": done,
            "commits": int(commits) if commits.isdigit() else None,
            "code_commits": int(code) if code.isdigit() else None,
            "build_sessions": builders, "turns": turns, "builders_allowed": builder_limit(worktree, prof), "locks": locks,
            "background_jobs": jobs, "merges": merge_times(worktree, start),
+           "builders_waiting_to_merge": [
+               " ".join(x for x in (r.get("module"), r.get("work_package")) if x)
+               for r in merge_waiting],
+           "longest_merge_wait_s": max(
+               (max(0, look["stamp"] - r["merge_waiting_since"]) for r in merge_waiting
+                if r.get("merge_waiting_since")),
+               default=0),
            "checks": check_times(worktree, start, prof.get("test_command")),
            "reviews": review_rates(proj, since)}
     out["signs"] = flow_signs(out)
@@ -12947,6 +14535,11 @@ def flow_signs(f: dict) -> list[str]:
     """Plain sentences for the numbers a lead should look into, each naming the figure. They are starting points
     for a diagnosis, not verdicts: a long merge may be the test command, a batch split in halves, or a queue."""
     out, m, t = [], f["merges"], f["checks"]["test_command"]
+    if waiting := f.get("builders_waiting_to_merge"):
+        typical = f", and recent merges took a median {m['median_min']:g} min" if m.get("count") else ""
+        oldest = f", longest wait {ago(f['longest_merge_wait_s'])}" if f.get("longest_merge_wait_s") else ""
+        out.append(f"{plural(len(waiting), 'builder')} waiting to merge ({', '.join(waiting)}){oldest}{typical}. "
+                   "Consider running fewer builders while merges catch up")
     if m.get("count") and m["p90_min"] >= 30:
         out.append(f"merges are slow: {m['count']} took a median {m['median_min']} min and a 90th percentile of "
                    f"{m['p90_min']} min (longest {m['max_min']} min), {m['total_h']} h in all, during which each "
@@ -13662,7 +15255,7 @@ def status_word(step: dict, record: dict | None = None) -> str:
             else "Design Ready for Review"
     if status in ("waiting", "blocked"):
         return f"{status.capitalize()}: " + " ".join(w.capitalize() for w in (step.get("reason") or "").replace("human", "user").split("_"))
-    return {"ready_for_review": "Ready for Review"}.get(status, "Invalid")
+    return {"ready_for_review": "Ready for Review", "parked": "Parked"}.get(status, "Invalid")
 
 
 def short_date(at: str | None) -> str:
@@ -13734,6 +15327,7 @@ def status_page(worktree: Path, prof: dict, ref: str, proj: dict | None = None, 
                                    f"{i.get('statement', '')}" + (f" ({what})" if what else "") + f". {who}")
         elif status == "blocked":  # the lead or a planner acts, so it is under "Now and next"
             who = ("A planner adds it to the module that owns it" if reason == "needs_dependency" else
+                   "The lead resumes the builder so it can measure under `lock quiet`" if reason == "needs_quiet" else
                    "The lead finds the missing fact, or asks you for it")
             what = repo_relative((step.get("blocked") or {}).get("what") or "", roots) or "see the done-when file"
             now_next.append(f"- {stem} {mid} {name}: {status_word(step, rec)}: {sentence(what)} {who}")
@@ -14143,6 +15737,109 @@ def settle_scoped(worktree: Path, prof: dict, rel: str) -> str:
             f"here uncommitted; `git checkout -- {rel}` and fast-forward once those are dealt with")
 
 
+def lead_only(verb: str) -> None:
+    if os.environ.get("ORCHESTRATE_ROLE"):
+        raise SystemExit(f"error: {verb} can't run inside a session the script started")
+
+
+def cmd_defect(a: argparse.Namespace) -> None:
+    worktree = Path(a.worktree).resolve()
+    lead_only("defect")
+    if git(worktree, "rev-parse", "--git-common-dir").returncode:
+        raise SystemExit(f"error: {worktree} is not in a Git repository")
+    if not a.text.strip():
+        raise SystemExit("error: defect needs a description of what happened")
+    path = loop_dir(worktree) / DEFECTS_FILE
+    row = {"at": now(), "version": VERSION, "text": a.text}
+    with held("lead-records", worktree), path.open("a") as out:
+        out.write(json.dumps(row) + "\n")
+    emit("DEFECT_RECORDED", defect=row, ledger=str(path))
+
+
+def cmd_lead_record(a: argparse.Namespace, worktree: Path) -> None:
+    verb = a.action
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.id or ""):
+        raise SystemExit(f"error: human {verb} needs --id with a stable name")
+    if git(worktree, "rev-parse", "--git-common-dir").returncode:
+        raise SystemExit(f"error: {worktree} is not in a Git repository")
+    words = a.said if verb in ("answer", "consent", "withdraw") else (
+        a.text if verb in ("hold", "unhold", "dismiss") else a.asked)
+    if verb != "unhold" and not (words and words.strip()):
+        raise SystemExit(f"error: human {verb} needs " +
+                         ("--asked with the question" if verb == "ask" else "--text with the reason"
+                          if verb in ("hold", "dismiss")
+                          else "--said with the user's exact words"))
+    if verb == "consent" and not (a.kind and a.scope and a.scope.strip()):
+        raise SystemExit("error: human consent needs --kind and --scope")
+    if a.design_approval and (verb != "ask" or not a.module or a.work_package):
+        raise SystemExit("error: --design-approval needs human ask with --module and no --work-package")
+    if not a.module and (verb == "hold" or (verb == "ask" and a.work_package)):
+        raise SystemExit(f"error: human {verb} needs --module to name the work to hold or ask about")
+    module, proj = a.module, {}
+    if module and verb in ("ask", "hold"):
+        prof = profile(worktree)
+        _, proj = read_project(worktree, prof)
+        e = proj.get(module.upper())
+        if e:
+            module = e["stem"]
+        elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", module):
+            raise SystemExit(f"error: {module!r} is not a module name")
+        if a.work_package and (not e or e["problems"] or
+                               not any(m["id"] == a.work_package for m in e["doc"]["work_packages"])):
+            raise SystemExit(f"error: {module} has no planned work package {a.work_package} at the main branch's tip")
+    section = {"ask": "asks", "answer": "asks", "dismiss": "asks", "hold": "holds", "unhold": "holds",
+               "consent": "consents", "withdraw": "consents"}[verb]
+    stamp = {"at": now(), **({"words": words} if words else {})}
+    with held("lead-records", worktree):
+        records = lead_records(worktree)
+        rows = records.setdefault(section, {})
+        old = rows.get(a.id)
+        if verb in ("ask", "hold", "consent"):
+            row = {"id": a.id, **stamp}
+            if verb == "ask":
+                row.update(question=row.pop("words"), options=a.option or [], recommendation=a.recommendation,
+                           meanwhile=a.meanwhile, design_approval=a.design_approval)
+            elif verb == "hold":
+                row["reason"] = row.pop("words")
+            else:
+                row.update(kind=a.kind, scope=a.scope)
+            if module and verb != "consent":
+                row.update(module=module, work_package=a.work_package)
+            if old:
+                if "module" in row and (old.get("module") or "").upper() == row["module"].upper():
+                    row["module"] = old["module"]
+                if any(old.get(k) != v for k, v in row.items() if k != "at"):
+                    raise SystemExit(f"error: {a.id} already names a different record. Use a new --id")
+                if verb == "ask" and old.get("design_approval") and old not in active_asks(records, proj):
+                    raise SystemExit(f"error: ask {a.id} is closed. Use a new --id for another question")
+                row = old
+        else:
+            if old is None:
+                raise SystemExit(f"error: no {section} record named {a.id}")
+            if verb == "answer":
+                if old.get("design_approval"):
+                    raise SystemExit("error: use human accept --work-package design to approve, or human dismiss "
+                                     "to close the question without approval")
+                if old.get("dismissed"):
+                    raise SystemExit(f"error: ask {a.id} was dismissed. Use a new --id for another question")
+            if verb == "dismiss" and (old.get("answer") or old.get("approved")):
+                raise SystemExit(f"error: ask {a.id} already has an answer")
+            field = {"answer": "answer", "dismiss": "dismissed", "unhold": "released", "withdraw": "withdrawn"}[verb]
+            if field in old and old[field].get("words") != words:
+                raise SystemExit(f"error: {a.id} already has a different {verb} recorded")
+            row = {**old, field: old.get(field, stamp)}
+        if row != old:
+            rows[a.id] = row
+            write_atomically(loop_dir(worktree) / LEAD_RECORDS, records)
+    emit("SAVED" if row != old else "NOTHING", action=verb, record=row)
+
+
+def active_consents(worktree: Path, kind: str, scope: str) -> list[dict]:
+    """Standing permissions matching this action and scope exactly, with the user's words."""
+    return [r for r in lead_records(worktree).get("consents", {}).values()
+            if (r.get("kind"), r.get("scope")) == (kind, scope) and not r.get("withdrawn")]
+
+
 def human_guard(worktree: Path, stem: str, verb: str) -> None:
     """What stands between a user decision and a session that would record one itself: refused inside any session
     the script started (ORCHESTRATE_ROLE), and while a run, review or design review holds the module. A planner
@@ -14161,6 +15858,19 @@ def human_guard(worktree: Path, stem: str, verb: str) -> None:
 
 def cmd_human(a: argparse.Namespace) -> None:
     worktree = Path(a.worktree).resolve()
+    if a.action in ("ask", "answer", "dismiss", "hold", "unhold", "consent", "withdraw"):
+        lead_only(f"human {a.action}")
+        return cmd_lead_record(a, worktree)
+    if not a.module or not a.work_package:
+        raise SystemExit(f"error: human {a.action} needs --module and --work-package")
+    if a.action == "accept" and a.work_package == "design":
+        lead_only("human accept")
+        with held("lead-records", worktree):
+            return cmd_human_decision(a, worktree)
+    cmd_human_decision(a, worktree)
+
+
+def cmd_human_decision(a: argparse.Namespace, worktree: Path) -> None:
     prof = profile(worktree, strict=True)
     stem = module_stem(worktree, prof, a.module)
     key, mid, verb = stem.upper(), a.work_package, a.action
@@ -14183,6 +15893,9 @@ def cmd_human(a: argparse.Namespace) -> None:
                 **({"asked": asked} if feedback else {}), **({"items": items} if items else {})}
     stamp = {"by": "human decision", "words": words, "at": decision["at"]}
     out = {}
+    records = lead_records(worktree) if mid == "design" else {}
+    design_asks = [q for q in active_asks(records, {})
+                   if q.get("design_approval") and q["module"].upper() == key]
 
     def change(t):
         path, rec_path = t / done_rel(prof, stem), t / record_rel(prof, stem)
@@ -14204,6 +15917,14 @@ def cmd_human(a: argparse.Namespace) -> None:
             if verb != "accept":
                 raise SystemExit("error: only `human accept` applies to a design")
             design = t / design_rel(prof, stem)
+            # Close the question in the same commit that approves the design. A failed merge leaves it open.
+            answered = {d.get("design_ask") for d in record["decisions"]}
+            questions = [q for q in design_asks if q["id"] not in answered]
+            pending["approved"] = questions
+            if questions:
+                record["decisions"].pop()
+                record["decisions"].extend({**decision, "design_ask": q["id"], "asked": q["question"]}
+                                           for q in questions)
             if record.get("design"):
                 record.setdefault("design_history", []).append(record["design"])
             record["design"] = {**stamp, "verdict": "ok", "hash": text_hash(design.read_text() if design.exists() else None)}
@@ -14334,6 +16055,11 @@ def cmd_human(a: argparse.Namespace) -> None:
     pending: dict = {}
     ok, detail = loop_write(worktree, prof, key, change,
                             f"orchestrate: human {verb} {stem} {mid}: {words.splitlines()[0][:80]}")
+    if ok and pending.get("approved"):
+        # Keep the closure even if the module's record is later removed from the project.
+        for q in pending["approved"]:
+            q["approved"] = {"at": stamp["at"]}
+        write_atomically(loop_dir(worktree) / LEAD_RECORDS, records)
     if ok and pending.get("example"):
         graded = evidence_file(worktree, prof, prof["graded_examples"])
         text = graded.read_text() if graded.exists() else "# Graded examples\n"
@@ -15508,7 +17234,7 @@ def remap_commits(worktree: Path, prof: dict, map_path: Path, done_with) -> None
     if busy or not run_lock(worktree, "_plan"):
         done_with("REFUSED", 1, problems=[
             f"a run, review, plan or adopt is running here ({', '.join(busy) or '_plan'}). Stop them first (`runs "
-            "--repo` shows them, `pause` stops them), because a run would write the old hashes back"])
+            "--worktree` shows them, `pause` stops them), because a run would write the old hashes back"])
     for name in modules_here(worktree, prof):
         run_lock(worktree, name.upper())
     did = {"records": 0, "hashes": 0}
@@ -15797,7 +17523,7 @@ def rename_milestones_tree(tree: Path, prof: dict, names: dict, done: dict) -> l
 
 
 def cmd_rename(a: argparse.Namespace) -> None:
-    """Renames milestone IDs across the plans on the main branch, once every run has stopped."""
+    """Renames milestone IDs across the plans after current agent turns yield."""
     worktree = Path(a.worktree).resolve()
     prof = profile(worktree, strict=True)
     if os.environ.get("ORCHESTRATE_ROLE"):
@@ -15813,15 +17539,30 @@ def cmd_rename(a: argparse.Namespace) -> None:
     if not names:
         raise SystemExit("error: name at least one --milestone OLD=new-slug")
     folder = loop_dir(worktree)
-    busy = [name for name in (p.name[len("run-"):-len(".lock")] for p in folder.glob("run-*.lock"))
-            if run_holder(folder, name) not in (None, os.getpid())]
-    if busy or not run_lock(worktree, "_plan"):
-        own_status("REFUSED", 1, problems=[
-            f"a run, review, plan or adopt is running here ({', '.join(busy) or '_plan'}). rename changes every "
-            "module's files on the main branch, so run it once they've stopped (`runs --repo` shows them, `pause` "
-            "stops them)"])
-    for name in modules_here(worktree, prof):
-        run_lock(worktree, name.upper())
+    install_stop()
+    request = take_file_lock(folder / "rename.lock")
+    if request is None:
+        own_status("REFUSED", 1, problems=["another milestone rename is already queued"])
+    _HELD.append(request)
+    loop_register(worktree, "rename", waiting_for="running planners, reviews and builder turns")
+    while not run_lock(worktree, PLAN_LOCK):
+        if _STOP:
+            own_status("PAUSED", 0, reason="stopped while waiting for planners")
+        time.sleep(PLANNER_POLL_S)
+    while module_planners(worktree):
+        if _STOP:
+            own_status("PAUSED", 0, reason="stopped while waiting for module planners")
+        time.sleep(PLANNER_POLL_S)
+    try:
+        modules = {name.upper() for name in modules_at(worktree, prof, tip(worktree, prof))}
+    except TipError as e:
+        own_status("FAILED", 1, detail=str(e))
+    modules.update(p.name[4:-5] for p in folder.glob("run-*.lock") if not p.name.startswith("run-_"))
+    for name in sorted(modules):
+        while not run_lock(worktree, name):
+            if _STOP:
+                own_status("PAUSED", 0, reason="stopped while waiting for reviews and builder turns")
+            time.sleep(PLANNER_POLL_S)
     did: dict = {}
 
     def change(t):
@@ -15897,7 +17638,7 @@ def cmd_migrate(a: argparse.Namespace) -> None:
     if busy or not run_lock(worktree, "_plan"):
         done_with("REFUSED", 1, problems=[
             f"a run, review, plan or adopt is running here ({', '.join(busy) or '_plan'}). migrate moves every "
-            "module's files on the main branch, so run it once they've stopped (`runs --repo` shows them, `pause` "
+            "module's files on the main branch, so run it once they've stopped (`runs --worktree` shows them, `pause` "
             "stops them). After that, a worktree left with commits of its own on the old names is brought over with "
             "`migrate --branch`, while the other modules build"])
     for name in {s.upper() for s in flat_modules(worktree, prof["plans"]) + modules_here(worktree, prof)}:
@@ -16043,6 +17784,52 @@ def human_size(n: float) -> str:
     return f"{n:.1f} GB"
 
 
+def done_evidence(worktree: Path, e: dict):
+    """Yields evidence named for each recorded Done work package, and completed module design evidence."""
+    root = evidence_root(worktree)
+    here = root / e["stem"]
+    if here.is_symlink() or not here.is_dir() or e["problems"]:
+        return
+    packages = sorted(e["doc"].get("work_packages", []), key=lambda m: len(m["id"]), reverse=True)
+    done = {m["id"] for m in packages if recorded_done(m, e["record"])}
+    for path in sorted(here.iterdir()):
+        mid = next((m["id"] for m in packages
+                    if path.name == m["id"] or path.name.startswith((m["id"] + "-", m["id"] + "."))), None)
+        if mid in done:
+            yield path, mid
+        elif mid is None and path.name.startswith("design-review") and done and len(done) == len(packages):
+            yield path, "design"
+
+
+def prune_done_evidence(worktree: Path, prof: dict, ref: str, proj: dict) -> list[str]:
+    """Apply the exact standing consent to old evidence with a current Done record."""
+    age = prof.get("done_evidence_retention")
+    if age is None:
+        return []
+    scope = prof["done_evidence_scope"]
+    if not active_consents(worktree, "cleanup", scope):
+        return []
+    cutoff = time.time() - age
+    removed = []
+    folder = loop_dir(worktree)
+    for key, entry in proj.items():
+        if not any(mid != "design" and newest_change(path) < cutoff for path, mid in done_evidence(worktree, entry)):
+            continue
+        lock = take_file_lock(folder / f"run-{key}.lock")
+        if lock is None:
+            continue
+        with lock, held("lead-records", worktree), held("records", worktree):
+            if not active_consents(worktree, "cleanup", scope) or tip(worktree, prof, fetch=False) != ref:
+                break
+            for path, mid in done_evidence(worktree, entry):
+                done = entry["record"]["work_packages"].get(mid, {}).get("done") or {}
+                completed = delivery_history.parse_time(done.get("at"))
+                if mid != "design" and completed is not None and max(completed, newest_change(path)) < cutoff:
+                    if cleanup_remove(worktree, {"kind": "evidence", "path": str(path)}) is None:
+                        removed.append(str(path))
+    return removed
+
+
 def cleanup_found(worktree: Path, prof: dict, kinds: list[str], cutoff: float) -> tuple[list[dict], list[str]]:
     """(what `cleanup` would remove, as {kind, path, bytes, ...}; what it left alone and why). Only what last
     changed before `cutoff` counts."""
@@ -16060,18 +17847,10 @@ def cleanup_found(worktree: Path, prof: dict, kinds: list[str], cutoff: float) -
             found.append({"kind": kind, "path": str(path), "bytes": disk_size(path), **more})
 
     if "evidence" in kinds:
-        root = evidence_root(worktree)
         for key, e in sorted(proj.items()):
-            here = root / e["stem"]
-            if key in held or not here.is_dir():
-                continue
-            work_packages = e["doc"].get("work_packages") or []
-            done = [m["id"] for m in work_packages if recorded_done(m, e["record"])]
-            for p in sorted(here.iterdir()):
-                mid = next((d for d in done if p.name == d or p.name.startswith((d + "-", d + "."))), None)
-                design = p.name.startswith("design-review") and work_packages and len(done) == len(work_packages)
-                if mid or design:
-                    add("evidence", p, module=e["stem"], work_package=mid or "design")
+            if key not in held:
+                for path, mid in done_evidence(worktree, e):
+                    add("evidence", path, module=e["stem"], work_package=mid)
     if "checkouts" in kinds:
         verify = folder / "verify"
         for p in sorted(verify.iterdir()) if verify.is_dir() else []:
@@ -16079,11 +17858,14 @@ def cleanup_found(worktree: Path, prof: dict, kinds: list[str], cutoff: float) -
                 continue
             if p.name.upper() in held:
                 continue
-            if lock_held(tree_marks(p)[0]) or str(p) in _TREE_HOLDS:
+            if lock_held(tree_marks(p)[0], check_shared=True) or str(p) in _TREE_HOLDS:
                 kept.append(f"{p}: a run is using it")
                 continue
             used = tree_marks(p)[1]
             if (used.stat().st_mtime if used.exists() else newest_change(p)) < cutoff:
+                if not disposable_verify(p):
+                    kept.append(f"{p}: contains unfinished edits")
+                    continue
                 found.append({"kind": "checkouts", "path": str(p), "bytes": disk_size(p)})
         checks = folder / MAIN_CHECKS_DIR
         for check in sorted(checks.iterdir()) if checks.is_dir() else []:
@@ -16098,10 +17880,9 @@ def cleanup_found(worktree: Path, prof: dict, kinds: list[str], cutoff: float) -
     if "logs" in kinds:
         for p in sorted((folder / CHECKS_DIR).glob("*.std*")) if (folder / CHECKS_DIR).is_dir() else []:
             add("logs", p)
-        running = {str(Path(j.get("log") or "")) for j in job_rows(worktree)
-                   if int(j.get("pid") or 0) > 0 and job_alive(int(j["pid"]))}
+        running = {j["log"] for j in job_rows(worktree) if job_state(j)[0] == "running"}
         for p in sorted((folder / "jobs").iterdir()) if (folder / "jobs").is_dir() else []:
-            if str(p) not in running:
+            if p.suffix not in (".exit", ".lock", ".stop", ".part") and str(p) not in running:
                 add("logs", p)
         checks = folder / MAIN_CHECKS_DIR
         for p in sorted(checks.glob("*/logs/*")) if checks.is_dir() else []:
@@ -16169,9 +17950,10 @@ def cleanup_remove(worktree: Path, entry: dict) -> str | None:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     return f"{path}: a run started using it"
-                if git(worktree, "worktree", "remove", "--force", str(path)).returncode != 0:
-                    shutil.rmtree(path, ignore_errors=True)
-                git(worktree, "worktree", "prune")
+                if path.parent.name == "verify" and path.exists() and not disposable_verify(path):
+                    return f"{path}: contains unfinished edits"
+                if path.exists() and not remove_detached_checkout(worktree, path):
+                    return f"{path}: could not remove the checkout"
                 if path.parent.name == "verify":
                     tree_marks(path)[1].unlink(missing_ok=True)
             return None
@@ -16184,6 +17966,25 @@ def cleanup_remove(worktree: Path, entry: dict) -> str | None:
         return f"{path}: {e.strerror or e}"
 
 
+def cleanup_evidence(worktree: Path, prof: dict, entry: dict, cutoff: float) -> str | None:
+    """Revalidate a manual removal under the same locks used for automatic retention."""
+    path, key = Path(entry["path"]), entry["module"].upper()
+    lock = take_file_lock(loop_dir(worktree) / f"run-{key}.lock")
+    if lock is None:
+        return f"{path}: a run started using this module"
+    try:
+        with lock, held("records", worktree):
+            proj = project(worktree, prof, tip(worktree, prof, fetch=False))
+            module = proj.get(key)
+            if not module or (path, entry["work_package"]) not in done_evidence(worktree, module):
+                return f"{path}: it no longer belongs to completed work"
+            if newest_change(path) >= cutoff:
+                return f"{path}: it changed while cleanup was running"
+            return cleanup_remove(worktree, entry)
+    except (OSError, TipError) as exc:
+        return f"{path}: {exc}"
+
+
 def cmd_cleanup(a: argparse.Namespace) -> None:
     """Lists what orchestrate keeps on this computer and could remove, by kind and size, and removes it with --yes."""
     worktree = Path(a.worktree).resolve()
@@ -16191,17 +17992,24 @@ def cmd_cleanup(a: argparse.Namespace) -> None:
     if os.environ.get("ORCHESTRATE_ROLE"):
         raise SystemExit("error: cleanup can't run inside a session the script started; clearing what the build "
                          "keeps is the user's decision")
-    kinds = list(dict.fromkeys(a.kind or CLEANUP_DEFAULT))
+    applies_only = getattr(a, "apply", False) and not a.yes
+    kinds = list(dict.fromkeys(a.kind or (("checkouts",) if applies_only else CLEANUP_DEFAULT)))
     cutoff = time.time() - (a.older_than or 0) * 86400
     found, kept = cleanup_found(worktree, prof, kinds, cutoff)
     by_kind = {k: {"items": sum(1 for f in found if f["kind"] == k), "bytes": sum(f["bytes"] for f in found
                                                                                    if f["kind"] == k)}
                for k in kinds}
     total = sum(f["bytes"] for f in found)
-    failed = [problem for f in found if (problem := cleanup_remove(worktree, f))] if a.yes else []
+    remove = found if a.yes or getattr(a, "apply", False) else []
+    if not a.yes:
+        remove = [f for f in remove if f["kind"] == "checkouts"]
+    failed = [problem for f in remove if (problem := (
+        cleanup_evidence(worktree, prof, f, cutoff) if f["kind"] == "evidence" else cleanup_remove(worktree, f)))]
+    pending = [f for f in found if f not in remove]
+    applied = bool(remove)
     again = loop_cmd("cleanup", "--worktree", str(worktree), *[x for k in kinds for x in ("--kind", k)],
                      *(["--older-than", f"{a.older_than:g}"] if a.older_than else []), "--yes")
-    out = {"result": ("REMOVED" if a.yes else "WOULD_REMOVE") if found else "NOTHING", "kinds": by_kind,
+    out = {"result": ("REMOVED" if applied else "WOULD_REMOVE") if found else "NOTHING", "kinds": by_kind,
            "bytes": total, "size": human_size(total), **({"older_than_days": a.older_than} if a.older_than else {}),
            **({"kept": kept} if kept else {}), **({"failed": failed} if failed else {}),
            **({"next": next_cmd(again, "lead", "this removes what is listed; run it only on the user's yes, "
@@ -16209,20 +18017,20 @@ def cmd_cleanup(a: argparse.Namespace) -> None:
                                 ask=f"Remove {human_size(total)} that orchestrate keeps on this computer: "
                                     + ", ".join(f"{k} {human_size(v['bytes'])}" for k, v in by_kind.items()
                                                 if v["items"]) + "?")}
-              if found and not a.yes else {})}
+              if pending else {})}
     if a.json:
         print(json.dumps(fit_nexts({**out, "found": found}), indent=1))
         return
     if not found:
         print("Nothing to remove" + (f" that is older than {a.older_than:g} days" if a.older_than else "") + ".")
     else:
-        print(("Removed" if a.yes else "Would remove") + f" {human_size(total)}:")
+        print(("Removed" if applied and not pending else "Found" if applied else "Would remove") + f" {human_size(total)}:")
         for k, v in by_kind.items():
             if v["items"]:
                 print(f"  {k:<10} {v['items']:>6} {'item' if v['items'] == 1 else 'items'}  {human_size(v['bytes']):>9}"
                       f"  {CLEANUP_KINDS[k]}")
-        if not a.yes:
-            print(f"Nothing was removed. To remove it: {again}")
+        if pending:
+            print(f"To remove the remaining items: {again}")
     for line in kept:
         print(f"Kept: {line}")
     for line in failed:
@@ -16245,7 +18053,7 @@ def cmd_cleanup(a: argparse.Namespace) -> None:
 #
 # Everything is kept under <git common dir>/orchestrate/main-checks/<name>/, which every worktree sees: `runs/` holds
 # one JSON file per finished run, `current.json` the run in flight, `run.lock` the lock its runner holds, `logs/` each
-# attempt's whole output, and `checkout/` the clean checkout the runs use, kept between runs so build caches stay warm.
+# attempt's whole output, and `checkout/` the disposable checkout used for the flight.
 
 MAIN_CHECKS_DIR = "main-checks"
 MAIN_CHECK_LINE = re.compile(r"^\s*[-*]\s*\*\*Main-branch check ([^*:]+?):\*\*[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
@@ -16376,16 +18184,16 @@ def main_check_cover(worktree: Path, rows: list[dict], commit: str) -> tuple[str
 
 
 def main_check_due(spec: dict, rows: list[dict], flight: dict | None, ref: str | None) -> bool:
-    """Whether the check should run now on its own: nothing in flight, the main branch has moved since its last run on
-    the tip or that run couldn't judge it, and `every` has passed since that run started. `rows` holds the unjudged
-    runs too."""
+    """Whether the check should run now on its own. Nothing is in flight, and `every` has passed since the last
+    run started. The last run either tested an older tip or could not judge the current one."""
     tips = [r for r in rows if r.get("kind") == "tip"]
     if flight or not ref:
         return False
     if not tips:
         return True
     last = max(tips, key=lambda r: r.get("started_s") or 0)
-    return (last["commit"] != ref or last["result"] == "unjudged") and time.time() >= (last.get("started_s") or 0) + spec["every_s"]
+    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout") and \
+        time.time() >= (last.get("started_s") or 0) + spec["every_s"]
 
 
 def main_check_spawn(worktree: Path, name: str, force: bool = False) -> subprocess.Popen:
@@ -16399,7 +18207,7 @@ def main_check_spawn(worktree: Path, name: str, force: bool = False) -> subproce
 
 
 def main_check_tree(worktree: Path, name: str, ref: str) -> Path:
-    """The check's own clean checkout at `ref`, kept between runs, the way `verify_tree` keeps a module's."""
+    """The check's own clean checkout at `ref`, held under its run lock."""
     path = loop_dir(worktree) / MAIN_CHECKS_DIR / name / "checkout"
     if (path / ".git").exists():
         if git(path, "checkout", "--quiet", "--force", "--detach", ref).returncode == 0:
@@ -16418,17 +18226,23 @@ def main_check_tree(worktree: Path, name: str, ref: str) -> Path:
 def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dict:
     """One run of the check's command at `commit` in its checkout, holding its locks, with the whole output saved."""
     from contextlib import ExitStack
-    git(tree, "checkout", "--quiet", "--force", "--detach", commit)
-    git(tree, "clean", "-ffdq")
+    checked = git(tree, "checkout", "--quiet", "--force", "--detach", commit)
+    cleaned = git(tree, "clean", "-ffdq") if checked.returncode == 0 else checked
     started = time.time()
-    if setup := run_setup(tree, {"setup_command": spec.get("setup")}):
+    cause = None
+    if cleaned.returncode:
+        code, out, err = MAIN_CHECK_UNJUDGED_EXIT, cleaned.stdout, cleaned.stderr
+        cause = "checkout"
+    elif setup := run_setup(tree, {"setup_command": spec.get("setup"), "build_output": spec.get("build_output")}):
         # A failed setup says nothing about the commit, so the attempt is one that couldn't judge it, and is tried
         # again rather than counted as a failure and bisected.
         code, out, err = MAIN_CHECK_UNJUDGED_EXIT, setup["out"], setup["err"] + "\n" + setup["problem"]
+        cause = "checkout"
     else:
         with ExitStack() as stack:
             uses = [stack.enter_context(held(lock, tree)) for lock in spec["locks"]]
-            code, out, err = run_proc(spec["command"], tree, spec["timeout_s"], shell=True)
+            code, out, err = run_proc(spec["command"], tree, spec["timeout_s"], shell=True,
+                                      env=build_output_env(tree, spec, "main-check-" + folder.name))
             for use in uses:
                 use["exit"] = code
     stem = folder / "logs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{commit[:12]}-{os.getpid()}-{int(started * 1000) % 1000:03d}"
@@ -16441,9 +18255,13 @@ def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dic
             saved[field] = str(path)
     except OSError:
         pass
+    cause = cause or check_infrastructure(code, out + "\n" + err)
     return {"exit": code, "seconds": round(time.time() - started, 1), "at": now(), **saved,
+            **({"cause": cause} if cause else {}),
             **({"timed_out": True} if code == 124 else {}),
-            "tail": stream_end(err or out, 8)}
+            "tail": stream_end(err or out, 8),
+            **({"diagnostics": diagnostics} if code and (diagnostics := check_failure_diagnostics(out + "\n" + err))
+               else {})}
 
 
 def main_check_try(tree: Path, commit: str, spec: dict, folder: Path, current: dict) -> list[dict]:
@@ -16451,27 +18269,56 @@ def main_check_try(tree: Path, commit: str, spec: dict, folder: Path, current: d
     retry fails too, since a quarter of Thrum's verifier runs failed with nothing changed; an attempt that couldn't
     judge the commit is tried again without counting either way."""
     attempts = [main_check_attempt(tree, commit, spec, folder)]
-    while main_check_result(attempts) == "unjudged" and len(attempts) < MAIN_CHECK_TRIES:
+    while not _STOP and main_check_result(attempts) == "unjudged" and len(attempts) < MAIN_CHECK_TRIES:
         write_atomic(folder / "current.json", {**current, "state": "retrying", "pid": os.getpid()})
         attempts.append(main_check_attempt(tree, commit, spec, folder))
     return attempts
 
 
+def check_infrastructure(code: int, output: str) -> str | None:
+    if code == 0:
+        return None
+    if code == 130:
+        return "stopped"
+    if re.search(r"no space left on device|disk quota exceeded", output, re.I):
+        return "checkout"
+    if code == MAIN_CHECK_UNJUDGED_EXIT:
+        return "load"
+    return None
+
+
+def check_cause_text(cause: str) -> str:
+    return {"checkout": "the check's checkout, setup or disk prevented a verdict",
+            "load": "the command reported a temporary failure",
+            "load_or_flake": "the same code passed and failed during the bisect",
+            "timeout": "the command timed out",
+            "stopped": "the run was stopped before the command could finish",
+            "unconfirmed": "no first failing code commit has been confirmed",
+            "regression": "the bisect identified a first failing code commit"}.get(cause, cause)
+
+
 def main_check_result(attempts: list[dict]) -> str:
-    """pass when the last attempt passed, fail when two failed, else unjudged: one failure not yet retried, or
-    attempts that couldn't judge the commit because they exited 75."""
+    """Two code failures or two command failures from disk pressure confirm a failed run."""
     if attempts[-1]["exit"] == 0:
         return "pass"
-    fails = sum(a["exit"] not in (0, MAIN_CHECK_UNJUDGED_EXIT) for a in attempts)
-    return "fail" if fails >= 2 else "unjudged"
+    judged = [a for a in attempts if a["exit"] not in (0, 130, MAIN_CHECK_UNJUDGED_EXIT)]
+    code = sum(a.get("cause") != "checkout" for a in judged)
+    disk = len(judged) - code
+    return "fail" if max(code, disk) >= 2 else "unjudged"
 
 
 def main_check_row(worktree: Path, name: str, kind: str, commit: str, spec: dict, attempts: list[dict],
                    started: float) -> dict:
     result = main_check_result(attempts)
+    cause = None
+    if result == "unjudged":
+        cause = next((a["cause"] for a in reversed(attempts) if a.get("cause")), "unconfirmed")
+    elif result == "fail" and attempts[-1].get("cause") == "checkout":
+        cause = "checkout"
     return {"check": name, "kind": kind, "commit": commit,
             "subject": git(worktree, "log", "-1", "--format=%s", commit).stdout.strip(), "result": result,
             "flaky": result == "pass" and len(attempts) > 1, "command": spec["command"], "attempts": attempts,
+            **({"cause": cause} if cause else {}),
             "started": datetime.fromtimestamp(started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "started_s": round(started, 1), "finished": now(), "finished_s": round(time.time(), 3), "version": VERSION}
 
@@ -16487,6 +18334,8 @@ def commit_modules(worktree: Path, prof: dict, commit: str) -> tuple[list[str], 
     if not modules:
         full = git(worktree, "rev-parse", "--verify", "--quiet", commit).stdout.strip()
         landed = (read_json_file(loop_dir(worktree) / LANDED_FILE) or {}).get(full)
+        if isinstance(landed, dict):
+            landed = landed.get("module")
         if landed or (landed := subject_module(worktree, prof, commit)):
             modules = {landed}
     return sorted(modules), files
@@ -16510,10 +18359,10 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
                              main_check_try(tree, commits[mid], spec, folder, current), started)
         write_atomic(folder / "runs" / f"{int(started * 1000)}-{commits[mid][:12]}.json", row)
         tried += 1
-        if row["result"] == "unjudged":
+        if row["result"] == "unjudged" or row.get("cause") == "checkout":
             return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
-                f"the check couldn't judge {commits[mid][:12]} in {len(row['attempts'])} attempts (it exited "
-                f"{MAIN_CHECK_UNJUDGED_EXIT}), so the first failing commit isn't known")}
+                f"the check couldn't judge {commits[mid][:12]} in {len(row['attempts'])} attempts, "
+                "so the first failing commit isn't known")}
         lo, hi = (mid, hi) if row["result"] == "pass" else (lo, mid)
     culprit = commits[hi]
     modules, files = commit_modules(tree, prof, culprit)
@@ -16535,7 +18384,7 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
     """One flight of the check: wait out `every` since the last run on the tip started, run on the main branch's tip
     (unless it already has a run, or `force`), retry a failure once, and bisect a failure that holds. Returns at once,
     doing nothing, when another runner holds the check's lock."""
-    spec = {**spec, "setup": prof.get("setup_command") or ""}
+    spec = {**spec, "setup": prof.get("setup_command") or "", "build_output": prof.get("build_output")}
     folder = main_check_dir(worktree, name)
     handle = open(folder / "run.lock", "a+")
     try:
@@ -16543,6 +18392,8 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
     except BlockingIOError:
         handle.close()
         return {"result": "ALREADY_RUNNING", "check": name}
+    checkout = folder / "checkout"
+    used_checkout = False
     try:
         handle.seek(0)
         handle.truncate()
@@ -16551,44 +18402,69 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         tips = [r for r in main_check_runs(folder, unjudged=True) if r.get("kind") == "tip"]
         last = max((r.get("started_s") or 0 for r in tips), default=0.0)
         start_at = 0.0 if force or not tips else last + spec["every_s"]
-        while time.time() < start_at:
+        while not _STOP and time.time() < start_at:
             write_atomic(folder / "current.json", {"state": "scheduled", "pid": os.getpid(), "start_at_s": start_at,
                                                    "start_at": iso(start_at)})
             time.sleep(min(MAIN_CHECK_POLL_S, max(0.0, start_at - time.time())))
         gap_at = last + (spec.get("gap_s") or 0) if tips else 0.0
-        while time.time() < gap_at:  # a run started by hand keeps the settings' gap after the last too
+        while not _STOP and time.time() < gap_at:  # a run started by hand also keeps the gap
             write_atomic(folder / "current.json", {"state": "scheduled", "pid": os.getpid(), "start_at_s": gap_at,
                                                    "start_at": iso(gap_at)})
             time.sleep(min(MAIN_CHECK_POLL_S, max(0.0, gap_at - time.time())))
-        quiet_wait(worktree, prof, what=f"main-branch check {name}")
+        def mark_flight(state):
+            write_atomic(folder / "current.json", {"state": state, "pid": os.getpid()})
+
+        mark_flight("waiting_for_quiet")
+        quiet_wait(worktree, on_ready=lambda: mark_flight("running"))
+        if _STOP:
+            return {"result": "NOTHING", "check": name, "why": "stopped while waiting for a quiet window"}
         ref = tip(worktree, prof)
-        if not force and any(r["commit"] == ref and r["result"] != "unjudged" for r in tips):
-            return {"result": "NOTHING", "check": name, "commit": ref, "why": "the tip already has a run"}
-        tree = main_check_tree(worktree, name, ref)
+        if not force and tips:
+            latest = max(tips, key=lambda r: r.get("started_s") or 0)
+            if latest["commit"] == ref and latest["result"] != "unjudged" and latest.get("cause") != "checkout":
+                return {"result": "NOTHING", "check": name, "commit": ref, "why": "the tip already has a run"}
+        used_checkout = True
         started = time.time()
         current = {"state": "running", "commit": ref, "started": now(), "started_s": round(started, 1)}
         write_atomic(folder / "current.json", {**current, "pid": os.getpid()})
-        row = main_check_row(tree, name, "tip", ref, spec, main_check_try(tree, ref, spec, folder, current), started)
+        # A pre-upgrade checkout may have grown for days. Drop it before running even the first attempt.
+        try:
+            if checkout.exists() and not remove_detached_checkout(worktree, checkout):
+                raise TipError(f"couldn't replace the check's old checkout at {checkout}")
+            tree = main_check_tree(worktree, name, ref)
+        except (TipError, OSError) as exc:
+            attempts = [{"exit": MAIN_CHECK_UNJUDGED_EXIT, "cause": "checkout", "tail": str(exc)}]
+        else:
+            attempts = main_check_try(tree, ref, spec, folder, current)
+        row = main_check_row(worktree, name, "tip", ref, spec, attempts, started)
         last_pass = next((r for r in reversed(main_check_runs(folder)) if r["result"] == "pass" and r["commit"] != ref
-                          and is_ancestor(tree, r["commit"], ref)), None)
-        if row["result"] == "fail":
+                          and r.get("command") == spec["command"] and is_ancestor(worktree, r["commit"], ref)), None)
+        code_failed = row["result"] == "fail" and row.get("cause") != "checkout"
+        if code_failed:
             row.update(last_pass=last_pass["commit"] if last_pass else None,
                        bisect="running" if last_pass else "none",
                        **({} if last_pass else {"bisect_why": "no earlier pass on the main branch to bisect from"}))
         path = folder / "runs" / f"{int(started * 1000)}-{ref[:12]}.json"
         write_atomic(path, row)  # requests waiting on this run read it now; the bisect follows
-        if row["result"] == "fail" and last_pass:
+        if code_failed and last_pass and not _STOP:
             row.update(main_check_bisect(tree, prof, name, spec, folder, last_pass["commit"], ref))
             if row["bisect"] == "no_culprit":
+                row["cause"] = "load_or_flake"
                 row["result"] = "unjudged"  # covers nothing and fails nothing; the check runs again after `every`
                 for other in main_check_runs(folder):  # the bisect's failures were the same flake
                     if other.get("kind") == "bisect" and other["result"] == "fail" and \
                             (other.get("started_s") or 0) >= row["started_s"]:
                         write_atomic(Path(other.pop("file")), {**other, "result": "unjudged"})
             write_atomic(path, row)
-        return {"result": "RAN", **{k: row[k] for k in ("check", "commit", "result", "flaky")},
+        return {**{k: row[k] for k in ("check", "commit", "result", "flaky")},
+                **({"cause": row["cause"]} if row.get("cause") else {}),
                 **({"culprit": row["culprit"]} if row.get("culprit") else {})}
     finally:
+        try:
+            if used_checkout:
+                remove_detached_checkout(worktree, checkout)
+        except OSError:
+            pass
         try:
             (folder / "current.json").unlink(missing_ok=True)
         except OSError:
@@ -16611,14 +18487,14 @@ def main_check_view(row: dict | None) -> dict | None:
     if not row:
         return None
     keep = ("kind", "commit", "subject", "result", "flaky", "started", "finished", "last_pass", "bisect", "bisect_why",
-            "culprit", "file", "version")
+            "culprit", "file", "version", "cause")
     out = {k: row[k] for k in keep if row.get(k) not in (None, "")}
     out["attempts"] = len(row.get("attempts") or [])
     out["minutes"] = round(sum(a.get("seconds") or 0 for a in row.get("attempts") or []) / 60, 1)
     return out
 
 
-def main_check_list(worktree: Path, prof: dict) -> list[dict]:
+def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False) -> list[dict]:
     """Each declared check with its settings, its latest run on the tip, its latest pass, its run in flight, and
     whether it is due to run on its own."""
     try:
@@ -16634,7 +18510,20 @@ def main_check_list(worktree: Path, prof: dict) -> list[dict]:
         last_pass = next((r for r in reversed(rows) if r["result"] == "pass"), None)
         behind = int(git(worktree, "rev-list", "--count", f"{tips[-1]['commit']}..{ref}").stdout.strip() or 0) \
             if tips and ref else None
-        out.append({"name": name, **spec, "latest": main_check_view(tips[-1] if tips else None),
+        latest = main_check_view(tips[-1] if tips else None)
+        if latest:
+            latest["on_current_tip"] = latest["commit"] == ref if ref else None
+            if "cause" not in latest and latest["result"] != "pass":
+                attempts = tips[-1].get("attempts") or []
+                causes = [a.get("cause") or check_infrastructure(a.get("exit"), a.get("tail", "")) for a in attempts]
+                latest["cause"] = ("regression" if latest.get("culprit") else "unconfirmed") \
+                    if latest["result"] == "fail" else next((cause for cause in causes if cause), "unconfirmed")
+        extra = {}
+        if failure_details and latest and latest["result"] == "fail":
+            latest["failure_attempts"] = [a for a in tips[-1].get("attempts", [])
+                                          if a.get("exit") not in (None, 0, MAIN_CHECK_UNJUDGED_EXIT)]
+            extra["last_tip_pass"] = next((r for r in reversed(tips) if r["result"] == "pass"), None)
+        out.append({"name": name, **spec, **extra, "latest": latest,
                     "last_pass": main_check_view(last_pass), "in_flight": flight,
                     "commits_since_latest": behind, "due": main_check_due(spec, rows, flight, ref)})
     return out
@@ -16695,6 +18584,8 @@ def start_due_checks(worktree: Path, prof: dict, ref: str, names: list[str] | No
     calls it each time it fetches, so the checks run while the lead waits."""
     checks = prof.get("main_checks") or {}
     started, running = [], []
+    if quiet_claim(worktree) and not force:
+        return started, running
     for name in names or list(checks):
         folder = main_check_dir(worktree, name)
         flight = main_check_flight(folder)
@@ -16715,6 +18606,7 @@ def cmd_main_check(a: argparse.Namespace) -> None:
         raise SystemExit(f"error: the project settings declare no main-branch check named {a.name!r} (they declare "
                          f"{', '.join(checks) or 'none'}); one is a `- **Main-branch check <name>:** `<command>`` line")
     if a.runner:
+        install_stop()
         main_check_out(**{"code": 0, **main_check_runner(worktree, prof, a.name, checks[a.name], a.force)})
     if a.due or a.start:
         try:
@@ -16757,10 +18649,11 @@ STEP_LINES: list = []  # each step's whole result line, for the result files of 
 STEPS_MAX = 40  # a stop for safety: a work package takes two steps, and each failed review two more
 ROUTINE_ESCALATIONS = ("same_builder", "new_builder_session")  # the counts send the work package back to its builder
 STEP_FIELDS = ("verdict", "escalation", "failed_reviews", "reason", "review", "commit", "modules",
-               "design_review_owed", "replanned", "assumptions")  # what `steps_run` keeps of each step's result
+               "design_review_owed", "replanned", "assumptions",
+               "pending_messages", "host_pin", "routed")  # what `steps_run` keeps of each step's result
 
 
-def step_words(then: dict | None) -> list[str] | None:
+def step_words(then: dict | None, upgrade: str | None = None) -> list[str] | None:
     """The words after the script's path in a `next` that is a plain command of this copy of the script, or None: no
     command, another program, an environment setting or a shell chain in front, another copy, or a placeholder."""
     then = then or {}
@@ -16770,7 +18663,7 @@ def step_words(then: dict | None) -> list[str] | None:
             argv = shlex.split(then["command"]) if isinstance(then.get("command"), str) else None
         except ValueError:
             argv = None
-    if not argv or len(argv) < 3 or argv[0] != "python3" or argv[1] != str(LOOP):
+    if not argv or len(argv) < 3 or argv[0] != "python3" or argv[1] not in (str(LOOP), upgrade):
         return None
     words = [str(w) for w in argv[2:]]
     if any(w in ("&&", "||", ";", "|") or PLACEHOLDER.search(w) for w in words):
@@ -16778,14 +18671,72 @@ def step_words(then: dict | None) -> list[str] | None:
     return words
 
 
+def saved_step_words(command: dict | str) -> list[str] | None:
+    """Read a saved step even when its script was in an older plugin directory."""
+    then = command if isinstance(command, dict) else {"command": command}
+    try:
+        argv = then.get("argv") or shlex.split(then.get("command") or "")
+        old_script = argv[1] if len(argv) > 1 and Path(argv[1]).name == LOOP.name else None
+        return step_words(then, old_script)
+    except (TypeError, ValueError):
+        return None
+
+
+def legacy_result(line: dict) -> bool:
+    version = version_tuple(str(line.get("version") or ""))
+    return version is not None and version < (3, 5, 0)
+
+
+def legacy_run_words(words: list[str], prof: dict) -> list[str]:
+    """Remove host hints generated by older results wherever the current table can route."""
+    if words[:1] != ["run"] or argv_flag(words, "--why"):
+        return words
+    hints = set()
+    if route_role(prof, "build"):
+        hints.add("--host")
+        # A model and effort travelling with an old host selection apply to that host.
+        if argv_flag(words, "--host"):
+            hints.update(("--model", "--effort"))
+    if route_role(prof, "review"):
+        hints.add("--review-host")
+    out = []
+    args = iter(words)
+    for word in args:
+        if word in hints:
+            next(args, None)
+        elif word.split("=", 1)[0] not in hints:
+            out.append(word)
+    return out
+
+
+def saved_legacy_run(worktree: Path, argv: list[str]) -> bool:
+    """A reasonless CLI invocation is eligible only if it matches a command the old script saved."""
+    for path in (loop_dir(worktree) / "results").glob("*.json"):
+        line = read_json_file(path)
+        if not isinstance(line, dict) or not legacy_result(line):
+            continue
+        if line.get("upgrade_resume") == argv:
+            return True
+        then = line.get("next")
+        while isinstance(then, dict):
+            if saved_step_words(then) == argv or (
+                    isinstance(then.get("alternative"), str) and saved_step_words(then["alternative"]) == argv):
+                return True
+            then = then.get("then")
+        if isinstance(then, str) and saved_step_words(then) == argv:
+            return True
+    return False
+
+
 def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
     """(the words of the next routine step, or None; when None, why the steps stop here). `line` is the last step's
     result. `steps` is what the steps have done so far: `origin` (run or plan), `worktree`, the design reviews a plan
     left `owed`, the modules whose design review has asked for `changes`, and the `last_run`."""
     result, then = line.get("result"), line.get("next") or {}
-    words = step_words(then)
-    asks = bool(then.get("decides") or then.get("ask"))
-    verb = words[0] if words and not asks else None
+    words = step_words(then, newer_install())
+    decision = then.get("decides")
+    asks = bool(then.get("ask"))
+    verb = words[0] if words and not (decision or asks) else None
     stem = line.get("module") or ""
     same = verb is not None and (argv_flag(words, "--module") or "").upper() == stem.upper()
     why = then.get("why") or ""
@@ -16793,6 +18744,16 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
     ended = f"{plain + ' ' if plain else ''}ended {result}" + (f": {why}" if why else "")
     if line.get("main_broken"):
         return None, f"the main branch is broken: {line['main_broken']}"
+    if result == "HOST_FAILED" and line.get("host_failover") and verb in ("run", "plan", "review"):
+        failed = (line.get("design_review") or {}).get("host") or line.get("host") or (line.get("ran_on") or {}).get("host")
+        attempt = (verb, stem, line.get("work_package"), failed)
+        tried = steps.setdefault("host_failovers", set())
+        if attempt in tried:
+            return None, f"{ended}. The same host failed again after failover"
+        tried.add(attempt)
+        if steps["origin"] == "run" and line.get("design_review") and (last_run := steps.get("last_run")):
+            steps["run_after_review_failover"] = last_run
+        return words, ""
     if result == "IN_PROGRESS_ELSEWHERE" and line.get("work_package") == "design" and steps["owed"]:
         # a run holds this module, and its own design review happens there; the other owed reviews go on
         steps.setdefault("busy", []).append(stem)
@@ -16800,8 +18761,10 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
                 steps["worktree"]], ""
     busy = (f" {', '.join(steps['busy'])} had a run going, so {'its' if len(steps['busy']) == 1 else 'their'} "
             "design review is still owed, and `run` does it before building.") if steps.get("busy") else ""
-    if asks:
-        return None, f"{ended}. The decision is the user's" if then.get("decides") else ended
+    if decision == "lead":
+        return None, f"{ended}. The decision is the lead's"
+    if decision == "human" or asks:
+        return None, f"{ended}. The decision is the user's" if decision == "human" else ended
 
     def design_changes(module: str) -> tuple[list[str] | None, str]:
         # the script approves the planner's answer to the last round the limit allows, so a revision per round
@@ -16816,6 +18779,8 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
             steps["then_run"] = steps["last_run"]  # the run does the design review again before it builds
         return words, ""
 
+    if result == "WAITING" and line.get("continue_run") and same and verb == "run":
+        return words, ""
     if result in ("READY_FOR_REVIEW", "NEEDS_REVIEW"):
         if same and verb == "review" and argv_flag(words, "--work-package") != "design":
             return words, ""
@@ -16827,7 +18792,12 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
         if line.get("counted") is False:
             return None, f"{ended}. The review judged a plan that changed while it ran, so it didn't count"
         if line.get("work_package") == "design":
+            if steps["origin"] == "review" and not steps["changes"] and verdict == "DESIGN CHANGES" and \
+                    not then.get("revision_modules"):
+                return None, ended
             if verdict == "DESIGN OK":
+                if resume_run := steps.pop("run_after_review_failover", None):
+                    return resume_run, ""
                 if steps["owed"]:
                     return ["review", "--module", steps["owed"].pop(0), "--work-package", "design", "--worktree",
                             steps["worktree"]], ""
@@ -16859,7 +18829,7 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
         owed = list(line.get("design_review_owed") or [])
         if line.get("first_plan"):
             return None, why  # the user sees a first plan before anyone reviews or builds it
-        if steps["origin"] == "plan" and owed:
+        if steps["origin"] in ("plan", "review") and owed:
             steps["owed"] = owed[1:]
             if verb == "review" and (argv_flag(words, "--module") or "").upper() == owed[0].upper():
                 return words, ""
@@ -16880,13 +18850,17 @@ def carried(words: list[str], a: argparse.Namespace, origin: str) -> list[str]:
             return
         out.extend([flag] if value is True else [flag, str(value)])
     add("--turn-timeout-hours", getattr(a, "turn_timeout_hours", None))
+    if out[0] == "review" and origin == "review" and (argv_flag(out, "--module") or "").upper() == a.module.upper():
+        add("--brief", getattr(a, "brief", None))
+    same_pin = not argv_flag(out, "--host") or argv_flag(out, "--host") == getattr(a, "host", None)
     if out[0] == "run" and origin == "run":
-        for flag, dest in (("--host", "host"), ("--model", "model"), ("--effort", "effort"),
+        for flag, dest in (("--host", "host"), ("--why", "why"), ("--model", "model"), ("--effort", "effort"),
                            ("--review-host", "review_host"),
                            ("--no-progress-hours", "no_progress_hours"), ("--no-design-review", "no_design_review")):
-            add(flag, getattr(a, dest, None))
-    if out[0] == "plan" and origin == "plan":
-        for flag in ("--host", "--model", "--effort"):
+            if same_pin or flag not in ("--why", "--model", "--effort"):
+                add(flag, getattr(a, dest, None))
+    if out[0] == "plan" and origin == "plan" and same_pin:
+        for flag in ("--host", "--why", "--model", "--effort"):
             add(flag, getattr(a, flag[2:], None))
     if out[0] in ("run", "plan") and "--one-step" not in out:
         out.append("--one-step")
@@ -16928,12 +18902,97 @@ def step_entry(words: list[str], line: dict, seconds: float) -> dict:
                                 line.get("work_package") or argv_flag(words, "--work-package")) if x)
     out = {"step": what, "result": line.get("result")}
     out.update({k: line[k] for k in STEP_FIELDS if line.get(k) not in (None, "", [], {})})
+    if (line.get("worktree") or {}).get("saved"):
+        out["worktree"] = line["worktree"]
     if words[0] == "plan" and line.get("report"):  # what the planner said, such as a decision that is the user's
         out["report"] = line["report"]
     if isinstance(line.get("design_review"), dict) and line["design_review"].get("verdict"):
         out["design_review"] = line["design_review"]["verdict"]
     out["minutes"] = round(seconds / 60, 1)
     return out
+
+
+def check_failure_diagnostics(output: str) -> str:
+    """Keep pytest's failing test summaries even when progress and end-of-run output push them out of the tail."""
+    return "\n".join(sorted(set(re.findall(r"^(?:FAILED|ERROR) \S+::[^\n]+", output, re.M))))
+
+
+def check_failure_id(check: dict) -> str:
+    """Identify a failing episode by the check, its last tip pass, and the failing attempts' diagnostics."""
+    latest = check["latest"]
+    failures = set()
+    for attempt in latest.get("failure_attempts") or []:
+        tail = attempt.get("tail") or ""
+        diagnostic = attempt.get("diagnostics") or check_failure_diagnostics(tail) or tail
+        diagnostic = re.sub(r"\b[0-9a-f]{12,40}\b|\b0x[0-9a-f]+\b|\b\d+(?:\.\d+)?\s*"
+                            r"(?:ms|seconds?|secs?|s)\b|\(\d+:\d\d(?::\d\d)?(?:\.\d+)?\)", "#",
+                            diagnostic, flags=re.I)
+        diagnostic = re.sub(r"(?<![\w/])/(?:(?:private/)?tmp|(?:private/)?var/folders/[^/\s]+/[^/\s]+/T)"
+                            r"/[^\s'\":,)\]]+", "<temp>", diagnostic)
+        host = r"(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|\[?::1\]?)"
+        diagnostic = re.sub(rf"({host}:|{host}['\"],\s*|\bport(?:\s*[:=]\s*|\s+))\d{{1,5}}\b",
+                            r"\1#", diagnostic, flags=re.I)
+        failures.add((attempt["exit"], " ".join(diagnostic.split())))
+    return text_hash(json.dumps([check["name"], check["command"], (check.get("last_tip_pass") or {}).get("started"),
+                                 sorted(failures), None if failures else (latest.get("culprit") or {}).get("commit")]))[:16]
+
+
+def planned_check_fix(worktree: Path, prof: dict, ref: str | None, failure: dict, proj: dict,
+                      loops: list[dict]) -> tuple[bool, list[tuple[str, ...]]]:
+    """Whether a fix is underway or awaiting a check, plus completed fixes tested by this failure."""
+    tag = f"[check-failure:{failure['failure']}]"
+    commits = {c[:12] for c in (failure.get("commit"), failure.get("culprit")) if c}
+    name = re.escape(failure["check"])
+    legacy = re.compile(rf"^The main-branch check `?{name}`? fails (?:on |since commit )([0-9a-f]{{12}})", re.I)
+    def matching(task: str) -> bool:
+        return task.startswith(tag) or bool((m := legacy.match(task)) and m[1] in commits)
+
+    pending = any(matching(r.get("task") or "") for r in loops if r.get("role") in ("plan", "steps"))
+    completed: set[tuple[str, ...]] = set()
+    for e in proj.values():
+        if e["problems"]:
+            continue
+        record = e["record"]
+        tested = record if failure["commit"] == ref else None
+        for task in record.get("tasks") or []:
+            if not matching(task.get("task") or ""):
+                continue
+            for m in e["doc"]["work_packages"]:
+                mid = m["id"]
+                entry = record["work_packages"].get(mid) or {}
+                if "work_packages" in task:
+                    linked = mid in task["work_packages"] and task["work_packages"][mid] == entry.get("definitions")
+                else:
+                    # Older tasks can be tied to definitions through the authorisation that created them.
+                    auth = entry.get("authorised") or {}
+                    linked = auth.get("by") == "plan" and auth.get("task") == task["task"].splitlines()[0][:120]
+                if not linked or m.get("status") == "parked":
+                    continue
+                if not recorded_done(m, record):
+                    pending = True
+                    continue
+                if tested is None:
+                    # Check the tested revision. The check may have started while the fix was still merging.
+                    try:
+                        tested = json.loads(show(worktree, failure["commit"], record_rel(prof, e["stem"])) or "{}")
+                    except ValueError:
+                        tested = {}
+                tested_packages = tested.get("work_packages") if isinstance(tested, dict) else None
+                tested_entry = (tested_packages or {}).get(mid) or {}
+                if any(tested_entry.get(k) != entry[k] for k in ("done", "definitions")):
+                    pending = True
+                    continue
+                completed.add((e["stem"], mid, entry["done"].get("at") or "", task.get("at") or ""))
+    if not pending and ref:
+        # A planner can fix code directly without writing a work package. Its commit keeps the tagged task.
+        direct = git(worktree, "log", "-1", "--format=%H", "--fixed-strings", f"--grep={tag}", ref, "--", ".",
+                     f":(exclude){prof['plans'].rstrip('/')}/").stdout.strip()
+        if direct:
+            if is_ancestor(worktree, direct, failure["commit"]):
+                completed.add((direct,))
+            else:
+                pending = True
+    return pending, sorted(completed)
 
 
 def main_broken(worktree: Path, prof: dict | None = None) -> list[dict]:
@@ -16956,38 +19015,59 @@ def main_broken(worktree: Path, prof: dict | None = None) -> list[dict]:
                         f":(exclude){prof['plans'].rstrip('/')}/")
             if since.returncode != 0 or since.stdout.strip():
                 raise KeyError("moved on")
+        cause = b.get("cause")
         out.append({"check": "test command", "commit": b.get("commit"), "next": saved.get("next"),
                     "since": iso(saved.get("at")),
+                    **({"cause": cause} if cause else {}),
+                    **({"failure": test_command_failure_id(prof, b), "culprit": who.get("commit")} if prof else {}),
                     "modules": who.get("modules") or [],
-                    "text": f"the test command fails on the main branch at {(b.get('commit') or '?')[:12]} on its own"
+                    "text": (f"the test command could not judge the main branch: {check_cause_text(cause)}" if cause else
+                            f"the test command fails on the main branch at {(b.get('commit') or '?')[:12]} on its own"
                             + (f", since {who['commit'][:12]} ({who.get('subject')})" if who.get("commit") else "")
-                            + "; no builder can merge until a fix lands"})
+                            + "; no builder can merge until a fix lands")})
     except (OSError, ValueError, KeyError, TypeError, SystemExit):
         pass
     try:
         if not prof or not prof.get("main_checks"):
             return out
-        for c in main_check_list(worktree, prof):
+        for c in main_check_list(worktree, prof, failure_details=True):
             latest = c.get("latest") or {}
-            if latest.get("result") == "fail":
-                culprit = latest.get("culprit") or {}
-                out.append({"check": c["name"], "commit": latest.get("commit"), "modules": culprit.get("modules") or [],
-                            "since": latest.get("finished") or latest.get("started"),
-                            "next": main_check_fix_next(worktree, c["name"], culprit,
-                                                        f"the main-branch check {c['name']} fails"),
-                            "text": f"main-branch check `{c['name']}` failed on {(latest.get('commit') or '?')[:12]}"
-                                    + (f"; the first failing commit is {culprit['commit'][:12]} ({culprit.get('subject')})"
-                                       if culprit.get("commit") else "")})
+            if latest.get("result") != "fail" and not (
+                    latest.get("result") == "unjudged" and latest.get("cause") != "unconfirmed"):
+                continue
+            culprit = latest.get("culprit") or {}
+            failure = check_failure_id(c)
+            cause = latest.get("cause") or ("regression" if culprit else "unconfirmed")
+            current = latest.get("on_current_tip")
+            if current is None and latest.get("commit"):
+                current = git(worktree, "rev-parse", base_ref(prof)).stdout.strip() == latest["commit"]
+            text = (f"main-branch check `{c['name']}` {latest['result']} on {(latest.get('commit') or '?')[:12]}"
+                    f". {check_cause_text(cause)}"
+                    + (f" at {culprit['commit'][:12]} ({culprit.get('subject')})" if culprit.get("commit") else "")
+                    + (". This was the current tip" if current else ". The current tip still needs a verdict"))
+            then = None
+            if cause == "regression" and current and culprit.get("commit"):
+                then = main_check_fix_next(worktree, c["name"], culprit, f"the main-branch check {c['name']} fails")
+                then = tag_check_fix(then, failure)
+            elif not current or cause == "checkout":
+                why = ("inspect the check's logs and resolve the checkout, setup or disk problem before retrying"
+                       if cause == "checkout" else "run the check on the current tip in a fresh checkout")
+                then = next_cmd(loop_cmd("main-check", c["name"], "--start", "--worktree", str(worktree)),
+                                "lead", why)
+            out.append({"check": c["name"], "commit": latest.get("commit"), "modules": culprit.get("modules") or [],
+                        "since": latest.get("finished") or latest.get("started"), "cause": cause,
+                        "on_current_tip": current, "failure": failure, "culprit": culprit.get("commit"),
+                        "next": then, "text": text})
         return out
     except (Exception, SystemExit):
         return out
 
 
-def run_steps(a: argparse.Namespace, argv: list[str]) -> None:
-    """`run` or `plan` without --one-step: runs the first step, then each routine step after it, and ends with the
-    last step's result, `steps_run` and `stopped_because`."""
+def run_steps(a: argparse.Namespace, argv: list[str], first_line: dict | None = None) -> None:
+    """Runs the routine steps of a run, plan or cross-module design review. The first step can be an already
+    completed review. The result includes every step and the reason the sequence stopped."""
     worktree = Path(a.worktree).resolve()
-    origin = "run" if a.func is cmd_run else "plan"
+    origin = a.command
     install_stop()
     loop_register(worktree, "steps", module=getattr(a, "module", None), origin=origin,
                   task=(a.task.splitlines()[0][:80] if origin == "plan" and a.task.strip() else None))
@@ -16997,6 +19077,7 @@ def run_steps(a: argparse.Namespace, argv: list[str]) -> None:
     lines: list[dict] = STEP_LINES
     words = list(argv)
     stop = ""
+    resume = None
     while True:
         words = carried(words, a, origin)
         if words[0] == "run":
@@ -17006,7 +19087,13 @@ def run_steps(a: argparse.Namespace, argv: list[str]) -> None:
                   **({"module": named[0]} if argv_flag(words, "--module") else {}))
         started = time.time()
         # a `run` step after an earlier one is the same builder coming back, which waits for a slot
-        line = run_step(words, returning=words[0] == "run" and any(e["step"].startswith("run ") for e in STEPS_RUN))
+        line = first_line if not lines and first_line else run_step(
+            words, returning=words[0] == "run" and any(e["step"].startswith("run ") for e in STEPS_RUN))
+        if words[0] == "run" and line.get("result") == "DESIGN_NOT_APPROVED" and line.get("pending_messages"):
+            # The design review put the message in its work package's inbox. A revision can change build order.
+            words = [word for i, word in enumerate(words) if word != "--message" and
+                     not word.startswith("--message=") and not (i and words[i - 1] == "--message")]
+            steps["last_run"] = words
         STEPS_RUN.append(step_entry(words, line, time.time() - started))
         lines.append(line)
         words, stop = routine_next(line, steps)
@@ -17017,14 +19104,8 @@ def run_steps(a: argparse.Namespace, argv: list[str]) -> None:
         elif len(STEPS_RUN) >= STEPS_MAX:
             words, stop = None, f"it has run {STEPS_MAX} steps, the most one command runs"
         elif newer_install():
-            words, stop = None, "a newer copy of the script is installed; run the next step from it"
-        elif words[0] == "run" and (broken := [
-                b for b in main_broken(worktree) if b["check"] == "test command" and
-                (argv_flag(words, "--module") or "").upper() not in {m.upper() for m in b["modules"]}]):
-            # a planner or a reviewer doesn't merge code, and the module that broke it builds its fix; any other
-            # builder would only find it can't merge. A failing main-branch check doesn't stop merges, so builders
-            # carry on, and only the items that ask that check wait for its pass.
-            words, stop = None, "the main branch is broken: " + "; ".join(b["text"] for b in broken)
+            resume = carried(words, a, origin)
+            words, stop = None, UPGRADE_STOP
         if words is None:
             break
     final = dict(lines[-1])
@@ -17038,6 +19119,8 @@ def run_steps(a: argparse.Namespace, argv: list[str]) -> None:
         final["changed"] = changed
     if quota := next((l["quota"] for l in reversed(lines) if l.get("quota")), None):
         final["quota"] = quota
+    if resume:
+        final["upgrade_resume"] = resume
     emit(result, **final, steps_run=list(STEPS_RUN), stopped_because=stop)
 
 
@@ -17046,14 +19129,17 @@ WATCH_FILE = "watch.json"  # under <git common dir>/orchestrate: when a watch la
 WATCH_POLL_S = 5.0  # how often `watch` looks at the runs
 WATCH_SIGNS_S = 60.0  # how often it reads the records for warning signs
 WATCH_FETCH_S = 300.0  # how often it fetches the main branch while it reads them
+DISK_TREND_S = 6 * 3600.0
+DISK_SAMPLE_S = 5 * 60.0
+DISK_MIN_TREND_S = 15 * 60.0
+DISK_WARN_H = 24
 NO_PROGRESS_WARN_H = 2.0  # half the hours a run gives a builder by default before it stops it (--no-progress-hours)
 READY_IDLE_WARN_S = 5 * 60.0  # how long ready work may wait with a builder slot free: longer than the gap between
 # a run's steps, so a run carrying on to its next work package doesn't wake the lead, and short enough that work a
 # finished dependency frees doesn't sit for half an hour
 PLANNER_QUEUE_WARN_S = 3600.0  # how long a planner may wait for the one before it
-WATCH_WHY = ("start this command again in the background, so the next check-in or warning sign wakes you. A running "
-             "builder takes a message once it is stopped with `pause --module <M>` and started again with "
-             "`run --message`")
+WATCH_WHY = ("start this command again in the background, so the next check-in or warning sign wakes you. "
+             "Use `run --message` to queue a message for a running builder's next turn")
 
 
 def check_in_s(value: str | None, problems: list) -> float:
@@ -17067,7 +19153,44 @@ def check_in_s(value: str | None, problems: list) -> float:
     return seconds
 
 
-def run_progress(rec: dict) -> dict | None:
+def evidence_progress(root: Path, module: str, mid: str | None, since: float) -> float:
+    """Newest write to this work package's evidence or logs, without following links out of the working folder."""
+    folder = root / module
+    if not mid or not folder.is_dir() or folder.is_symlink():
+        return since
+    prefixes = (mid + "-", mid + ".", mid + "_")
+    try:
+        paths = [p for p in folder.iterdir() if p.name == mid or p.name.startswith(prefixes)
+                 and not re.match(r"^" + re.escape(mid) + r"\.\d+(?:\b|_)", p.name)]
+    except OSError:
+        return since
+    while paths:
+        path = paths.pop()
+        try:
+            if path.is_symlink():
+                continue
+            if path.is_dir():
+                paths.extend(path.iterdir())
+            elif path.is_file():
+                since = max(since, path.stat().st_mtime)
+        except OSError:
+            continue
+    return since
+
+
+def build_activity(root: Path, rec: dict, state: dict, logs: tuple[Path, ...]) -> float:
+    made = last_commit_at(Path(rec["worktree"]), float(rec.get("started_at") or 0))
+    latest = max(float(state["progress_at"]), made or 0)
+    latest = evidence_progress(root, rec["module"], state.get("work_package") or rec.get("work_package"), latest)
+    for path in logs:
+        try:
+            latest = max(latest, path.stat().st_mtime)
+        except OSError:
+            continue
+    return latest
+
+
+def run_progress(rec: dict, root: Path | None = None, logs: tuple[Path, ...] = ()) -> dict | None:
     """The run state a live build has written since it started: its work package and `progress_at`, when an item last
     passed or the builder last made a commit of its own."""
     tree, module = rec.get("worktree"), rec.get("module") or ""
@@ -17085,13 +19208,8 @@ def run_progress(rec: dict) -> dict | None:
         except (OSError, ValueError):
             continue
         if isinstance(state, dict) and state.get("progress_at"):
-            # The run updates `progress_at` only between builder turns, and a Codex turn can last hours, so a commit
-            # the builder made inside its turn counts here too. Without it, every Thrum builder in a long turn was
-            # reported as making no progress.
-            made = last_commit_at(Path(tree), float(rec.get("started_at") or 0))
-            if made and made > float(state["progress_at"]):
-                state = {**state, "progress_at": made}
-            return state
+            root = root if root is not None else evidence_root(Path(tree))
+            return {**state, "progress_at": build_activity(root, rec, state, logs)}
     return None
 
 
@@ -17117,6 +19235,48 @@ def failed_items(review: dict) -> set:
     return items | {f.get("item") for f in review.get("findings") or [] if isinstance(f, dict) and f.get("item")}
 
 
+def repeated_findings(before: dict, after: dict) -> list[str]:
+    earlier = {" ".join(f["name"].casefold().split()) for f in before.get("findings") or []
+               if isinstance(f, dict) and isinstance(f.get("name"), str)}
+    return sorted({f["name"] for f in after.get("findings") or []
+                   if isinstance(f, dict) and isinstance(f.get("name"), str) and not f.get("different")
+                   and " ".join(f["name"].casefold().split()) in earlier})
+
+
+def merge_waiters(folder: Path, builds: list[dict]) -> list[dict]:
+    """Builders with a live merge request or a live background merge in their own worktree."""
+    merging: dict[str, float] = {}
+    for path in (folder / MERGE_QUEUE).glob("*.json"):
+        req = read_json_file(path)
+        if req and req.get("worktree") and not path.with_suffix(".result").exists() and pid_alive(req.get("pid")):
+            try:
+                joined = path.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            tree = req["worktree"]
+            merging[tree] = min(merging.get(tree, joined), joined)
+    return [{**r, "merge_waiting_since": merging.get(r.get("worktree")) or r.get("merge_waiting_since")}
+            for r in builds if r.get("worktree") in merging or
+            (r.get("step") or "").startswith("waiting for the builder's merge")]
+
+
+def disk_reading(free: int | None, stamp: float, since: dict) -> dict:
+    reading = {"free_gb": round(free / 1e9, 1) if free is not None else None,
+               "low": free is not None and free < LOW_DISK_BYTES}
+    if free is None:
+        return reading
+    samples = [s for s in since.get("disk_samples", []) if stamp - DISK_TREND_S <= s[0] <= stamp]
+    if not samples or stamp - samples[-1][0] >= DISK_SAMPLE_S:
+        samples.append([stamp, free])
+    since["disk_samples"] = samples
+    elapsed = stamp - samples[0][0]
+    change = samples[0][1] - free
+    if elapsed >= DISK_MIN_TREND_S and change > 0:
+        rate = change * 3600 / elapsed
+        reading.update(hours_left=round(free / rate, 1), falling_gb_per_hour=round(rate / 1e9, 2))
+    return reading
+
+
 def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
     """What `watch` reads each time it looks, from the records the script already keeps: the live runs, each
     module's next step at the main branch's tip, ready work with no builder, the disk and the main-branch checks.
@@ -17131,8 +19291,16 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
         proj = project(worktree, prof, ref)
     except (TipError, SystemExit):
         ref, proj = None, {}
+    housekeeping = fetch and ref and not quiet_claim(worktree) and stamp - since.get("last_cleanup", 0) >= 300
     if fetch:
         sync_holds(worktree, prof)
+        if housekeeping:
+            since["last_cleanup"] = stamp
+            try:
+                prune_idle_trees(worktree)
+                prune_done_evidence(worktree, prof, ref, proj)
+            except (OSError, TipError):
+                pass
         try:  # the main-branch checks that are due, so the lead needn't start them when woken
             if ref:
                 start_due_checks(worktree, prof, ref)
@@ -17141,17 +19309,62 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
     held, mine = holds(worktree), me(worktree)
     steps = {key: next_step(key, proj, held, mine) for key in sorted(proj)}
     running = {key for key in steps if run_holder(folder, key) is not None}
-    waiting = [s for key, s in steps.items() if s["status"] == "can_start" and key not in running]
+    waiting = []
+    for key, step in steps.items():
+        if step["status"] != "can_start" or key in running:
+            continue
+        last = latest_result(folder, step["module"]) or {}
+        if last.get("result") == "PAUSED" and last.get("paused_on_request") and last.get("work_package") in (
+                None, step["work_package"]):
+            continue
+        waiting.append(step)
     limit = builder_limit(worktree, prof)
     # builders waiting to come back hold their slots too, so the lead isn't told to fill one they are owed
-    free = (limit - len(builder_runs(loops)) - len(slot_waiters(loops))) if limit else len(waiting)
+    quiet = quiet_claim(worktree)
+    if housekeeping:
+        try:
+            finished_worktrees(worktree, prof, [step["module"] for step in steps.values()
+                                                if step["status"] == "finished"])
+        except (OSError, TipError):
+            pass
+    free = (limit - len(builder_runs(loops)) - len(slot_waiters(loops))) if limit is not None else len(waiting)
+    held_by_quiet = []
+    if quiet:
+        held_by_quiet = [" ".join(x for x in (r.get("role"), r.get("module"), r.get("work_package")) if x)
+                         for r in loops if r.get("step") == WAITING_FOR_QUIET]
+        if free > 0:
+            held_by_quiet += [f"{s['module']} {s['work_package']}" for s in waiting]
+            held_by_quiet += [f"review {s['module']} {s['work_package']}" for key, s in steps.items()
+                              if key not in running and s["status"] == s.get("stored_status") == "ready_for_review"
+                              and routine_start(latest_result(folder, s["module"]), s["module"], prof)]
+        for name, spec in (prof.get("main_checks") or {}).items():
+            folder = main_check_dir(worktree, name)
+            flight = main_check_flight(folder)
+            if (flight or {}).get("state") == "waiting_for_quiet" or (
+                    not flight and main_check_due(spec, main_check_runs(folder, unjudged=True), None, ref)):
+                held_by_quiet.append(f"main-branch check {name}")
+        free = 0
+    if held_by_quiet:
+        episode = quiet.get("id") or f"{quiet['pid']} {quiet.get('at')}"
+        if (since.get("quiet_wait") or {}).get("id") != episode:
+            since["quiet_wait"] = {"id": episode, "at": stamp}
+    else:
+        since.pop("quiet_wait", None)
     broken = main_broken(worktree, prof)
-    # while the test command fails on its own, only the module that broke it can merge, so other ready work waits
-    unmergeable = any(b["check"] == "test command" for b in broken)
+    for b in broken:
+        if not b.get("failure"):
+            continue
+        pending, completed = planned_check_fix(worktree, prof, ref, b, proj, loops)
+        if completed:
+            b["completed_fixes"] = completed
+        if pending:
+            b["planned"] = True
+            b.pop("next", None)
+            b["text"] += ". A fix is in planning or has been planned"
     first_ready = since.get("ready_without_builder") or {}
     names = [f"{s['module']} {s.get('work_package') or ''}".strip() for s in waiting]
     since["ready_without_builder"] = {name: first_ready.get(name, stamp) for name in names}
-    if waiting and free > 0 and not unmergeable:
+    if waiting and free > 0:
         since.setdefault("ready_waiting", stamp)
     else:
         since.pop("ready_waiting", None)
@@ -17166,18 +19379,33 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
         disk = shutil.disk_usage(folder if folder.is_dir() else common).free
     except OSError:
         disk = None
+    merge_waiting = merge_waiters(folder, builds)
+    merging = {r["pid"] for r in merge_waiting}
+    progress = {}
+    for r in builds:
+        if r["pid"] not in merging:
+            logs = ((Path(r["worktree"]) / log_rel(prof, r["module"]),)
+                    if r.get("worktree") and r.get("module") else ())
+            progress[r["pid"]] = run_progress(r, folder / "evidence", logs)
+    roles = (prof.get("agents_table") or {}).get("allowed") or {}
+    hosts = {h for allowed in roles.values() for h in allowed} | {default_host(prof)}
+    hosts.update(h for h in (prof.get("planner_host"), prof.get("review_host")) if h in BUILT_IN_HOSTS)
+    hosts.update(r["host"] for r in loops if r.get("host"))
+    views = hosts_quota()
+    warnings = quota_warnings([v for v in views if v["host"] in hosts])
     return {"stamp": stamp, "tip": ref, "loops": loops, "builds": builds, "proj": proj, "steps": steps,
+            "merge_waiting": merge_waiting, "disk_reading": disk_reading(disk, stamp, since),
             "running": running, "waiting": waiting, "limit": limit, "free": max(free, 0), "disk": disk,
-            "broken": broken, "ahead": ahead, "since": since,
-            "progress": {r["pid"]: run_progress(r) for r in builds}, "reset_plans": look_reset_plans()}
+            "broken": broken, "ahead": ahead, "since": since, "quiet": quiet, "held_by_quiet": held_by_quiet,
+            "progress": progress, "reset_plans": look_reset_plans(views), "quota_warnings": warnings}
 
 
-def look_reset_plans() -> list[dict]:
+def look_reset_plans(views: list[dict]) -> list[dict]:
     """The banked-reset plans to raise with the user, for `watch` and `flow`; never fails them."""
     try:
         return [{k: p.get(k) for k in ("id", "host", "status", "expires_at", "worth_pct", "pct_per_hour",
                                         "need_pct_per_hour", "redeem_at", "more_builders", "agreed", "redeem_where",
-                                        "say")} for p in reset_plans_due()]
+                                        "say")} for p in reset_plans_due(views)]
     except Exception:
         return []
 
@@ -17186,15 +19414,22 @@ def watch_signs(look: dict) -> dict:
     """The warning signs in what `watch` read, as {key: {"seen": what makes this sign new, "text": ...}}. The same key
     with the same `seen` is the same sign, which wakes the lead once."""
     signs, stamp = {}, look["stamp"]
+    quiet_waiting = look["since"].get("quiet_wait")
+    if quiet_waiting and stamp - quiet_waiting["at"] >= QUIET_WARN_S:
+        names = ", ".join(look["held_by_quiet"][:3])
+        signs["quiet_wait"] = {
+            "seen": f"{quiet_waiting['id']} {quiet_waiting['at']}",
+            "text": f"{names} waiting on {quiet_holder(look['quiet'])}'s quiet window for "
+                    f"{ago(stamp - quiet_waiting['at'])}",
+        }
     for r in look["builds"]:
         state = look["progress"].get(r["pid"])
-        if state and stamp - float(state["progress_at"]) > NO_PROGRESS_WARN_H * 3600:
+        if state and r.get("step") != WAITING_FOR_QUIET and stamp - float(state["progress_at"]) > NO_PROGRESS_WARN_H * 3600:
             mid = state.get("work_package") or r.get("work_package") or ""
             signs[f"no_progress {r.get('module')} {mid}"] = {
                 "seen": str(state["progress_at"]),
-                "text": f"{r.get('module')} {mid}: no item has newly passed and the builder has made no commit of its "
-                        f"own for {ago(stamp - float(state['progress_at']))}. The run stops itself after the hours "
-                        "its --no-progress-hours gives, 4 by default"}
+                "text": f"{r.get('module')} {mid}: no item has newly passed, commit been made, or evidence or log "
+                        f"been written for {ago(stamp - float(state['progress_at']))}"}
     for key, e in look["proj"].items():
         if e["problems"]:
             continue
@@ -17203,12 +19438,13 @@ def watch_signs(look: dict) -> dict:
             continue
         reviews = counted_reviews((e["record"].get("work_packages") or {}).get(m["id"]) or {})
         if len(reviews) >= 2 and all(r.get("verdict") == "fail" for r in reviews[-2:]):
-            same = failed_items(reviews[-2]) & failed_items(reviews[-1])
+            same = repeated_findings(*reviews[-2:])
             if same:
-                signs[f"same_items {e['stem']} {m['id']}"] = {
-                    "seen": str(reviews[-1].get("at")),
-                    "text": f"{e['stem']} {m['id']} failed the same items in its last two reviews "
-                            f"({', '.join(sorted(same))}), whether or not the findings were new"}
+                signs[f"same_findings {e['stem']} {m['id']}"] = {
+                    "seen": json.dumps(sorted(" ".join(n.casefold().split()) for n in same)),
+                    "text": f"{e['stem']} {m['id']} had the same findings in its last two reviews ({', '.join(same)})"}
+    for w in look.get("quota_warnings") or []:
+        signs[f"quota {w['host']} {w['window']}"] = {"seen": f"{w['status']} {w['resets_at']}", "text": w["text"]}
     for p in look.get("reset_plans") or []:
         # a banked reset is the user's to redeem: the lead proposes a plan, and wakes again when its status changes
         signs[f"reset_plan {p['id']}"] = {
@@ -17216,12 +19452,17 @@ def watch_signs(look: dict) -> dict:
             "text": f"banked reset: {p['say']} Propose a plan to the user (routing favours that host once they agree "
                     f"it with `quota --plan agree {p['id']} --said '<their words>'`); only the user redeems it"}
     first = look["since"].get("ready_waiting")
-    if first and stamp - first >= READY_IDLE_WARN_S:
-        names = ", ".join(f"{s['module']} {s.get('work_package') or ''}".strip() for s in look["waiting"])
+    if not look.get("quiet") and look.get("limit") != 0 and first and stamp - first >= READY_IDLE_WARN_S:
+        waits = look["since"].get("ready_without_builder") or {}
+        names = [f"{s['module']} {s.get('work_package') or ''}".strip() for s in look["waiting"]]
         slots = (f"fewer than the {look['limit']} builders allowed are running" if look["limit"] else
                  "no number limits the builders")
-        signs["ready_waiting"] = {"seen": str(first), "text": f"ready work has waited {ago(stamp - first)}, and "
-                                                              f"{slots}: {names}"}
+        for name in names:
+            waiting_since = max(first, waits.get(name, first))
+            if stamp - waiting_since >= READY_IDLE_WARN_S:
+                signs[f"ready_waiting {name}"] = {
+                    "seen": str(waiting_since),
+                    "text": f"ready work has waited {ago(stamp - waiting_since)}, and {slots}: {name}"}
     for r in look["loops"]:
         if r.get("role") == "plan" and r.get("waiting_for") and stamp - (r.get("started_at") or stamp) > \
                 PLANNER_QUEUE_WARN_S:
@@ -17229,17 +19470,57 @@ def watch_signs(look: dict) -> dict:
                 "seen": str(r["pid"]), "text": f"a planner has waited {ago(stamp - r['started_at'])} for "
                                                f"{r['waiting_for']}" + (f", with the task: {r['task']}" if r.get("task")
                                                                         else "")}
-    if look["disk"] is not None and look["disk"] < LOW_DISK_BYTES:
-        signs["low_disk"] = {"seen": "low", "text": f"the disk holding the repository has {look['disk'] / 1e9:.0f} GB "
-                                                    "free; builds stall when it fills"}
+    disk = look.get("disk_reading") or {}
+    left = disk.get("hours_left")
+    if disk.get("low") or left is not None and left <= DISK_WARN_H:
+        urgency = next((h for h in (1, 4, DISK_WARN_H) if left is not None and left <= h), "low")
+        text = f"the disk holding the repository has {disk['free_gb']:.1f} GB free"
+        if left is not None:
+            text += f", about {left:g} h left at the current rate"
+        signs["low_disk"] = {"seen": str(urgency), "text": text + ". Builds stall when it fills"}
     for b in look["broken"]:
         then = b.get("next") or {}
-        signs[f"main_broken {b['check']}"] = {"seen": str(b["commit"]), "text": b["text"] + (
+        seen = b.get("failure") or str(b["commit"])
+        if b.get("cause"):
+            seen = json.dumps([seen, b["cause"], b["cause"] == "regression" and b.get("on_current_tip")])
+        if b.get("completed_fixes"):
+            seen = json.dumps([seen, b["completed_fixes"]])
+        signs[f"main_broken {b['check']}"] = {"seen": seen,
+                                            "wake": not b.get("planned"), "text": b["text"] + (
             f"; run `{then['command']}`" if then.get("command") else "")}
     for x in look.get("ahead") or []:
         signs[f"plan_ahead {x['module']}"] = {"seen": x["next"]["why"], "text": x["next"]["why"] + (
             f"; run `{x['next']['command']}`" if x["next"].get("command") else "")}
     return signs
+
+
+def seen_quota_warning(value: str) -> tuple[str, float | None]:
+    status, _, text = value.partition(" ")
+    try:
+        return status, float(text)
+    except ValueError:
+        return status, None
+
+
+def watch_new_signs(told: dict, signs: dict, stamp: float) -> tuple[dict, dict]:
+    """Keep the highest quota warning already reported for a window, even while its forecast clears."""
+    kept, seen = {}, {}
+    for key, value in told.items():
+        if not key.startswith("quota "):
+            if key in signs:
+                kept[key] = value
+            continue
+        status, reset = seen_quota_warning(value)
+        if key in signs:
+            current, current_reset = seen_quota_warning(signs[key]["seen"])
+            if reset == current_reset or codex_quota.same_window(reset, current_reset):
+                kept[key] = value
+                if current == status or status == "exhausted":
+                    seen[key] = signs[key]["seen"]
+        elif reset is None or stamp < reset + 3600:
+            kept[key] = value
+    new = {k: s for k, s in signs.items() if s.get("wake", True) and kept.get(k) != s["seen"] and k not in seen}
+    return kept, new
 
 
 FLOW_HOURS = 24.0
@@ -17422,9 +19703,11 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float, hours:
             not_moving.append(f"{name}: Waiting, " + (
                 "for a planner's diagnosis" if step.get("reason") == "for_diagnosis" else
                 "for a planner to write its next work packages" if step.get("reason") == "for_planning" else
-                "on " + ", ".join(step.get("depends_on") or [])))
+                "held on purpose (" + ", ".join(h.get("reason") or h["question"] for h in step["holds"]) + ")"
+                if step.get("reason") == "held_on_purpose" else "on " + ", ".join(step.get("depends_on") or [])))
         elif status in ("design_not_approved", "invalid", "in_progress_elsewhere"):
             not_moving.append(f"{name}: {status.replace('_', ' ').replace('human', 'user')}")
+    merging = {r["pid"] for r in look.get("merge_waiting", [])}
     for r in look["builds"]:
         state = look["progress"].get(r["pid"]) or {}
         started = r.get("started_at")
@@ -17437,6 +19720,8 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float, hours:
         stalled = idle is not None and idle > NO_PROGRESS_WARN_H * 3600
         progress = f", no progress for {ago(idle)}" if stalled else (
             f", last progress {ago(idle)} ago" if idle is not None else "")
+        if r["pid"] in merging:
+            head = f"{r.get('module')} {mid or ''}".strip() + ": waiting for a merge"
         not_moving.insert(0, head + progress + f", {plural(int(r.get('turns') or 0), 'turn')} done")
         if stalled and r.get("module"):
             actions[f"{r['module']} {mid or ''}".strip()] = {
@@ -17454,6 +19739,13 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float, hours:
            **({"results": got} if (got := results_since(worktree, since_s)) else {}),
            **({"warning_signs": [x["text"] for x in signs.values()]} if (signs := watch_signs(look)) else {}),
            "not_moving": not_moving, "back_and_forth": back_and_forth,
+           "open_asks": active_asks(lead_records(worktree), look["proj"]),
+           "held_work": [s for s in look["steps"].values() if s.get("reason") == "held_on_purpose"],
+           "host_pins": recent_host_pins(worktree, since),
+           "model_usage": quota_model_usage(worktree, since),
+           "quota_warnings": look.get("quota_warnings", []),
+           "design_approvals": {e["stem"]: approval for e in look["proj"].values()
+                                if (approval := round_limit_approval(e["record"], e["design"]))},
            **({"actions": actions} if actions else {}),
            **({"plan_ahead": [{"module": x["module"], "next": x["next"].get("command")}
                               for x in look.get("ahead") or []]} if look.get("ahead") else {}),
@@ -17475,22 +19767,22 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float, hours:
                         "waiting": [f"{r.get('task') or 'a planner'} waiting for {r['waiting_for']}"
                                     + (f" for {ago(stamp - r['started_at'])}" if r.get("started_at") else "")
                                     for r in planners if r.get("waiting_for")]},
-           "disk": {"free_gb": round(look["disk"] / 1e9, 1) if look["disk"] is not None else None,
-                    "low": look["disk"] is not None and look["disk"] < LOW_DISK_BYTES},
+           **({"quiet_window": look["quiet"]} if look.get("quiet") else {}),
+           "disk": look.get("disk_reading") or disk_reading(look["disk"], stamp, {}),
            "main_branch": main_branch or "no main-branch check is failing",
            "machine": machine_summary(worktree, prof, look),
            "details": {"ready": "what can start, and why the rest can't", "runs": "each live session: host, model, "
                        "turns, last activity, tokens", "report": "per module, where each work package stands",
                        "builders": "the most, the working number and the limit", "locks": "who holds and waits for "
                        "each lock", "jobs": "builders' background jobs", "main-check": "each main-branch check's "
-                       "latest run and pass", "quota": "the Codex weekly limit and its forecast",
+                       "latest run and pass", "quota": "quota windows, depletion times and model usage",
                        "history": "delivery records over days, before a process change"}}
     try:
         f = flow_numbers(worktree, hours, prof=prof, look=look)
         r = f["reviews"]
         out["flow"] = {k: f[k] for k in ("hours", "ready_for_review", "done", "commits", "code_commits",
                                          "build_sessions", "turns", "merges", "checks", "background_jobs",
-                                         "reviews", "signs")}
+                                         "reviews", "signs", "builders_waiting_to_merge")}
         out["flow"]["done_per_day"] = round(f["done"] * 24 / hours, 2)
         out["flow"]["review_pass_rate"] = round(r["passed"] / r["count"], 2) if r["count"] else None
         locks = sorted(f["locks"], key=lambda name: (-f["locks"][name]["queued_h"], -f["locks"][name]["busy"], name))
@@ -17570,22 +19862,35 @@ def watch_wake(worktree: Path, prof: dict, runs: bool = False, tick=None) -> tup
     # with nothing new to say
     woke_at = started
     told = state.get("signs") or {}
-    since = {k: v for k, v in (state.get("since") or {}).items() if k in ("ready_waiting", "ready_without_builder")}
-    tracked, ended, ending = top_runs(worktree) if runs else {}, [], None
+    since = dict(state.get("since") or {})
+    saved_runs = state.get("top_runs")
+    tracked = {r["pid"]: r for r in saved_runs} if runs and saved_runs is not None else (
+        top_runs(worktree) if runs else {})
+    ended, ending = [], None
     look, signs, new, looked, fetched = None, {}, {}, 0.0, 0.0
     while True:
         stamp, fresh = time.time(), False
         if runs:
             now_running = top_runs(worktree)
-            ended += [r for pid, r in tracked.items() if pid not in now_running]
+            for pid, r in tracked.items():
+                if pid in now_running:
+                    continue
+                if paused_on_request(path.parent, r):
+                    continue
+                ended.append(r)
             tracked = now_running
         if look is None or stamp - looked >= WATCH_SIGNS_S:
             fetch = stamp - fetched >= WATCH_FETCH_S
             fetched = stamp if fetch else fetched
             look, looked, fresh = watch_look(worktree, prof, since, fetch), stamp, True
             signs = watch_signs(look)
-            new = {k: s for k, s in signs.items() if told.get(k) != s["seen"]}
-            write_atomically(path, {**state, "since": since})
+            disk = signs.get("low_disk")
+            if disk is not None and (previous := told.get("low_disk")) is not None:
+                levels = {"low": 0, str(DISK_WARN_H): 1, "4": 2, "1": 3}
+                if levels[disk["seen"]] <= levels.get(previous, -1):
+                    disk["wake"] = False  # keep the highest urgency already reported during this episode
+            told, new = watch_new_signs(told, signs, stamp)
+            write_atomically(path, {**state, "signs": told, "since": since})
         if tick and (ending := tick(look, fresh)):
             if ending[0] == "STOP":
                 return ending
@@ -17600,7 +19905,10 @@ def watch_wake(worktree: Path, prof: dict, runs: bool = False, tick=None) -> tup
         woke.append(f"check-in: {ago(stamp - woke_at)} since this watch started")
     summary_since = float(state.get("woke_at") or started - prof["check_in_s"])
     write_atomically(path, {"woke_at": stamp, "summary_since": summary_since,
-                            "signs": {k: s["seen"] for k, s in signs.items()}, "since": since})
+                            "signs": {**told, **{k: s["seen"] for k, s in new.items()}}, "since": since,
+                            "top_runs": [
+                                {k: r[k] for k in ("pid", "role", "module", "work_package", "started_at") if k in r}
+                                for r in tracked.values()] if runs else saved_runs})
     word = ending[0] if ending else "WARNING_SIGNS" if new else "RUN_ENDED" if ended else "CHECK_IN"
     # A wake says only why it came, and `flow` gives the overview. When every wake carried the whole overview, the
     # Thrum lead was compacted seven times in six hours, mostly by wakes repeating what it had read.
@@ -17624,6 +19932,7 @@ WAKE_FILE = "wake.json"  # the latest wake, numbered, and whether it reached the
 WAITER_FILE = "waiter.json"  # the pid of the `watch` waiting on the supervisor, if one is
 SUPERVISOR_SPAWN = "supervisor.spawn"  # the pid a command started, until it takes the lock
 SUPERVISOR_START_S = 30.0  # how long a supervisor a command started counts as running before it takes its lock
+UPGRADE_STOP = "a newer copy of the script is installed; run the next step from it"
 SUPERVISOR_RESTART_S = 120.0  # a module the supervisor started isn't started again by it sooner than this
 SUPERVISOR_RETRY_S = 60.0  # after the supervisor fails to read the records, how long before it tries again
 SUPERVISOR_HANDOVER_S = 20.0  # how long a command waits for an older supervisor to stop before it starts the newest
@@ -17898,18 +20207,46 @@ def stop_supervisor(worktree: Path, reason: str = "user") -> bool:
 
 def latest_result(folder: Path, stem: str) -> dict | None:
     """The newest result file of `stem`'s commands, or None."""
+    module = stem.casefold()
+    prefix = result_name(stem, None, "").removesuffix(".json").casefold() + "-"
+    files = []
     try:
-        files = [p for p in (folder / "results").glob(f"{stem}-*.json")]
+        for path in (folder / "results").glob("*.json"):
+            if path.name.casefold().startswith(prefix):
+                try:
+                    files.append((path.stat().st_mtime, path))
+                except FileNotFoundError:
+                    continue
     except OSError:
         return None
-    for path in sorted(files, key=lambda p: -p.stat().st_mtime):
+    for _, path in sorted(files, reverse=True):
         line = read_json_file(path)
-        if isinstance(line, dict):
+        if not isinstance(line, dict):
+            continue
+        if named := line.get("module"):
+            if str(named).casefold() == module:
+                return line
+        elif any(path.name.casefold() == result_name(stem, line.get("work_package"), command).casefold()
+                 for command in MARKED_COMMANDS):
+            # Older result rows can omit the module. Require the complete filename for those rows.
             return line
     return None
 
 
-def routine_start(line: dict | None, stem: str) -> bool:
+def upgrade_stopped(line: dict | None) -> bool:
+    if not line:
+        return False
+    then = line.get("next") or {}
+    if then.get("decides") or then.get("ask") or line.get("turn_not_stopped"):
+        return False
+    if any(UPGRADE_STOP == line.get(k) for k in ("reason", "stopped_because")):
+        return True
+    # Older step runners could stop before they recognised that `next` pointed at the new script.
+    return line.get("result") in ("READY_FOR_REVIEW", "NEEDS_REVIEW") and any(
+        "a newer copy is installed at " in warning for warning in line.get("warnings", []))
+
+
+def routine_start(line: dict | None, stem: str, prof: dict | None = None) -> bool:
     """Whether the supervisor may start `stem`'s next run itself: the module's latest result left nothing for the
     lead. That is no result yet, WAITING on another module, a passed review, or a `next` that is a plain `run` or
     `review` of the module. A result that asks the lead or the user (Blocked, paused, stalled, a `--message`, a
@@ -17918,11 +20255,17 @@ def routine_start(line: dict | None, stem: str) -> bool:
     if not line:
         return True
     then = line.get("next") or {}
+    if upgrade_stopped(line):
+        return True
     if line.get("result") in ("RUNNING", "INVALID") or then.get("decides") or then.get("ask"):
         return False
-    if line.get("result") == "WAITING" or (line.get("result") == "REVIEWED" and line.get("verdict") == "PASS"):
+    if line.get("result") == "WAITING" or (
+            line.get("result") == "REVIEWED" and line.get("verdict") == "PASS"):
         return True
-    words = step_words(then)
+    if prof is not None and legacy_result(line):
+        words = legacy_run_words(saved_step_words(then) or [], prof)
+    else:
+        words = step_words(then)
     if not words or words[0] not in ("run", "review") or (argv_flag(words, "--module") or "").upper() != stem.upper():
         return False
     return not any(w in ("--message", "--fresh", "--human-rule", "--host", "--clear-human-rules")
@@ -17934,6 +20277,8 @@ def run_worktree(worktree: Path, prof: dict, stem: str) -> Path | None:
     checkout when the settings have a `Worktrees:` line, since `run` then makes the module's worktree itself. Else
     None: a builder started in the main checkout would build there, in the checkout the script reads its settings
     from, so the lead chooses where."""
+    if routed := routed_build_tree(main_checkout(worktree), stem):
+        return routed
     found = worktrees_by_branch(worktree).get(build_branch(stem))
     if found and found.exists() and found.resolve() != main_checkout(worktree).resolve():
         return found.resolve()
@@ -17946,37 +20291,75 @@ def start_run(worktree: Path, prof: dict, stem: str) -> bool:
     it runs on the lead's host, as a run the lead started would."""
     folder = loop_dir(worktree)
     where = run_worktree(worktree, prof, stem)
+    line = latest_result(folder, stem)
+    resume = None
+    if upgrade_stopped(line):
+        legacy = legacy_result(line)
+        then = line.get("next") or {}
+        resume = line.get("upgrade_resume") or (saved_step_words(then) if legacy else step_words(then))
+        if resume and resume[0] in ("run", "review") and (argv_flag(resume, "--module") or "").upper() == stem.upper():
+            named = argv_flag(resume, "--worktree")
+            if named and Path(named).is_dir() and git_common_dir(Path(named)) == git_common_dir(worktree):
+                where = Path(named)
+            else:
+                resume = None
+        else:
+            resume = None
+        if resume and legacy:
+            resume = legacy_run_words(resume, prof)
     if where is None:
         return False
-    argv = [sys.executable, str(LOOP), "run", "--module", stem, "--worktree", str(where)]
+    if resume and resume[0] == "review" and argv_flag(resume, "--work-package") != "design":
+        # The run picks the current Ready for Review commit and carries on after the review.
+        reviewer = argv_flag(resume, "--host")
+        resume = ["run", "--module", stem, "--worktree", str(where)]
+        if reviewer:
+            resume += ["--review-host", reviewer]
+    words = resume or ["run", "--module", stem, "--worktree", str(where)]
+    argv = [sys.executable, str(LOOP), *(word for word in words if word != "--one-step")]
     lead = read_json_file(folder / LEAD_FILE) or {}
     routes = bool((prof.get("agents_table") or {}).get("allowed", {}).get("build"))
-    if not routes and not prof.get("default_host") and lead.get("host") in BUILT_IN_HOSTS:
+    if not argv_flag(argv, "--host") and not routes and not prof.get("default_host") and \
+            lead.get("host") in BUILT_IN_HOSTS:
         argv += ["--host", lead["host"]]
     (folder / "supervisor").mkdir(exist_ok=True)
-    with open(folder / "supervisor" / f"{stem}.log", "a") as log:
+    supervisor_launch(argv, where, folder / "supervisor" / f"{stem}.log")
+    return True
+
+
+def supervisor_launch(argv: list[str], where: Path, log_path: Path) -> None:
+    with open(log_path, "a") as log:
         subprocess.Popen(argv, cwd=str(where), env=supervised_env(), stdin=subprocess.DEVNULL, stdout=log,
                          stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
-    return True
 
 
 def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list[str]:
     """Starts a run for each module whose next step is routine, up to the free builder slots, and returns their
-    names. With no Builders line it starts none, because the user hasn't agreed the first build yet. While the test
-    command fails on the main branch, only the module that broke it can merge."""
+    names. With no Builders line it starts none, because the user hasn't agreed the first build yet."""
     free = look.get("free", 0)
-    if not prof.get("builders_set") or free <= 0 or any(b["check"] == "test command" for b in look["broken"]):
+    if not prof.get("builders_set") or free <= 0 or look.get("quiet") or maintenance_pending(worktree):
         return []
     folder = loop_dir(worktree)
     busy = {(r.get("module") or "").upper() for r in look["loops"]}
     out = []
+    red = any(b["check"] == "test command" for b in look.get("broken", []))
     for key, step in sorted(look["steps"].items()):
         stem = step.get("module") or key
         if len(out) >= free:
             break
-        if step.get("status") not in ("can_start", "ready_for_review") or key in look["running"] or \
-                stem.upper() in busy or time.time() - started.get(stem, 0.0) < SUPERVISOR_RESTART_S or \
-                not routine_start(latest_result(folder, stem), stem):
+        status = step.get("status")
+        if status not in ("can_start", "ready_for_review", "design_not_approved") or key in look["running"] or \
+                stem.upper() in busy or time.time() - started.get(stem, 0.0) < SUPERVISOR_RESTART_S:
+            continue
+        last = latest_result(folder, stem)
+        recovered_main = (last or {}).get("reason") == "main_broken" and not red
+        recovered_host = False
+        if (last or {}).get("routing_unavailable"):
+            role = {"ready_for_review": "review", "design_not_approved": "design"}.get(status, "build")
+            picked = try_route(prof, role, worktree=worktree, supervised=True)
+            recovered_host = bool((picked or {}).get("host"))
+        if not (routine_start(last, stem, prof) or recovered_main or recovered_host) or (status == "design_not_approved" and not (
+                recovered_host or upgrade_stopped(last) or (last or {}).get("continue_run"))):
             continue
         started[stem] = time.time()
         if start_run(worktree, prof, stem):
@@ -17995,8 +20378,8 @@ def build_end(look: dict) -> tuple[str, list[str]] | None:
         return None
     if all(s.get("status") == "finished" for s in steps.values()):
         return "BUILD_FINISHED", ["every module is finished"]
-    blocked = [s for s in steps.values() if s.get("status") == "blocked"]
-    if blocked and all(s.get("status") == "finished" or (s.get("status") == "blocked" and s.get("reason") in USER_BLOCKS)
+    blocked = [s for s in steps.values() if s.get("status") in ("blocked", "parked")]
+    if blocked and all(s.get("status") in ("finished", "parked") or (s.get("status") == "blocked" and s.get("reason") in USER_BLOCKS)
                        or (s.get("status") == "waiting" and s.get("reason") == "on_dependency")
                        for s in steps.values()):
         names = ", ".join(f"{s['module']} {s.get('work_package') or ''} ({s.get('reason')})" for s in blocked)
@@ -18075,6 +20458,8 @@ def supervise_tick(worktree: Path, prof: dict, look: dict, fresh: bool, started:
         pass
     if _STOP:
         return "STOP", {"reason": "signal"}
+    if newer_install():
+        return "STOP", {"reason": "newer"}
     if not fresh:
         return None
     if look.get("tip") and not look.get("steps") and not look.get("loops"):  # no module planned yet
@@ -18083,8 +20468,10 @@ def supervise_tick(worktree: Path, prof: dict, look: dict, fresh: bool, started:
         latest = profile(worktree)
     except (Exception, SystemExit):
         latest = prof
-    if (latest.get("builders"), latest.get("builders_set")) != (prof.get("builders"), prof.get("builders_set")):
+    if latest != prof:
         prof.update(latest)  # the dict `watch_wake` looks with, so its next look counts the new slots
+        return None
+    if maintenance_pending(worktree):
         return None
     if begun := fill_builders(worktree, prof, look, started):
         info = read_json_file(folder / SUPERVISOR_FILE) or {}
@@ -18168,6 +20555,10 @@ def cmd_supervise(a: argparse.Namespace) -> None:
     info = read_json_file(folder / SUPERVISOR_FILE) or {}
     write_atomically(folder / SUPERVISOR_FILE, {**info, "stopped": {"reason": reason, "at": now(),
                                                                      "refs": refs_print(worktree)}})
+    if reason == "newer":
+        handle.close()
+        _HELD.remove(handle)
+        ensure_supervisor(worktree, restart=True)
     emit("SUPERVISOR_STOPPED", reason=reason)
 
 
@@ -18250,16 +20641,19 @@ holds the command's last result.
 
 COMMAND_HELP = {  # each command's --help, after its flags: what it does, its results and its fields
     "run": f"""\
-run   --module CORE --worktree PATH [--host H] [--model M] [--effort E] [--work-package WP2] [--fresh]
+run   --module CORE --worktree PATH [--host H --why TEXT] [--model M] [--effort E] [--work-package WP2] [--fresh]
       [--message TEXT] [--human-rule TEXT]... [--clear-human-rules] [--no-progress-hours 4] [--no-design-review]
-      [--review-host H] [--checks-only] [--one-step]
+      [--review-host H] [--checks-only] [--one-step] [--quiet]
       With a `Worktrees:` setting, a PATH on the main branch (the main checkout) means the module's own worktree:
       the one already on build/<module>, or a new one the script makes in the `Worktrees:` folder from the main
       branch's tip. The result's `worktree` field names it, and the run's later commands use it. Any other PATH is
       used as it is.
-      REFUSED, starting nothing, while the settings have no Builders line with a count; its `next` (decides: human)
+      REFUSED, starting nothing, while the settings have no Builders line; its `next` (decides: human)
       asks the user how they want the agents to work, and saves the answer with `settings --set Builders`. Otherwise it starts (or resumes) a builder session on the
       module's next work package and drives it one turn at a time until:
+      When its Agents table row can route, an explicit --host needs --why. Saved commands from older versions
+      route using the table where available. `flow` keeps the reason for an explicit pin. A pin yields to
+      another available cell if its launch is unavailable. A chained run follows an eligible host failover itself.
       READY_FOR_REVIEW  the script's own checks passed on the merged tip, and it set the work package Ready for
                     Review, or Done when no review is owed (`review` says which). `commit` is the builder's commit
                     and `checked` the tip the checks ran on. `next` is the review on the review host, or, with no
@@ -18271,13 +20665,27 @@ run   --module CORE --worktree PATH [--host H] [--model M] [--effort E] [--work-
                     run that isn't visible stops BLOCKED needs_access or needs_hardware once only such items are
                     open, and its `next` is the same `run` with ORCHESTRATE_VISIBLE=1, for when the user is at the
                     machine; a visible run on a work package blocked that way unblocks it and builds.
+      --quiet reopens a work package with a saved needs_quiet block. The builder uses `lock quiet` to take a
+      quiet window around each measurement. A done-when entry with "alone": true gives the builder the same
+      instruction. Old commands with --quiet-max still run. The project hold limit now applies to each
+      measurement. A configured display wake and access check run before
+      needs_access is accepted. A passing probe changes a visible session's report to needs_context. A headless
+      session keeps its visible-session next step and reports the probe under access_probe.
       CHECKS_FAILED the builder said DONE (or its goal completed) three times without the work holding up. Its
                     `next`, as STALLED's and NO_PROGRESS_FOR_HOURS's, starts the builder again with --fresh and the
                     reasons in --message, with a planner's task as `alternative`; when the builder said an item
                     can't be met, the planner's task comes first.
+      A checkout without tracked edits can fast-forward if Git can keep its untracked files. When new items or
+      a preceding work package require a fresh checkout, earlier work stays on its branch. This also happens
+      when the next work package starts after a Parked one with unmerged work, including untracked files. The
+      builder gets the locations for its work package, and `worktree.saved` lists the saved checkouts and heads.
+      An explicit --message can answer a block and requeue the work package. The user's feedback and a block for
+      too many failed reviews still go through `human`.
       INVALID       the done-when file is malformed, or something outside the builder's fields changed
       NEEDS_REVIEW  the module's next work package is Ready for Review and waiting for its review
-      WAITING       `reason` on_dependency: the next work package depends on work packages in other modules that aren't
+      WAITING       Parked work is skipped. When the current plan, an owed design review or a rename changes what
+                    the builder can do, `continue_run` means the run yielded between turns and will pick up again.
+                    `reason` on_dependency: the next work package depends on work packages in other modules that aren't
                     Done yet (`depends_on` lists them). `reason` for_diagnosis: it failed review
                     {REPEATS_TO_DIAGNOSE} times on an item or finding that failed before, or {FAILED_REVIEWS_TO_DIAGNOSE} times in all,
                     or a reviewer marked a finding for a planner (`cause` says which); `next` is the planner's task,
@@ -18286,20 +20694,29 @@ run   --module CORE --worktree PATH [--host H] [--model M] [--effort E] [--work-
                     (`later` lists them) with no items yet; `next` is the planner's task.
       DESIGN_NOT_APPROVED
                     the module's design hasn't passed a design review (or changed since it did). Unless
-                    --no-design-review, `run` first runs that review itself, on the review host (--review-host,
-                    else the settings' `Review host`, else the builder's host), and on DESIGN OK goes on to build.
+                    --no-design-review, `run` first runs that review itself and on DESIGN OK goes on to build.
+                    It uses the Design reviewer row when configured, or the review host as described by `review`.
                     With --one-step, any other outcome stops here with the review's result under `design_review`;
                     without it, DESIGN CHANGES goes on through the routine steps below. After DESIGN OK, every
                     later result of the run carries `design_review`, so the review's cost shows with the build's.
       FINISHED      the module has nothing left
       IN_PROGRESS_ELSEWHERE
-                    another lead or run holds this module or work package; `by` and `holder` say which
+                    another lead or run holds this module or work package; `by` and `holder` say which.
+                    With `message_queued`, the message is queued for the next turn on the named work package,
+                    even if the session changes. If this run ends first, its result lists the message file in
+                    `pending_messages`. The message waits for another turn on that package and cannot clear a block.
+                    `unapplied_flags` names options that need a new run, such as --fresh or --human-rule.
+                    Retry the full command once the active run stops. A refusal to queue exits 1.
       NO_PROGRESS_FOR_HOURS
                     no new passing item, and no commit of the builder's own outside the plans folder, for
                     --no-progress-hours
       STALLED       {STALL_TURNS} turns in a row changed nothing and reported nothing
-      HOST_FAILED   two failed turns in a row, the host CLI is missing, or the goal is usage- or budget-limited
-                    (likely quota, sign-in or outage)
+      HOST_FAILED   no configured host can take the launch, a CLI failed (for example quota, sign-in or outage),
+                    two turns failed, or the goal is usage- or budget-limited. `routed.others` explains skipped
+                    hosts. A temporary outage gets a retry in the builder's session. `routing_unavailable` means
+                    the script stopped for availability. Quota can recover automatically. For a CLI that still fails,
+                    fix it and retry manually, or wait for another successful turn to reopen it.
+                    `host_failover` means the script selected the alternate in `next`
       SCRIPT_FAILED the script couldn't do a step of its own, such as fetching the main branch's tip or making
                     its checkout; `reason` says which
       WRONG_MODEL_OR_EFFORT
@@ -18324,7 +20741,10 @@ run   --module CORE --worktree PATH [--host H] [--model M] [--effort E] [--work-
 
 """ + ROUTINE_STEPS,
     "review": """\
-review --module CORE (--work-package WP2|design | --kind design) --worktree PATH [--commit SHA] [--host H] [--model M] [--effort E]
+review --module CORE (--work-package WP2|design | --design) --worktree PATH [--brief TEXT] [--commit SHA] [--host H] [--model M] [--effort E]
+      --kind design also selects a design review. --brief gives its product criteria, such as a reference and
+      what the product must do well. A design review waits for a running builder to finish its turn.
+      When a Must Fix cites another module's plan files, the revision runs project-wide unless --one-step was given.
       --kind work-package selects a work package review and takes --work-package ID.
       Runs a fresh reviewer in a clean checkout of the commit that is Ready for Review (by default the one its
       record names), or of the main branch's tip for --work-package design, then checks what it did: only the review
@@ -18333,7 +20753,9 @@ review --module CORE (--work-package WP2|design | --kind design) --worktree PATH
       its captures (<evidence>/<MODULE>/<work package>-review/) stay in the working folder; an earlier review is kept
       beside the new one as <work package>-review-N.md, and a second design review keeps the first as
       design-review-N.md.
-      With no --host, a review goes to the settings' `Review host` (`other` means the host that built the work package
+      With an Agents table row, reviews route among its available cells. `Review host: other` prefers a different
+      primary host from the author when one can take the review. With no row or --host, a review uses the settings'
+      `Review host` (`other` means the host that built the work package
       swapped, or for a design review the host of the planner turn that wrote the plan swapped, else the settings'
       default host swapped).
       REVIEWED, with `next` the command that comes next: after a pass, the next ready work package or "finished"; after
@@ -18344,18 +20766,21 @@ review --module CORE (--work-package WP2|design | --kind design) --worktree PATH
         `escalation` (same_builder, new_builder_session, diagnosis, too_many_failed_reviews) says what they call
         for; `next --help` gives the counts.
       BLOCKED, with `reason` needs_access: the reviewer couldn't reach the product. Nothing merged, no review counted,
-        the work package stays Ready for Review, and `next` is the same review in a visible session, for when the user
-        is at the machine.
+        and the work package stays Ready for Review. The headless review's `next` opens a visible session. A
+        passing access probe on a visible review gives needs_context so the lead can investigate the operation.
       INVALID (nothing merged), or the host's HOST_FAILED, SCRIPT_FAILED, WRONG_MODEL_OR_EFFORT or PAUSED, as `run
       --help` describes them.
 """,
     "plan": """\
-plan  --worktree PATH --task TEXT [--kind KIND] [--module CORE] [--host H] [--model M] [--effort high] [--one-step]
+plan  --worktree PATH --task TEXT [--kind KIND] [--module CORE] [--host H --why TEXT] [--model M] [--effort high] [--one-step]
       Runs a fresh planner in the script's own checkout of the main branch's tip, so --worktree only names the
       repository and the lead's worktree is left as it is; a first plan, before ORCHESTRATE.md exists, runs in
       --worktree itself, which must be clean. A planner with no --module runs alone; planners limited to different
       modules run side by side. One whose scope clashes with a running planner waits for it (listed in `runs` with
       `waiting_for`), in the order they were started, then plans from the tip the first one merged.
+      The Planner row takes precedence over `Planner host`. When the row can route, --host needs --why, recorded
+      in `flow`. An unavailable pinned host yields to another available cell. A chained plan retries a host failure
+      on an available host when the script can preserve the failed attempt's files.
       The planner's last line must be `PLANNED`, after changing files, else it is nudged with what's missing, at
       most twice. Then the script checks its done-when files, commits and merges what it left uncommitted (outside
       the plans folder too, except record files), and authorises the new definitions, resetting proof on
@@ -18389,6 +20814,10 @@ plan  --worktree PATH --task TEXT [--kind KIND] [--module CORE] [--host H] [--mo
                     planner would plan without them; `next` is `adopt --then` with this plan command, which adopt
                     gives back as its own `next`. Every `next` that gives a planner the task again keeps the
                     flags given here (--kind, --host, --model, --effort, --turn-timeout-hours, --one-step).
+      A clean main checkout that's behind its upstream is fast-forwarded before the planner starts.
+      The prompt lists work packages being built within the planner's scope. Their items are left alone unless the
+      task calls for changing them, which causes the builder to yield. When the planner parks a work package,
+      `warnings` lists any identified commits from it that already reached the main branch.
       `report` keeps the end of the planner's message, where the user's decisions go. The whole task is kept in the
       plan commit's body and in each module's record file under `tasks`, which design reviews are pointed at.
       `pause` doesn't reach a waiting planner, but stopping its process does (PAUSED). Without --one-step, plan
@@ -18413,7 +20842,9 @@ merge --worktree PATH [--no-check]
     "ready": """\
 ready [--worktree PATH]       READY: what each module's next work package is waiting for, read at the main branch's tip. Each
       `can_start` entry carries its `run` command in `next`, and the top-level `next` is the first one's; the lead
-      starts as many as the Builders count allows. When nothing is ready, `next` is the most useful other command. A work package Waiting for a re-plan or diagnosis, or Blocked with too many
+      starts as many as the Builders count allows. Parked work packages are listed in `parked` and skipped in
+      build order. A planner sets `status: parked` with a `park_reason` or returns it to the queue.
+      When nothing is ready, `next` is the most useful other command. A work package Waiting for a re-plan or diagnosis, or Blocked with too many
       failed reviews, carries its own `next` (the planner's or the user's command), never as ready. `plan_ahead`
       lists the module table's modules with no plan yet whose Needs are all planned, in build order, each with
       the `plan` command in its `next`. It names unmerged plan files (`unmerged_plans`) as `run` does, and
@@ -18429,6 +20860,8 @@ ready [--worktree PATH]       READY: what each module's next work package is wai
       supplies the fact, `run --message`), needs_dependency (a planner adds the missing piece) or
       too_many_failed_reviews (the user decides); finished (every work package Done); and invalid (a done-when file
       the script can't read, or one changed by an agent that may not change it).
+      Work held on purpose is under waiting, with the reason. `design_approval` names a current approval made
+      by the round limit and gives the unreviewed planning revision (the design hash for older records).
 """,
     "adopt": """\
 adopt [--worktree PATH] [--message TEXT] [--then COMMAND] [PLAN FILE]...
@@ -18511,8 +20944,9 @@ rename --milestone OLD=new-slug [--milestone OLD=new-slug]... [--worktree PATH]
       and design approvals stay current, and a review of a work package Ready for Review before the rename moves
       past the rename commit. Logs, records, evidence and files outside the plans folder keep the old IDs. Write
       each milestone's name and new reference in the vision and scope document first, with `adopt`, so the rename
-      leaves a list of what each old ID now means. Refused while any run, review, plan or adopt is running. RENAMED
-      (`rewrites` counts each substitution per file), NOTHING, REFUSED or FAILED.
+      leaves a list of what each old ID now means. While queued, new starts wait and builders yield after their
+      current turn. RENAMED (`rewrites` counts substitutions), NOTHING, REFUSED if another rename is queued,
+      PAUSED if interrupted while waiting, or FAILED.
 """,
     "check": """\
 check --module CORE --work-package WP2 [--worktree PATH] [--plans-from PATH] [--timeout 600] [--items-only] [--json]
@@ -18540,7 +20974,9 @@ cost [--module CORE] [--since HOURS] --worktree PATH [--json]
 report [--since HOURS|TIME] --worktree PATH [--write [PATH]]
       The facts for the lead's answer when the user asks how the build is going, as markdown, read from the
       records at the main branch's tip, this machine's usage ledger and lock log, the result files and the runs
-      going now. In order: what needs the user now (items that need user feedback, access or hardware, and
+      going now. Includes open `human ask` questions regardless of age, standing consents, work held on purpose
+      and reported script faults. Parked work packages include any identified commits already on the main branch.
+      In order: what needs the user now (items that need user feedback, access or hardware, and
       work packages Blocked with too many failed reviews, and runs left paused that nothing has started again, each
       with who acts); every decision recorded in the user's name with their words (for the user to spot one they
       didn't make); what became Done, or reached Ready for Review and still waits for its review, as `status` reads
@@ -18560,6 +20996,10 @@ report [--since HOURS|TIME] --worktree PATH [--write [PATH]]
 next  --module CORE --worktree PATH --work-package WP2   ESCALATION: what to do after a failed review, read at the
       main branch's tip, where the review merged. `action` is what the counts call for, `message` what to send (the
       builder's message, or for `diagnosis` the planner's task), and `next` the command.
+      Pass --within-design split or --within-design trim after verifying that it unblocks work without changing
+      the approved design, user requirements or quality bar. `next` checks the design is approved at the tip and
+      gives the lead the decision (`decides: lead`) and a change task for a planner. The decision stays with the
+      user if the project's `Human decides` line names that kind of change, the module, work package or an item ID.
       The counts, kept by the script on each work package: `failed_reviews`, and `failed_reviews_with_repeat` for
       failed reviews that failed an item an earlier counted review failed, or repeated an earlier finding by name.
       An item that fails again counts even when its finding is new, since the item still isn't done. The first
@@ -18631,6 +21071,44 @@ human feedback --module CORE --work-package WP2 [--item WP2.3]... --worktree PAT
       both start the work package's counts again, diagnoses too. `reopen` takes a work package Blocked with too many
       failed reviews back to in_progress.
       DONE, RELEASED for `release`, or FAILED (exit 1) with the reason in `detail`.
+
+human ask --id NAME --asked TEXT [--option TEXT]... [--recommendation TEXT] [--meanwhile TEXT] --worktree PATH
+      Records the lead's question before asking the user. Reuse its stable ID after a compaction to find the
+      same record. Use a new ID for a later design approval. `report` and `flow` list open asks.
+      Optional --module and --work-package attach it to the work.
+      --design-approval with --module holds builders on that module, including one still to be planned.
+      `human accept --work-package design`
+      approves the design at the tip and closes its open design questions in the same commit.
+
+human answer --id NAME --said TEXT --worktree PATH
+      Closes an ordinary ask with the user's exact words. `report` includes the answer in its decision history.
+
+human dismiss --id NAME --text REASON --worktree PATH
+      Closes an ask that no longer needs an answer and keeps the reason. Dismissing a design question releases
+      its hold on new builders without approving the design.
+
+human hold --id NAME --module CORE [--work-package WP2] --text REASON --worktree PATH
+human unhold --id NAME [--text REASON] --worktree PATH
+      Holds a work package or the whole module out of new builder starts until released. Use `pause` if a
+      builder is already running. Reviews and Blocked work packages remain visible and can be dealt with.
+      A hold is shared across worktrees and survives a restart. `ready` and `flow` show why the work waits,
+      and the ready-work warning leaves it out.
+
+human consent --id NAME --kind ACTION --scope SCOPE --said TEXT --worktree PATH
+human withdraw --id NAME --said TEXT --worktree PATH
+      Records or withdraws standing consent using the user's exact words. Choose a specific action and scope,
+      such as cleanup / done-captures. The record grants only that pair. Each change of scope needs a new consent.
+      These records do not run cleanup. `report` shows the consents and their history.
+
+      Ask, answer, dismiss, hold, unhold, consent and withdraw keep their records on this machine, shared by every
+      worktree (see `settings`). They return SAVED with the record, or NOTHING for an unchanged retry. They
+      are refused inside an agent session the script started.
+""",
+    "defect": """\
+defect TEXT [--worktree PATH]
+      Appends a script fault with its time and script version to this repository's local defect ledger.
+      DEFECT_RECORDED includes the row and its ledger path. `report` lists recorded faults. Include the
+      command and what happened so someone can find the evidence.
 """,
     "builders": """\
 builders --worktree PATH [--set N --why TEXT | --clear]
@@ -18640,7 +21118,7 @@ builders --worktree PATH [--set N --why TEXT | --clear]
       supervisor keep to, or null when neither sets one and the ready work alone decides. Also how many builders are
       running and how many are waiting for a slot. --set N --why TEXT sets the working number, --clear removes it;
       the supervisor starts builders up to the new limit on its next look, and a lower one stops nobody, so builders
-      finish what they are on. REFUSED for a number under 1 or no --why.
+      finish what they are on. --set 0 holds new builders. REFUSED for a negative number or no --why.
 """,
     "models": """\
 models [--worktree PATH] [--host H] [--json]
@@ -18648,8 +21126,9 @@ models [--worktree PATH] [--host H] [--json]
       (so a model released today can be added from any project). For each model: what it is for, the efforts it takes
       and its default, its list price per million tokens today (input, cached, output) and any announced change, and
       its retirement date. List prices are for comparing hosts; a plan is charged by its quota, never by these. With
-      --worktree, also each cell of the project's Agents table that names a model the catalogue doesn't know, one
-      retired or retiring within two weeks, or an effort the model doesn't take. Prints text, or JSON with --json.
+      --worktree, check the project's Agents table against the installed CLIs' advertised model IDs and the
+      catalogue's IDs, efforts and retirement dates. If a CLI cannot be queried, say so. `--host` limits the
+      check to that host. Model discovery sends no turns. Prints text, or JSON with --json.
 """,
     "quota": """\
 quota [--worktree PATH] [--host H] [--refresh] [--budget 120] [--json]
@@ -18659,19 +21138,24 @@ quota --bank HOST --expires DATE [--title T]  |  quota --redeemed RESET_ID
       each banked reset with its expiry and a plan for it (`reset_plans`: what has to be spent for it to be worth
       redeeming, against the measured pace, and when to suggest redeeming). Readings are cached ten minutes per
       account; --refresh reads every host now. Reading costs no model call: Codex through its app-server, Claude
-      through `claude -p /usage` and each turn's rate_limit_event, Antigravity through `agy -p /usage`. The script
+      through the CLI's get_usage request and per-turn rate-limit events, Antigravity through `agy -p /usage`.
+      The script
       never redeems a banked reset; the user does, where the plan says. `--plan agree` records the user's agreement
       to a plan, after which routing favours that host until the reset is worth redeeming. `--bank` records a reset
       the user tells the lead about, for a host whose resets the script can't read. Each of these prints one line:
       QUOTA_PLAN (the agreement recorded or withdrawn), QUOTA_BANKED (the reset recorded) or QUOTA_REDEEMED (a told
       reset marked used). --json gives the Codex forecast's fields, as before, with `hosts` and `reset_plans` added.
-      The readout leads with the Codex forecast, then every host:
+      The readout gives the current pace and depletion time or reset for each window that a host reports, including
+      model-specific and shared windows. `warnings` lists windows projected to run out before reset or already
+      exhausted. `--worktree` also counts this repository's turns and tokens by host and model over the last seven
+      days (`model_usage_7d`). A shared quota percentage belongs to its whole window.
+      The readout leads with the Codex outlook, then every host:
       The weekly Codex limit, read from Codex's local rollouts: burn per active hour and per builder-hour by model
       and effort, what each work package of this repository cost, the script's own use apart from other local threads,
-      and a forecast of the open work packages against what's left before the reset, with a one-sentence verdict.
+      and diagnostic work-package cost estimates in JSON. The `outlook` uses the recent account pace.
       Result lines from a run that launched or meant to launch Codex carry a short `quota` field: what's left, hours
       to the reset, the burn rate, the verdict, `warn` (only when the quota won't last) and `runs_out` when one
-      builder at the usual pace would use it up.
+      the account would use it up at the recent pace.
 """,
     "settings": """\
 settings --worktree PATH [--host H]
@@ -18689,7 +21173,8 @@ settings --worktree PATH [--host H]
         paths         every place the script reads or writes, as absolute paths: the plans folder and each module's
                       folder, the vision and scope document, glossary, architecture and status files, the evidence link and the working
                       folder behind it, the graded examples, results, check logs, jobs, checkouts, main-branch checks,
-                      the usage ledger, the delivery history, the runs folder, the script and each skill's folder
+                      the lead's records, the defect ledger, the usage ledger, the delivery history, the runs
+                      folder, the script and each skill's folder
         preflight     the loader checks for that host (an AGENTS.md Claude won't read, a skill not installed where
                       the host finds skills by name). On Codex with `Codex sandbox: workspace-write`, it warns, with
                       the fixes, when the settings' targets or an open work package's items plainly need a browser,
@@ -18710,31 +21195,41 @@ settings --set LABEL VALUE --said TEXT
       read, with `problems`; exit 1) or FAILED (exit 1).""",
     "lock": f"""\
 lock [--worktree PATH] NAME -- COMMAND...
+lock [--worktree PATH] quiet [--wait DURATION] -- COMMAND...
       Runs COMMAND under a named lock shared by every worktree of the repository (not the whole machine), in
       first-come order. A resource the settings' `Shared resources:` line names is shared by up to that many
       commands at once; NAME.alone waits until it has the resource alone, and new shared requests queue behind
       it. A command still holding the lock after the settings' `Lock hold limit` ({limit_text(DEFAULT_HOLD_LIMIT_S)} unless they
       say otherwise) is stopped, with exit status 124 and a message on stderr. A locked item check is held to it
       too. The test command under its `Test command lock` isn't: it may run for up to {limit_text(MERGE_TEST_TIMEOUT_S)}.
+
+      Use `lock quiet` in the foreground for a timing pair or capture that needs the machine to itself. It holds
+      new builder turns, reviews, plans, main-branch checks and background jobs in this repository. Builders
+      yield between tool calls where their host permits it. Reviews, planners, main checks and background jobs
+      already at work can finish. The builder taking the measurement stays in its tool call.
+      --wait bounds the time allowed for work to drain (default {limit_text(QUIET_DRAIN_S)}). Exit 124 means
+      the drain or the command hit its limit. The project hold limit starts when COMMAND starts. Exit 75 means
+      someone already holds the quiet window. Retry after it ends. The window is released when the command
+      finishes or is stopped. Keep build and setup commands outside the window so other work can run.
 """,
     "locks": """\
 locks [--worktree PATH] [--json]
       Who holds each lock of the repository (pid, worktree, command, for how long) and who is queued for it.
 """,
     "runs": """\
-runs [--repo PATH] [--json]
+runs [--worktree PATH] [--json]
       Every run, review and plan running on this machine, in any repository and from any copy of this script: its
       repository, module, work package, role, host, model, effort, path (visible or headless), pid, start, turns, time
       since the last sign of activity (a turn starting or ending, or its session file growing) and tokens where the
       host reported them. Tokens count when a turn ends, so a turn under way shows as `turn_running_s`. A dollar
-      figure is Claude's list price for the Claude turns only. --repo narrows the list to only runs in the
+      figure is Claude's list price for the Claude turns only. --worktree narrows the list to only runs in the
       repository holding that path; --json is for a lead.
 """,
     "main-check": f"""\
 main-check [NAME] [--worktree PATH] [--start] [--due]
       Main-branch checks: slow checks declared by `Main-branch check <name>:` lines in the project settings, run on
       the main branch's tip after merges, one run covering every commit merged since the last. One run at a time per
-      check, for the whole repository; a failed run is tried again once, and a failure that holds is bisected over
+      check, for the whole repository. A code failure, including a timeout, is retried and bisected if it holds, over
       the main branch's commits since the last pass, naming the first failing commit, its subject and the modules
       whose plans it changed. A command exits {MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit (such as a
       capture that dropped frames): it is tried up to {MAIN_CHECK_TRIES} times, and a run it still can't judge fails
@@ -18744,7 +21239,12 @@ main-check [NAME] [--worktree PATH] [--start] [--due]
       (exit 1), since only a planner can rewrite that item. --start starts a run on the tip now; --due starts each
       check whose `every` has passed since its last run, if the main branch has moved (STARTED, ALREADY_RUNNING or
       NOTHING). Otherwise it lists each check, or the one NAME names, with its latest run, its latest pass and any
-      run in flight (MAIN_CHECKS). A runner's log ends each run with RAN.
+      run in flight (MAIN_CHECKS). The latest run says whether it was on_current_tip. For failures, cause explains
+      whether there is a regression, an unconfirmed failure, a checkout or disk problem, or a temporary
+      failure or flake. Repeated disk failures are reported without a bisect. Attempts record any timeout.
+      A planner is suggested only when the bisect found a regression that fails on the current
+      tip. Each flight uses a disposable checkout and keeps its attempt logs. A quiet window holds new flights.
+      The runner's log records the check verdict as pass, fail or unjudged.
 """,
     "watch": f"""\
 watch --worktree PATH [--runs]
@@ -18754,15 +21254,21 @@ watch --worktree PATH [--runs]
       through it rather than by a message, so the lead is never woken twice for one thing. It starts the supervisor
       if none is running, and again if the one it waits on dies; a wake that reached nobody before it started is
       printed at once. With no supervisor (none can start), it reads the records itself, and --runs then also ends
-      it when a run, review or plan of the repository ends.
+      it when a run, review or plan of the repository ends. Only top-level commands count, including a planner
+      that exits while waiting for the plan lock. Runs stopped by `pause` do not cause RUN_ENDED.
       The supervisor wakes the lead: when a run, review or plan of the repository ends (they end only at something
       that isn't routine); at the check-in (the settings' `Lead check-in`, {limit_text(LEAD_CHECK_IN_S)} by default,
       counted from the last wake); at a new warning sign; and once when the build is finished or nothing can move
       without the user. The signs are read from the script's own records: a builder with no progress for
-      {limit_text(NO_PROGRESS_WARN_H * 3600)}, a work package whose last two reviews failed the same items (whatever
-      their findings), ready work with a free builder slot for {limit_text(READY_IDLE_WARN_S)}, a planner queued for
-      {limit_text(PLANNER_QUEUE_WARN_S)}, a module with one planned work package left, a low disk, and a main-branch
-      check failing on the tip. Each sign wakes the lead once, until it changes or goes.
+      {limit_text(NO_PROGRESS_WARN_H * 3600)} (commits, work package evidence and module logs count, and merge waits
+      are excluded), named findings that repeat across the last two counted reviews, unheld ready work with a free
+      builder slot for {limit_text(READY_IDLE_WARN_S)} (except work stopped by `pause`), a planner queued for
+      {limit_text(PLANNER_QUEUE_WARN_S)}, work held by a quiet window for {limit_text(QUIET_WARN_S)} with the
+      holder named, a module
+      with one planned work package left, a low or soon-to-fill disk, and a main-branch check failing on the tip.
+      The disk forecast uses recent free-space readings. A main-branch failure with a fix underway remains
+      visible in `flow` and wakes the lead again if a check after the fix still fails. An unchanged warning
+      causes no repeat wake while it remains active.
       Results: WARNING_SIGNS, RUN_ENDED, CHECK_IN, BUILD_FINISHED (every module is finished), WAITING_FOR_USER
       (nothing is running and every open work package is Blocked on the user or waits on one that is) and
       SUPERVISOR_FAILED (it couldn't read the records three times running; its log is named). A wake is a nudge: it
@@ -18775,6 +21281,7 @@ supervise --worktree PATH [--status | --stop | --test-wake]
       <git common dir>/orchestrate/{SUPERVISOR_LOCK}), which any command that names a worktree starts when none is
       running, so a reboot, a crash or a closed session mends itself at the next command any agent runs. It reads
       the records as `watch` describes and does two things.
+      It resumes runs stopped for an upgrade, including reviews they left Ready for Review.
       It keeps the builders busy where the next step is routine: while the settings' Builders line has a count and
       a slot is free, it starts `run --module M` from the main checkout for each module whose next work package can
       start or is Ready for Review, when the module's latest result left nothing for the lead (no result, WAITING,
@@ -18847,7 +21354,9 @@ flow --worktree PATH [--since HOURS]
       The overview of delivery, as JSON, which a wake points to. Movement and results cover the window since the
       wake before the latest one, and any work since, or the last 24 hours when there has been no wake. The flow figures use the last 24 hours. --since sets both
       windows in hours. See what moved, what is waiting and how to act, delivery and review rates, and time
-      spent on merges, checks, locks and jobs. The machine section shows load, core count, memory pressure,
+      spent on merges, checks, locks and jobs. Open asks, held work and current approvals at the design-review
+      round limit have their own fields. Merge pressure shows builders waiting to merge and recent merge times.
+      The disk reading includes hours left when free space is falling. The machine section shows load, core count, memory pressure,
       and the top CPU users, including how much CPU is in this project's run trees. Code run by the Codex
       desktop server appears under Codex. Readings the system can't supply are left out.
       Check times compare the latest completed attempt with the median of up to ten earlier passing attempts.
@@ -18859,28 +21368,36 @@ flow --worktree PATH [--since HOURS]
       the working number, the limit, ready work waiting, builders waiting for a slot); planners; disk; failing
       main-branch checks; the machine; the flow figures; and the Codex quota where Codex builds. `details` names the
       command to run for more on each part. --since takes a positive, finite number of hours.
+      `host_pins` lists the recorded reasons for explicit planner and builder host choices in this period.
+      `model_usage` counts the repository's turns and tokens by host and model over the same period.
+      `quota_warnings` names the binding window and its expected depletion time or reset. The supervisor wakes
+      for a new quota warning and again when that window is exhausted.
 """,
     "cleanup": f"""\
-cleanup --worktree PATH [--kind KIND]... [--older-than DAYS] [--yes] [--json]
+cleanup --worktree PATH [--kind KIND]... [--older-than DAYS] [--apply | --yes] [--json]
       Lists what orchestrate keeps on this computer outside git, by kind and size, and removes it with --yes. All
       of it is under the git common dir, shared by every worktree: the working folder (builders' proof, reviews
       and captures, handoffs, the graded examples), the script's clean checkouts, logs, and the usage and result
-      ledgers. Without --yes it prints WOULD_REMOVE, removes nothing, and its `next` (decides: human) asks the user;
-      run it with --yes only on their yes, because nothing removed comes back. Then REMOVED, or NOTHING.
+      ledgers. Without --apply or --yes it previews the cleanup (WOULD_REMOVE). --apply removes disposable checkouts
+      without consent and defaults to the checkouts kind. --yes removes the rest after the user agrees. REMOVED when removal was attempted, or NOTHING
+      when no files were eligible. The supervisor applies Done evidence retention only with exact standing consent.
       With no --kind it covers evidence, checkouts, logs and ledgers. `graded` is only cleared when named, because
       the graded examples teach later reviewers how strict the user is. It never touches a module whose run lock
       is held, a work package that isn't Done, the plans, or the delivery history, which keeps every merged review, so
       removing a Done work package's evidence loses captures and handoffs, not verdicts. --older-than keeps anything
       changed more recently. The last line is the JSON result; --json prints every path with its size.
-      Apart from this, the script removes its own checkouts that nobody has used for {limit_text(TREE_IDLE_S)}, or for
+      Disposable verify and main-check checkouts are removed when work ends. The script also prunes unused copies
+      that nobody used for {limit_text(TREE_IDLE_S)}, or for
       {limit_text(TREE_IDLE_LOW_DISK_S)} when the disk has less than {LOW_DISK_BYTES // 1024 ** 3} GB free.
 """,
     "background": """\
-background [--worktree PATH] [--log FILE] -- COMMAND...
+background [--worktree PATH] [--log FILE] [--timeout SECONDS] -- COMMAND...
       Starts COMMAND as a job that outlives the agent's tool call, logged under <git dir>/orchestrate/jobs/, and
       prints {job, pid, log} at once. Use it for anything longer than a few minutes (a merge, a long test run, a
       capture), then `wait` for it, because a host stops a tool call that runs too long. A run waits for a `merge`
-      its builder left running in the background before it checks the work package.
+      its builder left running in the background before it checks the work package. --timeout is optional.
+      A job owned by a run stops when the run ends or pauses. During a quiet window a new job returns exit 75.
+      Use `lock quiet` in the foreground for a capture that needs a quiet window.
 """,
     "jobs": """\
 jobs [--worktree PATH] [--json]
@@ -18962,7 +21479,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="start a new session even if one exists. Without it the script starts one anyway when the "
                           f"old session is over {NEW_SESSION_AT:.0%}% full, another version of the script started it, or resuming it "
                           "failed, and says why in fresh_because")
-    run.add_argument("--message", action=Joined, help="the builder's first prompt, e.g. pointing it at a review; "
+    run.add_argument("--message", action=Joined, help="a message for the next builder turn, e.g. pointing it at a review; "
                      "give it more than once to add your own words to a printed command")
     run.add_argument("--human-rule", dest="human_rule", action="append",
                      help="a restriction the user gave in conversation; stored "
@@ -18977,6 +21494,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--budget-hours", dest="no_progress_hours", type=float, default=4.0, help=argparse.SUPPRESS)
     run.add_argument("--no-design-review", action="store_true", help="return DESIGN_NOT_APPROVED instead of running the "
                      "owed design review first")
+    run.add_argument("--quiet", action="store_true", help="reopen a saved needs_quiet block and tell the builder to "
+                     "measure under lock quiet")
+    run.add_argument("--quiet-max", help=argparse.SUPPRESS)
     run.add_argument("--checks-only", action="store_true", help="start no agent: run the script's checks on the "
                      "work package's merged work and set it Ready for Review if they pass (READY_FOR_REVIEW), or say why "
                      "not (CHECKS_FAILED). For a builder in a chat with no lead, after it merges")
@@ -18987,6 +21507,7 @@ def build_parser() -> argparse.ArgumentParser:
                      "does. Without it, run carries on through the routine steps (the review, the builder again after "
                      "a failed review, the module's next work package) until one needs the lead")
     host_args(run)
+    run.add_argument("--why", help="reason for choosing --host when the Agents table can route, recorded in flow")
     run.set_defaults(func=cmd_run)
     review = sub.add_parser("review", help="review a work package that is Ready for Review, or a module's design")
     for flag in ("--module", "--worktree"):
@@ -18994,6 +21515,9 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--work-package", help="the id to review, or design for a design review")
     review.add_argument("--kind", choices=("work-package", "design"),
                         help="the kind of review (inferred from --work-package when omitted)")
+    review.add_argument("--design", dest="kind", action="store_const", const="design", help="same as --kind design")
+    review.add_argument("--brief", action=Joined, help="criteria for judging the design's fitness")
+    review.add_argument("--one-step", action="store_true", help="return the review result without starting a revision")
     review.add_argument("--commit", default=None,
                         help="the commit to review (default: the one the work package's Ready for Review record names)")
     host_args(review)
@@ -19018,6 +21542,7 @@ def build_parser() -> argparse.ArgumentParser:
                       "carries on into the design review of each module it left owed one, and a planner revision each time a "
                       "design review asks for changes")
     host_args(plan)
+    plan.add_argument("--why", help="reason for choosing --host when the Agents table can route, recorded in flow")
     plan.set_defaults(func=cmd_plan)
     watch = sub.add_parser("watch", help="wait in the background, and end to wake the lead at its check-in or at a "
                                          "warning sign, with a summary of the build")
@@ -19071,6 +21596,8 @@ def build_parser() -> argparse.ArgumentParser:
     nxt = sub.add_parser("next", help="say what to do after a failed review, and print the command")
     for flag in ("--module", "--worktree", "--work-package"):
         nxt.add_argument(flag, required=True)
+    nxt.add_argument("--within-design", choices=("split", "trim"),
+                     help="the lead confirmed this change unblocks the work within the approved design")
     nxt.set_defaults(func=cmd_next)
     unblock = sub.add_parser("unblock", help="put a blocked work package back in the queue")
     for flag in ("--module", "--worktree"):
@@ -19099,9 +21626,18 @@ def build_parser() -> argparse.ArgumentParser:
     thread_p.set_defaults(func=cmd_thread)
     human = sub.add_parser("human", aliases=["owner"],  # `owner`: its name before 2.2
                            help="record a decision the user gave the lead in chat")
-    human.add_argument("action", choices=["accept", "rereview", "reopen", "scope", "release", "feedback"])
-    for flag in ("--module", "--work-package", "--worktree"):
-        human.add_argument(flag, required=True)
+    human.add_argument("action", choices=["accept", "rereview", "reopen", "scope", "release", "feedback",
+                                          "ask", "answer", "dismiss", "hold", "unhold", "consent", "withdraw"])
+    human.add_argument("--worktree", required=True)
+    human.add_argument("--module")
+    human.add_argument("--work-package")
+    human.add_argument("--id", help="a stable name for an ask, hold or consent")
+    human.add_argument("--option", action="append", help="ask: an option to offer the user (repeatable)")
+    human.add_argument("--recommendation", help="ask: the lead's recommendation")
+    human.add_argument("--meanwhile", help="ask: what the lead does while waiting")
+    human.add_argument("--design-approval", action="store_true", help="ask: hold the module for the user's design approval")
+    human.add_argument("--kind", help="consent: the action covered, such as cleanup")
+    human.add_argument("--scope", help="consent: the exact scope, such as done-captures")
     human.add_argument("--text", dest="text",
                        help="the user's words for this decision, as they gave them (for feedback, --said)")
     human.add_argument("--reason", dest="text", help=argparse.SUPPRESS)  # its name before --text
@@ -19109,6 +21645,10 @@ def build_parser() -> argparse.ArgumentParser:
     human.add_argument("--asked", help="feedback: the question the lead asked the user")
     human.add_argument("--item", action="append", help="feedback: an item the user's words cover (repeatable)")
     human.set_defaults(func=cmd_human)
+    defect = sub.add_parser("defect", help="record a fault in the orchestration script")
+    defect.add_argument("text", help="what happened, with enough detail to find the run or command")
+    defect.add_argument("--worktree", default=".")
+    defect.set_defaults(func=cmd_defect)
     builders = sub.add_parser("builders", help="show or set how many builders may run at once")
     builders.add_argument("--worktree", default=".")
     builders.add_argument("--set", type=int, metavar="N", help="the lead's working number of builders")
@@ -19215,21 +21755,24 @@ def build_parser() -> argparse.ArgumentParser:
     clean = sub.add_parser("cleanup", help="list what orchestrate keeps on this computer, by kind and size, and "
                                            "remove it with --yes")
     clean.add_argument("--worktree", default=".")
+    remove = clean.add_mutually_exclusive_group()
+    remove.add_argument("--apply", action="store_true", help="remove disposable checkouts without evidence consent")
     clean.add_argument("--kind", action="append", choices=sorted(CLEANUP_KINDS),
                        help="what to clear, repeatable (default: " + ", ".join(CLEANUP_DEFAULT) + "): " +
                        "; ".join(f"{k}: {v}" for k, v in CLEANUP_KINDS.items()))
     clean.add_argument("--older-than", type=float, metavar="DAYS", help="only what last changed more than this many "
                                                                          "days ago")
-    clean.add_argument("--yes", action="store_true", help="remove it; without this, nothing is removed")
+    remove.add_argument("--yes", action="store_true", help="remove the listed files with the user’s consent")
     clean.add_argument("--json", action="store_true", help="the full list, every path with its size, as JSON")
     clean.set_defaults(func=cmd_cleanup)
     runs = sub.add_parser("runs", aliases=["loops"], help="list every run, review and plan running on this machine")  # `loops` before 2.1.0
-    runs.add_argument("--repo", help="only runs in the repository holding this path")
+    runs.add_argument("--worktree", "--repo", dest="repo", help="only runs in the repository holding this path")
     runs.add_argument("--json", action="store_true", help="one JSON object, for a lead")
     runs.set_defaults(func=cmd_loops)
     lock = sub.add_parser("lock", help="run a command under a lock shared by every worktree of the repository; "
                                        "NAME.alone takes a shared resource for this command alone")
     lock.add_argument("--worktree")
+    lock.add_argument("--wait", metavar="DURATION")
     lock.add_argument("name")
     lock.add_argument("command_args", nargs=argparse.REMAINDER)
     lock.set_defaults(func=cmd_lock)
@@ -19241,6 +21784,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                    "directory; `wait` waits for it")
     background.add_argument("--worktree", help="the worktree the job belongs to and runs in (default: here)")
     background.add_argument("--log", help="where its output goes (default: a file under <git dir>/orchestrate/jobs)")
+    background.add_argument("--timeout", type=float, help="stop the job after this many seconds")
     background.add_argument("command_args", nargs=argparse.REMAINDER,
                             help="-- COMMAND... (one argument runs in the shell)")
     background.set_defaults(func=cmd_background)
@@ -19278,6 +21822,9 @@ def main() -> None:
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
+        if args.func is cmd_human and args.action in ("accept", "rereview", "reopen", "scope", "release", "feedback"):
+            if not args.module or not args.work_package:
+                parser.error(f"human {args.action} needs --module and --work-package")
         if args.func is cmd_review:
             if args.kind == "design" and args.work_package is None:
                 args.work_package = "design"
@@ -19285,6 +21832,8 @@ def main() -> None:
                 parser.error("review needs --work-package ID or --kind design")
             if args.kind and args.kind != ("design" if args.work_package == "design" else "work-package"):
                 parser.error("--kind and --work-package select different kinds of review")
+            if args.brief and args.work_package != "design":
+                parser.error("--brief is for a design review")
     except UsageError as e:
         command = argv_target(argv)["command"]
         sub = parser._subparsers._group_actions[0].choices.get(command)
@@ -19303,13 +21852,28 @@ def main() -> None:
     worktree = getattr(args, "worktree", None)
     if worktree and args.func is not cmd_quota:
         QUOTA_WORKTREE[:] = [Path(worktree).resolve()]
-    if worktree and getattr(args, "command", None) and args.func is not cmd_serve:
+    if worktree and getattr(args, "command", None) and args.func not in (cmd_serve, cmd_loops) and \
+            (args.func is not cmd_run or (Path(worktree).is_dir() and
+             git(Path(worktree), "rev-parse", "--show-toplevel").returncode == 0)):
         supervise_hook(args.command, Path(worktree).resolve(), steer=steers_work(args))
-    if not STEPS_PARENT:
-        mark_running(argv, worktree)
     try:
-        if args.func in (cmd_run, cmd_plan) and not args.one_step and not STEPS_PARENT and \
-                not getattr(args, "checks_only", False):
+        if args.func is cmd_run and (args.host or args.review_host) and not args.why and Path(worktree).is_dir() and \
+                git(Path(worktree), "rev-parse", "--show-toplevel").returncode == 0 and saved_legacy_run(Path(worktree), argv):
+            try:
+                prof = profile(Path(worktree), flat_ok=True, old_ok=True, read_tip=True)
+            except (OSError, SystemExit):
+                pass
+            else:
+                argv = legacy_run_words(argv, prof)
+                args = parser.parse_args(argv)
+        if args.func is cmd_run and args.message and Path(worktree).is_dir() and \
+                git(Path(worktree), "rev-parse", "--show-toplevel").returncode == 0:
+            forward_run_message(args, Path(worktree).resolve(), args.module)
+        if not STEPS_PARENT:
+            mark_running(argv, worktree)
+        chained = args.func in (cmd_run, cmd_plan)
+        if chained and not args.one_step and not STEPS_PARENT and not (
+                getattr(args, "checks_only", False) or getattr(args, "quiet", False)):
             run_steps(args, argv)
         else:
             args.func(args)
@@ -19362,4 +21926,7 @@ def stop_on_write(args: argparse.Namespace, e: WriteBlocked) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["_background-job"]:
+        background_job(*sys.argv[3:])
+    else:
+        main()

@@ -13,11 +13,9 @@ Where each host's reading comes from, the cheapest way each allows:
 
   codex        the bundled app-server's `account/rateLimits/read`, which returns the windows and the banked resets
                (`rateLimitResetCredits`) in one call and spends nothing. The caller passes in the call (`rpc`).
-  claude       `claude -p /usage`, which runs no model and spends nothing, read from its text; and the
-               `rate_limit_event` each `claude -p` turn prints, which the relay passes in as it sees them. Claude's
-               banked resets come from that text when it shows them, else from the user (`bank`), because the only
-               machine-readable source is a private endpoint that needs the sign-in token, which this module never
-               reads.
+  claude       the CLI's `get_usage` control request, with a fallback to older `claude -p /usage` output,
+               and the `rate_limit_event` each turn prints. Banked resets come from the older text output or
+               from the user (`bank`). None of these reads starts a model turn.
   antigravity  `agy -p /usage --output-format json`, which runs no model; its shape is undocumented, so it is read
                defensively: any object with a remaining or used fraction and a reset time is a window.
 
@@ -125,19 +123,44 @@ def _write_json(name: str, data: dict) -> None:
 
 
 def readings(host: str | None = None, since: float = 0.0) -> list[dict]:
-    return [r for r in _lines(READINGS) if (host is None or r.get("host") == host) and (r.get("read_at") or 0) >= since]
+    rows = [r for r in _lines(READINGS) if (host is None or r.get("host") == host) and (r.get("read_at") or 0) >= since]
+    for row in rows:
+        if row.get("host") != "claude":
+            continue
+        windows = row.get("windows") or []
+        legacy = [w for w in windows if w.get("name") in ("seven_day:overage_included", "seven_day_overage_included")]
+        if legacy:
+            fable = [w for w in windows if w.get("name") == "seven_day:fable"]
+            # Older event rows had no per-window timestamp. The event's meter is newer than the carried /usage.
+            scoped = legacy + fable if row.get("source") == "rate_limit_event" else fable + legacy
+            newest = max(scoped, key=lambda w: w.get("observed_at") or row["read_at"])
+            row["windows"] = [w for w in windows if w not in scoped] + [
+                {**newest, "name": "seven_day:fable", "model": "fable", "label": "weekly (Fable)"}]
+    return rows
 
 
 def latest(host: str, max_age_s: float | None = None, now: float | None = None) -> dict | None:
     """The newest stored reading of `host`, or None; with `max_age_s`, only one at most that old."""
     now = now or time.time()
-    found = [r for r in readings(host) if r.get("windows") or r.get("banked")]
+    found = [r for r in readings(host) if r.get("windows") or r.get("banked") or r.get("blocked")]
     if not found:
         return None
     best = max(found, key=lambda r: r.get("read_at") or 0)
     if max_age_s is not None and now - (best.get("read_at") or 0) > max_age_s:
         return None
     return best
+
+
+def is_fresh(reading: dict | None, now: float | None = None) -> bool:
+    now = now or time.time()
+    if not reading:
+        return False
+    stamp = reading.get("read_at") or 0
+    if reading.get("source") == "rate_limit_event":
+        # The newest turn updates its own windows, not the age of the account's model and banked-reset reading.
+        stamp = reading.get("usage_read_at") or 0
+    return now - stamp < FRESH_S and not any(
+        w.get("resets_at") and stamp < w["resets_at"] <= now for w in reading.get("windows") or [])
 
 
 def resets(host: str | None = None, since: float = 0.0) -> list[dict]:
@@ -215,21 +238,30 @@ def codex_reading(result: dict, now: float | None = None) -> dict:
     now = now or time.time()
     limits = (result or {}).get("rateLimits") or {}
     windows = []
-    for key in ("primary", "secondary"):
-        w = limits.get(key)
-        if not isinstance(w, dict) or w.get("usedPercent") is None:
-            continue
-        minutes = w.get("windowDurationMins") or 0
-        name = WINDOW_NAMES.get(minutes, f"{minutes}m")
-        windows.append({"name": name, "label": LABELS.get(name, name), "used_pct": float(w["usedPercent"]),
-                        "resets_at": _epoch(w.get("resetsAt"))})
+    by_id = (result or {}).get("rateLimitsByLimitId") or {}
+    default_id = limits.get("limitId") or "codex"
+    for limit_id, bucket in {**by_id, default_id: limits or by_id.get(default_id) or {}}.items():
+        for key in ("primary", "secondary"):
+            w = bucket.get(key)
+            if not isinstance(w, dict) or w.get("usedPercent") is None:
+                continue
+            minutes = w.get("windowDurationMins") or 0
+            name = WINDOW_NAMES.get(minutes, f"{minutes}m")
+            label = LABELS.get(name, name)
+            scope = {}
+            if limit_id != default_id:
+                model = (bucket.get("limitName") or limit_id).lower()
+                name, label = f"{name}:{limit_id}", f"{label} ({model})"
+                scope = {"model": model}
+            windows.append({"name": name, "label": label, "used_pct": float(w["usedPercent"]),
+                            "resets_at": _epoch(w.get("resetsAt")), **scope})
     banked = []
     credits = ((result or {}).get("rateLimitResetCredits") or {}).get("credits") or []
     for c in credits:
         if not isinstance(c, dict):
             continue
         banked.append({"id": c.get("id"), "kind": "full", "title": c.get("title") or "Full reset",
-                       "covers": [w["name"] for w in windows] or ["seven_day"],
+                       "covers": [w["name"] for w in windows if not w.get("model")] or ["seven_day"],
                        "granted_at": _epoch(c.get("grantedAt")), "expires_at": _epoch(c.get("expiresAt")),
                        "status": c.get("status") or "available",
                        "redeem_where": "Codex: /usage, then Redeem reset; or the app's Settings > Usage & billing"})
@@ -332,25 +364,75 @@ def claude_usage_reading(text: str, now: float | None = None) -> dict:
                            "title": line.strip()[:120], "expires_at": expires, "status": "available",
                            "covers": ["seven_day", "five_hour"],
                            "redeem_where": "Claude: /limit-reset in Claude Code, or claude.ai Settings > Usage"})
-    return {"host": "claude", "read_at": now, "source": "/usage", "windows": windows, "banked": banked}
+    return {"host": "claude", "read_at": now, "source": "/usage", "usage_read_at": now, "windows": windows, "banked": banked}
+
+
+def claude_control_reading(reply: dict, now: float) -> dict:
+    """Claude Code's get_usage reply. The limits rows include model-scoped windows on accounts that have them."""
+    limits = reply.get("rate_limits") or {}
+    windows = {}
+
+    def add(name, used, reset, model=None):
+        if not isinstance(used, (int, float)):
+            return
+        label = LABELS[name]
+        if model:
+            name, label = f"{name}:{model.lower()}", f"{label} ({model})"
+        windows[name] = {"name": name, "label": label, "used_pct": used, "resets_at": _epoch(reset),
+                         **({"model": model.lower()} if model else {})}
+
+    for name in ("five_hour", "seven_day"):
+        if meter := limits.get(name):
+            add(name, meter.get("utilization"), meter.get("resets_at"))
+    for family in ("opus", "sonnet"):
+        if meter := limits.get(f"seven_day_{family}"):
+            add("seven_day", meter.get("utilization"), meter.get("resets_at"), family.title())
+    for meter in limits.get("model_scoped") or []:
+        if model := meter.get("display_name"):
+            add("seven_day", meter.get("utilization"), meter.get("resets_at"), model)
+    for meter in limits.get("limits") or []:
+        kind = meter.get("kind")
+        model = ((meter.get("scope") or {}).get("model") or {})
+        name = "five_hour" if kind == "session" else "seven_day"
+        if model and (label := model.get("display_name") or model.get("id")):
+            add(name, meter.get("percent"), meter.get("resets_at"), label)
+        elif kind in ("session", "weekly_all") and not meter.get("scope"):
+            add(name, meter.get("percent"), meter.get("resets_at"))
+    return {"host": "claude", "read_at": now, "usage_read_at": now, "source": "get_usage",
+            "windows": list(windows.values()), "banked": []}
 
 
 def claude_event_windows(event: dict) -> list[dict]:
     """The windows a `rate_limit_event` from `claude -p` carries: `unifiedWindows` with each window's utilization
     (0 to 1) and reset time."""
     info = (event or {}).get("rate_limit_info") or {}
-    out = []
-    for key, w in (info.get("unifiedWindows") or {}).items():
-        if not isinstance(w, dict) or w.get("utilization") is None:
-            continue
-        name = {"five_hour": "five_hour", "seven_day": "seven_day"}.get(key, key)
-        out.append({"name": name, "label": LABELS.get(name, name), "used_pct": round(float(w["utilization"]) * 100, 1),
-                    "resets_at": _epoch(w.get("resetsAt"))})
-    if not out and info.get("utilization") is not None and info.get("rateLimitType"):
-        name = info["rateLimitType"]
-        out.append({"name": name, "label": LABELS.get(name, name), "used_pct": round(float(info["utilization"]) * 100, 1),
-                    "resets_at": _epoch(info.get("resetsAt"))})
-    return out
+    windows = {}
+
+    def add(key, meter):
+        used = meter.get("utilization")
+        if used is None:
+            return
+        if key == "seven_day_overage_included":
+            key = "seven_day:fable"  # Claude Code displays this included allowance as the Fable limit.
+        window, _, model = key.partition(":")
+        if not model:
+            for prefix in ("five_hour_", "seven_day_"):
+                if key.startswith(prefix):
+                    window, model = prefix[:-1], key[len(prefix):]
+                    break
+        if window not in ("five_hour", "seven_day"):
+            return
+        name = f"{window}:{model}" if model else window
+        label = f"{LABELS[window]} ({model.title()})" if model else LABELS[window]
+        windows[name] = {"name": name, "label": label, "used_pct": round(float(used) * 100, 1),
+                         "resets_at": _epoch(meter.get("resetsAt")), **({"model": model} if model else {})}
+
+    for key, meter in (info.get("unifiedWindows") or {}).items():
+        if isinstance(meter, dict):
+            add(key, meter)
+    if not windows and info.get("rateLimitType"):
+        add(info["rateLimitType"], info)
+    return list(windows.values())
 
 
 def note_claude_event(event: dict, now: float | None = None) -> dict | None:
@@ -359,19 +441,41 @@ def note_claude_event(event: dict, now: float | None = None) -> dict | None:
     windows = claude_event_windows(event)
     if not windows:
         return None
+    now = now or time.time()
+    for w in windows:
+        w["observed_at"] = now
     base = latest("claude") or {"host": "claude", "windows": [], "banked": []}
     names = {w["name"] for w in windows}
-    reading = {**base, "read_at": now or time.time(), "source": "rate_limit_event",
-               "windows": windows + [w for w in base.get("windows") or [] if w.get("name") not in names]}
+    reading = {**base, "read_at": now, "source": "rate_limit_event",
+               "windows": windows + [{"observed_at": base.get("read_at"), **w}
+                                      for w in base.get("windows") or [] if w.get("name") not in names]}
     return record(reading)
 
 
 def read_claude(claude: str, env: dict | None = None, timeout_s: float = 60.0, now: float | None = None) -> dict:
-    """Runs `claude -p /usage`, which prints the plan's windows without running a model."""
+    """Reads plan windows through the CLI control protocol, or older headless /usage output."""
+    from . import claude as cli
+
     now = now or time.time()
+    started = time.monotonic()
     try:
-        done = subprocess.run([claude, "-p", "/usage"], capture_output=True, text=True, timeout=timeout_s, env=env,
-                              stdin=subprocess.DEVNULL)
+        reply = cli.control(claude, "get_usage", env, min(timeout_s, 20), skip_behaviors=True)
+    except (OSError, subprocess.SubprocessError):
+        reply = None
+    if reply is not None:
+        reading = claude_control_reading(reply, now)
+        if reading["windows"]:
+            # The control reply has no list of banked resets. Retain the last list and the user's own records.
+            by_id = {b["id"]: b for b in (latest("claude") or {}).get("banked") or []}
+            by_id.update({b["id"]: b for b in told("claude")})
+            reading["banked"] = list(by_id.values())
+        else:
+            reading["error"] = "Claude Code returned no subscription quota windows"
+        return reading
+    try:
+        done = subprocess.run([claude, "-p", "/usage"], capture_output=True, text=True,
+                              timeout=max(0.1, timeout_s - (time.monotonic() - started)),
+                              env=env if env is not None else cli.clean_env(), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"host": "claude", "read_at": now, "source": "/usage", "error": str(e)[:200], "windows": [], "banked": []}
     reading = claude_usage_reading(done.stdout, now)
@@ -565,15 +669,17 @@ def burn_rate(host: str, window: str, resets_at: float | None, now: float | None
     """The percent of `window` used per hour over the last `hours`, from stored readings within the same window (the
     same reset time). None when the readings span less than half an hour."""
     now = now or time.time()
-    points = []
+    points = {}
     for r in readings(host, since=now - hours * 3600):
         for w in r.get("windows") or []:
             if w.get("name") == window and w.get("used_pct") is not None and \
-                    (resets_at is None or w.get("resets_at") is None or abs(w["resets_at"] - resets_at) < 3600):
-                points.append((r["read_at"], w["used_pct"]))
+                    (resets_at is None or w.get("resets_at") and abs(w["resets_at"] - resets_at) < 3600):
+                stamp = w.get("observed_at") or r["read_at"]
+                if now - hours * 3600 <= stamp <= now:
+                    points[stamp] = w["used_pct"]
     if len(points) < 2:
         return None
-    points.sort()
+    points = sorted(points.items())
     span_h = (points[-1][0] - points[0][0]) / 3600
     if span_h < 0.5:
         return None
@@ -587,7 +693,17 @@ def window_view(host: str, w: dict, now: float, rate: float | None = None) -> di
     left = max(0.0, 100.0 - (w.get("used_pct") or 0))
     hours = max(0.0, ((w.get("resets_at") or now) - now) / 3600)
     at_reset = None if rate is None else max(0.0, left - rate * hours)
+    reset = w.get("resets_at")
+    expired = bool(reset and reset <= now)
+    runs_out = now + left / rate * 3600 if rate else None
+    status = None
+    if not expired and not w.get("disabled") and w.get("used_pct") is not None:
+        if left <= 0:
+            status = "exhausted"
+        elif reset and runs_out is not None and runs_out < reset:
+            status = "running_short"
     return {**w, "left_pct": round(left, 1), "hours_to_reset": round(hours, 1),
+            "expired": expired, "warning": status, "runs_out_at": runs_out if status == "running_short" else None,
             "pct_per_hour": None if rate is None else round(rate, 2),
             "left_at_reset_pct": None if at_reset is None else round(at_reset, 1),
             "runs_out_in_h": None if not rate else round(left / rate, 1)}
@@ -600,7 +716,7 @@ def binding_windows(reading: dict, model: str | None = None) -> list[dict]:
         if w.get("disabled"):
             continue
         tied = w.get("model")
-        if tied and (not model or tied not in model.lower()):
+        if tied and (not model or model_slug(tied) not in model_slug(model)):
             continue
         if w.get("models") is not None:
             # a window shared by a group of models binds only the models in that group
@@ -802,7 +918,11 @@ def loss_score(view: dict, model: str | None = None) -> tuple[float, str, bool]:
     """(the quota this host would otherwise lose, why, whether it is open for new work). What would be lost is what
     is projected to be left at the next reset of the window that binds tightest; a host with less than FLOOR_PCT left
     in any binding window is closed."""
-    windows = [w for w in binding_windows(view, model) if w.get("used_pct") is not None]
+    binding = binding_windows(view, model)
+    if view.get("blocked") and view.get("age_s", float("inf")) < 600 and not any(
+            w.get("expired") and w.get("left_pct", 100) < FLOOR_PCT for w in binding if not w.get("model")):
+        return 0.0, "account usage is blocked", False
+    windows = [w for w in binding if w.get("used_pct") is not None and not w.get("expired")]
     if not windows:
         return 0.0, "no quota reading", True
     tight = min(windows, key=lambda w: w.get("left_pct", 100))

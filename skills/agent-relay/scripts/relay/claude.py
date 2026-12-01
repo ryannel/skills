@@ -8,7 +8,7 @@
           commands are told it.
   open    `claude --desktop --resume <id>` once no turn is running (Claude Code 2.1.285 or later).
   status  `claude agents --json`, which lists every live session and whether it's busy.
-  quota   `claude -p /usage`, which runs no model, and the `rate_limit_event` each turn prints.
+  quota   the CLI's `get_usage` control request, older `claude -p /usage` output, and per-turn rate-limit events.
 """
 
 from __future__ import annotations
@@ -43,6 +43,23 @@ def clean_env(extra: dict | None = None) -> dict:
            if not (k.startswith("ANTHROPIC_") or k.startswith("CLAUDE"))
            or k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")}
     return {**env, **(extra or {})}
+
+
+def control(exe: str, subtype: str, env: dict | None = None, timeout_s: float = 20, **params) -> dict | None:
+    """Ask the local CLI for metadata without sending a user message or starting a model turn."""
+    requests = [("initialize", {})]
+    if subtype != "initialize":
+        requests.append((subtype, params))
+    payload = "".join(json.dumps({"type": "control_request", "request_id": name,
+                                  "request": {"subtype": name, **args}}) + "\n" for name, args in requests)
+    reply = subprocess.run([exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                            "--no-session-persistence", "--safe-mode"], input=payload, text=True, capture_output=True,
+                           env=env if env is not None else clean_env(), timeout=timeout_s, check=True)
+    for event in hosts.json_lines(reply.stdout):
+        response = event.get("response") or {}
+        if event.get("type") == "control_response" and response.get("request_id") == subtype:
+            return response.get("response") if response.get("subtype") == "success" else None
+    return None
 
 
 def session_settings(session: str) -> str:

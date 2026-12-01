@@ -25,7 +25,8 @@ agrees to in advance, so the script can send each work package to whichever host
 at its next reset, rather than leaving one plan's quota unspent while another's runs out. Run `models` for what each
 model is for and what it costs, and `quota` for where each host stands, then propose a table: a strong model for
 planners and design reviewers, where a mistake costs the most, and a cheaper one for builders and reviewers. Leave a
-host's column out when the user doesn't want work there. Save each cell they agree with `settings --set 'Agents
+host's column out when the user doesn't want work there, and mark a cell `backup` when they want that host kept in
+reserve, used only when no other cell can take the work. Save each cell they agree with `settings --set 'Agents
 <Role> <Host>' '<model> <effort>'`. If `quota` shows a banked reset, mention it now, with when it expires, because
 the plan for it can change how the build is set up.
 

@@ -22,8 +22,8 @@ update, so that is the one to write unless you are working in the repository tha
 ## Start from what the script sees
 
 Run `agent_loop.py models --worktree <project>` first. It prints the catalogue with its checked date, and each table
-cell that names a model the catalogue doesn't know, one retired or retiring within two weeks, or an effort the model
-doesn't take. Those cells are where to begin. `agent_loop.py quota --worktree <project>` shows each host's windows,
+cell that names a model the catalogue doesn't know, one retired or retiring within two weeks, one the host's
+installed program doesn't offer, or an effort the model doesn't take. Those cells are where to begin. `agent_loop.py quota --worktree <project>` shows each host's windows,
 plan and banked resets, which matter when a change would move work between hosts.
 
 ## Research from the vendors' pages

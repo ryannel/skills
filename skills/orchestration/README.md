@@ -193,13 +193,18 @@ The [glossary](GLOSSARY.md#statuses) lists every status with its stored name. A 
 step is lined up and needs nobody to step in, and Blocked when it can't move until someone does. A Blocked work package
 moves again when its block is cleared: your reply lifts Needs User Feedback, a run with you at the machine or the
 device connected lifts Needs Access and Needs Hardware, the lead supplies the fact for Needs Context, a planner adds
-what Needs Dependency was missing, and Too Many Failed Reviews waits for your decision.
+what Needs Dependency was missing, and Too Many Failed Reviews waits for your decision. A planner can also put a work package aside as Parked, with its reason, when the
+plan has moved on from it, and the queue skips it until a planner reopens it.
+
+The lead keeps a few records of its own beside the statuses: each question it puts to you, each consent you give for
+something that will come up again, such as clearing old files, and any ready work it holds back on purpose. They live
+outside the conversation, so they survive the lead's conversation being compacted, and `report` lists them.
 
 Each field of the done-when file has one owner at any time, and the script refuses a change from anyone else:
 
 | Who | What they change |
 |---|---|
-| Planner | The work packages, their items, how each is proved and the `closes` milestone mark. The script saves new items as the approved ones and clears the old proof. |
+| Planner | The work packages, their items, how each is proved, the `closes` milestone mark, and whether a work package is Parked. The script saves new items as the approved ones and clears the old proof. |
 | Builder | The work package's status from Not Started to In Progress, and each item's result and evidence. |
 | Reviewer | Each item's verdict, and the review's findings. |
 | The script | Every other status, the counts of failed reviews, the record file and the status page. |
@@ -266,8 +271,15 @@ much of: a simulator one run at a time, or a GPU three runs at once. A command t
 so one stuck run can't keep everyone waiting. A main-branch check is a check too slow to run before every merge. It
 runs on the main branch's tip after merges, one run covering everything merged since the last. It guards the main
 branch and gates no work package, because builders waiting for a slow check to cover their work left most of Thrum's
-work packages idle for an hour or more. A failure that holds is traced to the first commit that fails, and the lead
-starts a planner on a fix or reverts that commit. `lock --help` and `main-check --help` give the rest.
+work packages idle for an hour or more, and builders carry on while it is red. A failure that holds is traced to the
+first commit that fails. Only a failure traced to a commit and still failing on the tip suggests a fix; a checkout,
+disk or timeout problem, or a flake, is reported for what it is. The lead then starts a planner on the fix or reverts
+that commit. `lock --help` and `main-check --help` give the rest.
+
+Some measurements need the whole machine, such as a timing a busy CPU would spoil. The builder builds alongside
+everyone else, and runs just the measurement under `lock quiet`, which waits briefly for other work to reach a pause,
+holds every other agent, check and new job while the measurement runs, and lets them carry on as soon as it ends. If
+work waits on a quiet window for about 15 minutes, the lead is woken with the holder named.
 
 ## Changing the settings
 
@@ -492,9 +504,13 @@ orchestrate and works on its own too. Quota readings, banked resets and the mode
 The `## Agents` table in the project settings names, for each kind of agent, the model and effort to run on each
 host. The lead agrees it with you before the first build, from what `models` says each model is for. When a run
 names no host, the script picks one from the row: of the hosts that are installed, have at least 5% left in every
-usage window and are under their builder cap, the one with most quota that would otherwise go unused at its next
-reset. A work package stays on its host while that host has quota, so its session can be resumed, and moves to
-another host in the row when it runs out. `--host` always wins.
+usage window, haven't failed to start an agent in the last few minutes and are under their builder cap, the one with
+most quota that would otherwise go unused at its next reset. A cell marked `backup` is used only when no other cell
+in the row can take the work, for a host you want kept in reserve. A work package stays on its host while that host
+has quota, so its session can be resumed, and moves to another host in the row when it runs out. The lead can name a
+host with `--host`, giving its reason with `--why` so `flow` shows it, and even then the work moves when that host
+can't take it. `quota` forecasts, at the recent pace, when each window will run out, and the lead is woken before it
+does.
 
 Codex and Claude can grant banked resets, which put a usage window back to empty when redeemed, and expire. The
 script reads Codex's from its app server; tell the lead about a Claude one and it records it with `quota --bank`.

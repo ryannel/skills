@@ -107,8 +107,9 @@ class ReplannedWhileBuilding(Repo):
             return original(worktree)
         with mock.patch.object(agent_loop, "wait_for_merges", during_turn):
             result = self.run_loop()
-        self.assertEqual(result["result"], "INVALID", result)
-        self.assertIn("a planner changed WP1's definitions", result["problems"][0])
+        self.assertEqual(result["result"], "WAITING", result)
+        self.assertTrue(result["continue_run"])
+        self.assertIn("authorised items for WATER WP1 changed", result["reason"])
         self.assertIn(" run ", command(result))
         self.assertEqual(len(self.calls()), 1)
 

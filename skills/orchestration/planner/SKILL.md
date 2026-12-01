@@ -65,6 +65,11 @@ at the edge of the range, once several work packages rest on it, so changing it 
 one placed to choose it, because you see the whole range the vision and scope document asks for and the other
 modules, while a builder sees one work package.
 
+An interface people will write against, such as an SDK, an API or a language, is a costly choice of the same kind,
+and one a design review can't fully judge, because a design can be consistent and still be awkward to use. Plan an
+early work package that writes a few real programs against it, the kind end users will write, so that what it
+finds comes back to a planner before the work packages that build on the interface.
+
 A detail is anything that could change without changing what the user gets, such as a file name, a data layout or
 the order of the steps. Leave details to the builder, who sees the code and will choose better, and who would copy
 a detail written in the plan even where a better one was in view.
@@ -120,6 +125,10 @@ A few things hold for every item:
   cases or inputs, or a bound with its number, drawn from the vision and scope document and the design. An open claim, such as "the
   suite fails when any behaviour is broken" or "handles every input", has no end, because each reviewer can find one
   more case it misses, and the work package never passes.
+- Make each item one that work can meet where it will be measured: a view that can contain what it asks to see, a
+  budget the rest of the work leaves room for, a measurement the machine can give while other builders share it,
+  and a judge who can perceive what is judged. An item nothing can pass goes round the review loop until a planner
+  rewrites it.
 - Say what will be observed, not how to arrange it, because the builder will learn things the plan didn't know.
 - Add an item only when the user's words or the design need it, because reviewers fail the build on every one.
 - An item can rely only on what exists when its work package ends: this module's work, and what its `depends_on`

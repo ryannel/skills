@@ -39,7 +39,8 @@ atexit.register(shutil.rmtree, PROCESS, True)
 CASE = PROCESS / "case"  # the one repository folder each test in this process uses
 SAVED = PROCESS / "saved"  # copies of it: the base repository, and the long histories some tests start from
 
-(PROCESS / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@t\n")
+# Fixtures are copied immediately after push. Git's background maintenance can modify the copy's source.
+(PROCESS / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@t\n[maintenance]\n\tauto = false\n")
 os.environ.update(
     CODEX_HOME=str(PROCESS / "codex-home"), CLAUDE_CONFIG_DIR=str(PROCESS / "claude-home"),
     XDG_STATE_HOME=str(PROCESS / "state"), XDG_CACHE_HOME=str(PROCESS / "cache"),
@@ -88,7 +89,7 @@ SETTINGS = {module: {name: value for name, value in vars(module).items()
                      and not isinstance(value, type(os))}
             for module in (agent_loop, agent_loop.codex_quota)}
 STATE = {name: getattr(agent_loop, name) for name in (
-    "RUN_HERE", "LIVE", "_LIVE_LOCK", "_RUN_LOCKS", "CONTEXT", "HOSTS_USED", "_COMMON", "QUOTA_WORKTREE",
+    "RUN_HERE", "LIVE", "_LIVE_LOCK", "_RUN_LOCKS", "CONTEXT", "HOSTS_USED", "_COMMON", "QUOTA_WORKTREE", "LAST_PROFILE",
     "TURN_USAGE", "TURN_SIZE", "TURN_STOP", "WARNINGS", "EMIT_EXTRA", "LAUNCH_HOSTS", "_VERSIONS", "SESSION_PATH",
     "_HELP", "STEPS_RUN", "STEP_LINES", "EVIDENCE_HERE")}
 assert not any(STATE.values()), "the script's per-process state starts empty"
@@ -178,7 +179,7 @@ def proved(m):
 # is set by FAKE_ variables: FAKE_PASS passes every item of the first open work package and merges it, FAKE_REVIEW picks
 # a reviewer's verdict, FAKE_PLAN a planner's, and so on below.
 FAKE_HOST = """#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 from pathlib import Path
 if "--help" in sys.argv:
     print("usage: codex exec [--json]")
@@ -286,6 +287,18 @@ elif role == "review":
     if mode == "design":
         (ev / "design-review.md").write_text("design is fine")
         reply = "DESIGN OK"
+    elif mode == "design_cross":
+        prompt = sys.argv[sys.argv.index("-p") + 1] if "-p" in sys.argv else sys.argv[-1]
+        review_path = re.search(r"Write the review at (.+?)\\. Say", prompt).group(1)
+        destination = cwd / review_path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not any(json.loads(l)["role"] == "plan" for l in open(os.environ["FAKE_LOG"])):
+            destination.write_text("## Must Fix 1\\nChange the two modules together.\\n"
+                                   "Affected plan files: docs/plans/PAY/DONE.json\\n")
+            reply = "DESIGN CHANGES: 1 must_fix findings"
+        else:
+            destination.write_text("The changed items agree now.\\n")
+            reply = "DESIGN OK"
     elif mode == "design_changes":
         rounds = sum(json.loads(l)["role"] == "review" for l in open(os.environ["FAKE_LOG"]))
         (ev / "design-review.md").write_text("the design needs a second pass" +
@@ -357,6 +370,17 @@ elif role == "plan":
         d["work_packages"][-1]["closes"] = os.environ["FAKE_CLOSES"]
         path.write_text(json.dumps(d))
         reply = "PLANNED: docs/plans/WATER/DONE.json"
+    elif mode == "revise_finished_design":
+        path = cwd / "docs" / "plans" / "PAY" / "DESIGN.md"
+        path.write_text("# Revised pay design\\n")
+        reply = "PLANNED: docs/plans/PAY/DESIGN.md"
+    elif mode == "revise_cross":
+        for stem in ("WATER", "PAY"):
+            target = cwd / "docs" / "plans" / stem / "DONE.json"
+            doc = json.loads(target.read_text())
+            doc["work_packages"][0]["items"][0]["statement"] += " across the shared interface"
+            target.write_text(json.dumps(doc))
+        reply = "PLANNED: docs/plans/WATER/DONE.json, docs/plans/PAY/DONE.json"
     elif mode in ("replan", "replan_counted"):  # re-plans WATER WP1; `replan_counted` also does the bookkeeping
         water = cwd / "docs/plans/WATER/DONE.json"
         d = json.loads(water.read_text())

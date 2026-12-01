@@ -1,5 +1,7 @@
 Diagnose APPLE-TILE WP2.
 
+Builders are working on APPLE-TILE WP2. Keep their work packages and items as they are unless the task calls for changing them. Changing a running work package's items makes its builder yield. If new work needs to land first, place it before the running work package in DONE.json, or add a dependency when the fix belongs to another module.
+
 Use the planner skill (the file is /skills/orchestration/planner/SKILL.md), which holds what every planner task shares. This task is diagnosing a work package, and its instructions follow.
 
 # Diagnosing a work package

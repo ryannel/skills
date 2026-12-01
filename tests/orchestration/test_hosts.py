@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -57,6 +58,14 @@ class AgentsTable(Clean):
         self.assertEqual(t["allowed"]["design"], ["codex", "antigravity"], "design falls back to the reviewer row")
         self.assertEqual(t["roles"]["plan"]["hosts"]["antigravity"], {"model": "gemini-4-carbon", "effort": "high"})
         self.assertEqual(t["roles"]["review"]["hosts"]["antigravity"], {"model": "gemini-4-neon", "effort": None})
+
+    def test_backup_marker_round_trips_through_the_agents_table(self):
+        changed = agent_loop.set_agents_cell(TABLE, "Reviewer", "antigravity", "gemini-4-neon medium backup")
+        problems = []
+        table = agent_loop.agents_table(changed, set(agent_loop.BUILT_IN_HOSTS), problems)
+        self.assertEqual(problems, [])
+        self.assertEqual(table["roles"]["review"]["hosts"]["antigravity"],
+                         {"model": "gemini-4-neon", "effort": "medium", "backup": True})
 
     def test_bad_cell_and_column(self):
         problems = []
@@ -139,6 +148,33 @@ class Readers(QuotaDir):
         from zoneinfo import ZoneInfo
         self.assertEqual(r["windows"][0]["resets_at"],
                          datetime(2026, 12, 1, 19, 0, tzinfo=ZoneInfo("Europe/Stockholm")).timestamp())
+
+    def test_claude_control_reads_fable_separately_from_the_weekly_limit(self):
+        now = time.time()
+        reset = hq.iso(now + 12 * H)
+        response = {"rate_limits_available": True, "rate_limits": {
+            "limits": [
+                {"kind": "weekly_all", "percent": 89, "resets_at": reset, "scope": None},
+                {"kind": "weekly_scoped", "percent": 100, "resets_at": reset,
+                 "scope": {"model": {"id": None, "display_name": "Fable"}, "surface": None}},
+            ]}}
+        with mock.patch.object(agent_loop.relay_claude, "control", return_value=response) as control:
+            reading = hq.read_claude("claude", now=now)
+        control.assert_called_once_with("claude", "get_usage", None, 20, skip_behaviors=True)
+        view = hq.summary(reading, now)
+        self.assertEqual([(w["name"], w["used_pct"]) for w in view["windows"]],
+                         [("seven_day", 89), ("seven_day:fable", 100)])
+        self.assertFalse(hq.loss_score(view, "claude-fable-5-2")[2])
+        self.assertTrue(hq.loss_score(view, "claude-opus-5-5")[2])
+
+    def test_claude_scoped_event_updates_only_its_model(self):
+        now = time.time()
+        event = {"rate_limit_info": {"utilization": 1.0, "rateLimitType": "seven_day_fable",
+                                     "resetsAt": now + 3 * H}}
+        view = hq.summary(hq.note_claude_event(event, now), now)
+        self.assertFalse(hq.loss_score(view, "claude-fable-5-2")[2])
+        self.assertTrue(hq.loss_score(view, "claude-opus-5-5")[2])
+        self.assertFalse(hq.is_fresh(view, now), "a turn's event does not replace the subscription reading")
 
     def test_claude_event(self):
         event = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
@@ -245,7 +281,7 @@ class Routing(QuotaDir):
     def test_all_out(self):
         for h in agent_loop.BUILT_IN_HOSTS:
             self.reading(h, 99, 100)
-        self.assertIsNone(agent_loop.route(self.prof, "build", fallback=None)["host"])
+        self.assertIsNone(agent_loop.route(self.prof, "build")["host"])
         self.assertTrue(agent_loop.route(self.prof, "build")["all_out"])
 
     def test_row_limits_hosts(self):
@@ -288,6 +324,49 @@ class Routing(QuotaDir):
 
     def test_no_table_no_route(self):
         self.assertIsNone(agent_loop.route({"agents_table": {}}, "build"))
+
+    def test_backup_only_after_primary_and_through_design_fallback(self):
+        for role in ("build", "review"):
+            self.prof["agents_table"]["roles"][role]["hosts"]["antigravity"]["backup"] = True
+        self.reading("antigravity", 0, 100)
+        self.reading("codex", 90, 100)
+        self.reading("claude", 100, 100)
+        self.assertEqual(agent_loop.route(self.prof, "build")["host"], "codex")
+        self.assertEqual(agent_loop.route(self.prof, "build", stick="antigravity")["host"], "antigravity")
+        self.assertEqual(agent_loop.route(self.prof, "design")["host"], "codex")
+        self.assertEqual(agent_loop.route(self.prof, "design", avoid="codex")["host"], "codex")
+        self.reading("antigravity", 100, 100)
+        self.assertEqual(agent_loop.route(self.prof, "build", stick="antigravity")["host"], "codex")
+        self.reading("antigravity", 0, 100)
+        self.reading("codex", 100, 100)
+        for role in ("build", "design"):
+            pick = agent_loop.route(self.prof, role)
+            self.assertEqual(pick["host"], "antigravity")
+            self.assertIn("backup", pick["why"])
+
+    def test_scoped_windows_expire_and_do_not_block_other_models(self):
+        now = time.time()
+        payload = codex_result(20, now + 60 * H)
+        payload["rateLimitsByLimitId"] = {"faster": {"limitName": "GPT-6.2-Sol", "primary": {
+            "usedPercent": 100, "windowDurationMins": 300, "resetsAt": int(now + H)}}}
+        reading = hq.codex_reading(payload, now)
+        view = hq.summary(reading, now)
+        self.assertFalse(hq.loss_score(view, "gpt-6.2-sol")[2])
+        self.assertTrue(hq.loss_score(view, "gpt-6.2-astra")[2])
+        self.assertTrue(hq.loss_score(hq.summary(reading, now + H + 1), "gpt-6.2-sol")[2])
+
+    def test_model_failure_leaves_other_model_available(self):
+        self.reading("claude", 10, 100)
+        self.reading("codex", 60, 100)
+        self.prof["agents_table"]["roles"]["plan"]["hosts"]["claude"]["model"] = "claude-fable-5-2"
+        self.prof["roles"] = agent_loop.merge_roles({}, self.prof["agents_table"])
+        row = {"at": agent_loop.now(), "host": "claude", "model": "claude-fable-5-2", "exit": 1,
+               "stderr": "Unrecognized model"}
+        with mock.patch.object(agent_loop, "ledger_rows", return_value=[row]):
+            self.assertEqual(agent_loop.route(self.prof, "plan", worktree=Path("."))["host"], "codex")
+            self.assertEqual(agent_loop.route(self.prof, "build", worktree=Path("."))["host"], "claude")
+            row["stderr"] = "Authentication failed. Please log in."
+            self.assertEqual(agent_loop.route(self.prof, "build", worktree=Path("."))["host"], "codex")
 
 
 class Catalogue(Clean):

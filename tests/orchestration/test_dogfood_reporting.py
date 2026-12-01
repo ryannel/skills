@@ -182,7 +182,7 @@ class Watch(Clean):
             with self.assertRaises(Slept):
                 agent_loop.cmd_watch(agent_loop.argparse.Namespace(worktree=str(folder), runs=False))
 
-    def test_the_sign_and_the_counts_say_item_or_finding(self):
+    def test_new_findings_on_a_repeated_item_count_for_escalation_without_a_wake(self):
         rec = {"work_packages": {"WP1": {"reviews": [
             {"verdict": "fail", "at": "2026-11-22T23:07:05Z", "items": {"WP1.7": "fail"},
              "findings": [{"name": "ten-line cap", "item": "WP1.7"}]},
@@ -192,9 +192,7 @@ class Watch(Clean):
         look = {"stamp": time.time(), "builds": [], "progress": {}, "loops": [], "since": {}, "disk": None,
                 "broken": [], "proj": {"WATER": {"stem": "WATER", "problems": [], "record": rec,
                                                  "doc": {"work_packages": [w1]}}}}
-        text = agent_loop.watch_signs(look)["same_items WATER WP1"]["text"]
-        self.assertEqual(text, "WATER WP1 failed the same items in its last two reviews (WP1.7), whether or not the "
-                               "findings were new")
+        self.assertNotIn("same_findings WATER WP1", agent_loop.watch_signs(look))
         self.assertEqual(agent_loop.repeat_words(1), "1 of them on an item or a finding an earlier review had failed")
 
 

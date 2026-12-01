@@ -306,17 +306,18 @@ class WatchStartsDueChecks(Repo):
 
 
 class WatchWording(Clean):
-    """Skills 6: messaging a builder means pausing it first, and the free-slot sign names the builders allowed."""
+    """The watch points at the live message queue and reports the builder limit."""
 
-    def test_watch_says_to_pause_before_messaging(self):
-        self.assertIn("pause --module", agent_loop.WATCH_WHY)
+    def test_watch_points_to_the_running_builders_message_queue(self):
+        self.assertIn("run --message", agent_loop.WATCH_WHY)
+        self.assertIn("next turn", agent_loop.WATCH_WHY)
 
     def test_the_free_slot_sign_names_the_builders_allowed(self):
         look = {"stamp": 2000.0, "builds": [], "progress": {}, "proj": {}, "loops": [], "disk": None, "broken": [],
                 "since": {"ready_waiting": 1.0}, "limit": 3, "waiting": [{"module": "WATER", "work_package": "WP1"}]}
-        text = agent_loop.watch_signs(look)["ready_waiting"]["text"]
+        text = agent_loop.watch_signs(look)["ready_waiting WATER WP1"]["text"]
         self.assertIn("fewer than the 3 builders allowed are running: WATER WP1", text)
-        text = agent_loop.watch_signs({**look, "limit": None})["ready_waiting"]["text"]
+        text = agent_loop.watch_signs({**look, "limit": None})["ready_waiting WATER WP1"]["text"]
         self.assertIn("no number limits the builders", text)
 
 

@@ -259,12 +259,12 @@ class StartingBuilders(Clean):
         steps["B"] = step("B", "ready_for_review")
         self.assertEqual(self.fill(look(steps, free=5, running={"A"})), ["B", "C"])
 
-    def test_no_builders_line_a_broken_test_command_or_a_busy_module_starts_nothing(self):
+    def test_a_red_main_can_start_builders_but_an_unagreed_or_busy_module_cannot(self):
         steps = {"A": step("A", "can_start")}
         self.assertEqual(self.fill(look(steps), prof={}), [])  # the user hasn't agreed the first build
         self.assertEqual(self.fill(look(steps, limit=None, free=1)), ["A"])  # a line with no number: no limit
         self.started.clear()
-        self.assertEqual(self.fill(look(steps, broken=[{"check": "test command"}])), [])
+        self.assertEqual(self.fill(look(steps, broken=[{"check": "test command"}])), ["A"])
         self.assertEqual(self.fill(look(steps, loops=[{"role": "review", "module": "A"}])), [])
         self.assertEqual(self.fill(look(steps), started={"A": time.time()}), [])
 

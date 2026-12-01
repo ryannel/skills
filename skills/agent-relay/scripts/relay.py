@@ -17,14 +17,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from relay import __version__, hosts, models, quota  # noqa: E402
 
-FRESH_S = 10 * 60.0  # a stored quota reading younger than this is shown without asking the host again
 
 
 def emit(obj, code: int = 0) -> None:
@@ -86,13 +84,13 @@ def cmd_status(a) -> None:
 
 def reading(name: str, refresh: bool) -> dict | None:
     stored = quota.latest(name)
-    if not refresh and stored and time.time() - (stored.get("read_at") or 0) < FRESH_S:
+    if not refresh and quota.is_fresh(stored):
         return stored
     host = hosts.get(name)
     if not host.installed():
         return stored
     got = host.quota()
-    if got and (got.get("windows") or got.get("banked")):
+    if got and (got.get("windows") or got.get("banked") or got.get("blocked")):
         return quota.record(got)
     return {**stored, "error": (got or {}).get("error"), "stale": True} if stored else got
 

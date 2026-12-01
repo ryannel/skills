@@ -1,0 +1,4 @@
+Earlier work on WP2 is in these worktrees:
+- /repo/.worktrees/apple-tile (build/apple-tile, b7c2e91d04aa)
+- /repo/.worktrees/apple-tile-af98deab (detached HEAD, a6101020, rebase in progress, pre-rebase head d0ea39b73e62)
+Inspect their commits and local edits, then carry forward what the current items still need. Keep proof for items whose definitions stayed the same and verify it against this checkout. Leave the earlier worktrees in place so their original work stays recoverable.

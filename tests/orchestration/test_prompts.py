@@ -36,6 +36,8 @@ def build_prompt(host: str, headless: bool, lead: str, feedback: bool, earlier: 
                  resources: bool, rules: list[str]) -> str:
     """A builder's first prompt, as the script builds it."""
     prof = {**PROF, "exclusive resources": PROF["exclusive resources"] if resources else ""}
+    if resources:
+        prof.update(display_wake="./dev wake-display", access_check="./dev check-access")
     note = agent_loop.handoff_note(agent_loop.handoff_rel(prof, "APPLE-TILE", "WP2"), "WP2") if earlier else ""
     return agent_loop.build_prompt(host, headless, prof, "APPLE-TILE", "WP2", WORK_PACKAGE if needs else None, lead=lead,
                                    feedback=FEEDBACK if feedback else None, earlier=note, rules=rules)
@@ -48,6 +50,12 @@ def prompts() -> dict[str, str]:
         "codex", True, "The user said at 08:37 they would be away until noon. The lock on gpu is held by the "
         "APPLE-PRESENTATION builder's capture; that is normal.", True, True, True, True, ["never modify Broadsides"])
     out["build-claude-visible-plain"] = build_prompt("claude", False, "", False, False, True, False, [])
+    out["build-saved-worktree"] = agent_loop.saved_worktree_note("WP2", [
+        {"path": "/repo/.worktrees/apple-tile", "branch": "build/apple-tile", "head": "b7c2e91d04aa",
+         "rebasing": False},
+        {"path": "/repo/.worktrees/apple-tile-af98deab", "branch": "", "head": "a6101020", "rebasing": True,
+         "original_head": "d0ea39b73e62"},
+    ])
     out["build-resumed-restatement"] = agent_loop.binding(
         PROF, "build", "WP2", WORK_PACKAGE, "docs/plans/APPLE-TILE/DONE.json", rules=["never modify Broadsides"])[0]
     out["build-resumed-after-the-lead-wrote"] = "The console is unlocked now.\n\n" + agent_loop.binding(
@@ -83,14 +91,15 @@ def prompts() -> dict[str, str]:
         ".orchestrate/evidence/APPLE-TILE/design-review.md", None, {}, None, [],
         context="Since the last design review (.orchestrate/evidence/APPLE-TILE/design-review.md), WP2.2 changed.",
         design=True, tree=Path("/repo"))
-    out["plan"] = agent_loop.PLAN_TEMPLATE.format(
-        task="Plan module APPLE-TILE. The user said on 9 November: \"tiles should load as you scroll, never "
-             "all at once\".", skill=agent_loop.skill_note("planner", "claude"), kind=agent_loop.kind_text("module"), kind_name=agent_loop.PLAN_KINDS["module"], loop=LOOP,
-        glossary="docs/plans/GLOSSARY.md", scope="", **agent_loop.paths_for_prompt(Path("/repo"), PROF))
-    out["plan-diagnose"] = agent_loop.PLAN_TEMPLATE.format(
-        task="Diagnose APPLE-TILE WP2.", skill=agent_loop.skill_note("planner", "claude"),
-        kind=agent_loop.kind_text("diagnose"), kind_name=agent_loop.PLAN_KINDS["diagnose"], loop=LOOP, glossary="docs/plans/GLOSSARY.md",
-        scope=agent_loop.scope_text("APPLE-TILE"), **agent_loop.paths_for_prompt(Path("/repo"), PROF))
+    repo = Path("/repo")
+    with mock.patch.object(agent_loop, "active_builds", return_value=[]):
+        out["plan"] = agent_loop.plan_prompt(
+            repo, repo, PROF, None, "claude",
+            'Plan module APPLE-TILE. The user said on 9 November: "tiles should load as you scroll, never all at once".',
+            "module")
+    with mock.patch.object(agent_loop, "active_builds", return_value=[{"module": "APPLE-TILE", "work_package": "WP2"}]):
+        out["plan-diagnose"] = agent_loop.plan_prompt(
+            repo, repo, PROF, "APPLE-TILE", "claude", "Diagnose APPLE-TILE WP2.", "diagnose")
     with mock.patch.object(agent_loop, "review_history", lambda *a, **k: agent_loop.history_lines({"reviews": [ROUND]})), \
             mock.patch.object(agent_loop, "review_files", lambda *a, **k: (
                 [".orchestrate/evidence/APPLE-TILE/WP2-review-1.md", ".orchestrate/evidence/APPLE-TILE/WP2-review.md"], False)):

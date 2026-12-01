@@ -39,29 +39,34 @@ to the user in the chat. Let each command's output and exit status reach you, ra
 a refused command line looks like success once its error is thrown away. When a result carries `changed`, tell the
 user the parts that affect them.
 
+When the script does something wrong, record it with `defect` and work around it in a way you can undo. The records
+are what the script trusts, so a workaround that edits them can turn one fault into several, while a recorded fault
+is how the script gets fixed.
+
 | Command | When you reach for it |
 |---|---|
 | `settings` | To see the settings as the script reads them and where every file is; `--template` for a new project's settings, `--set` for a line the user asks for |
 | `adopt` | To merge a vision and scope document, glossary or plan file you or the user changed |
 | `plan` | To start a planner: a first plan, a change the user asked for, or a fix whose `next` names it |
 | `run` | To start a builder the supervisor can't choose for you: with a `--message`, `--fresh` or a host routing wouldn't pick. It carries on through reviews and later work packages until something needs you |
-| `review` | For a work package that is Ready for Review with no run going, or a design review on its own |
+| `review` | For a work package that is Ready for Review with no run going, or a design review on its own, with `--brief` when the user wants the design judged against products or criteria they name |
 | `watch` | When a result's `wake` asks for it, because your host gives the script no other way to wake you |
 | `supervise` | To see how the script wakes you and what it started (`--status`) or to check a wake reaches you (`--test-wake`) |
 | `ready`, `status`, `runs` | To answer a question about the build: what can start, every work package of a module, or every session running. The supervisor already starts what can |
 | `next`, `unblock` | To work out again what a failed review calls for, or to requeue a work package once you've cleared its block |
 | `pause` | When the user asks you to stop sessions, or to steer a builder heading the wrong way |
 | `thread` | To stop, pause, resume or clear the queue of one Codex thread the app shows, or to check it once the user has pressed Stop there |
-| `human` | To save a decision the user gave you in chat |
+| `human` | To save a decision the user gave you in chat, and to record a question you put to them, a consent they gave, or work you are holding back on purpose |
 | `flow` | On each wake, which says only why it came: the overview of delivery, stalled work, results and what's using the machine, read whole so you judge them together |
 | `builders` | To set how many builders run at once, within the user's most, from what the machine and the work can take |
 | `history`, `dashboard`, `cost` | For cost and recurring errors, before you change the process, or when the user asks what it cost |
 | `report`, `quota` | When the user asks how it's going, or where each host's quota and banked resets stand |
 | `models` | To propose or update the Agents table: what each model is for and what it costs |
 | `main-check`, `locks` | When the settings have main-branch checks or locks, and one of them is holding work back |
-| `cleanup` | When the disk fills or the build ends, to show the user what could be cleared |
+| `cleanup` | When the disk fills or the build ends. `--apply` clears the script's own disposable copies; anything else, such as builders' proof, goes only with the user's consent, recorded with `human consent` when they want it cleared from now on |
 | `rename` | When the user renames milestones, or the plans call them by codes rather than names |
 | `migrate` | When a command stops naming it, because the project comes from an older version of this set |
+| `defect` | When the script does something wrong, so the fault reaches whoever maintains orchestrate |
 
 `merge`, `check`, `lock`, `background`, `jobs` and `wait` are the builders' commands.
 
