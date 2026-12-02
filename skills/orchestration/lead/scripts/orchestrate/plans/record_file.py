@@ -382,6 +382,9 @@ def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "", *,
             return {**out, "status": "in_progress_elsewhere", "by": holder}
         return {**out, "status": "can_start"}
     if later := e.get("later"):
+        if holding := [h for h in e.get("build_holds", []) if h.get("work_package") in (None, later[0]["id"])]:
+            return {**base, "status": "waiting", "reason": "held_on_purpose", "work_package": later[0]["id"],
+                    "name": later[0]["name"], "holds": holding}
         return {**base, "status": "waiting", "reason": "for_planning", "work_package": later[0]["id"],
                 "name": later[0]["name"], "later": [x["id"] for x in later]}
     return parked or {**base, "status": "finished"}

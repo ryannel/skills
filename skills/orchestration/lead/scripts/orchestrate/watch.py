@@ -489,6 +489,11 @@ def watch_signs(look: dict) -> dict:
         signs[f"main_broken {b['check']}"] = {"seen": seen,
                                             "wake": not b.get("planned"), "text": b["text"] + (
             f"; run `{then['command']}`" if then.get("command") else "")}
+    for stem, ended in runtime.REPEATING_RUNS.items():
+        signs[f"repeating {stem}"] = {"seen": ended, "text": (
+            f"{stem}'s last two runs the supervisor started both ended the same way ({ended}), with no new commit on "
+            "its branch or the main branch in between, so the supervisor won't start it again: read the result and "
+            f"decide, and `run --module {stem}` starts it when you want it to")}
     for x in look.get("ahead") or []:
         signs[f"plan_ahead {x['module']}"] = {"seen": x["next"]["why"], "text": x["next"]["why"] + (
             f"; run `{x['next']['command']}`" if x["next"].get("command") else "")}

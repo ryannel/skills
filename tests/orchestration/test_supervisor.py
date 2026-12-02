@@ -280,6 +280,44 @@ class StartingBuilders(Clean):
             flaky = [{"check": "exact-images", "cause": "load_or_flake"}]
             self.assertEqual(self.fill(look(steps, broken=flaky)), ["A"])
 
+    def test_a_run_that_ends_the_same_way_twice_with_nothing_new_goes_to_the_lead(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        steps, started = {"A": step("A", "can_start")}, {}
+        heads = mock.Mock(stdout="abc\n")
+        self.addCleanup(agent_loop.REPEATING_RUNS.clear)
+        with mock.patch.object(agent_loop, "git", lambda *a: heads), \
+                mock.patch.object(agent_loop, "base_ref", lambda prof: "origin/main"):
+            for n in range(2):
+                result = Path(folder.name) / f"A-run-{n}.json"
+                result.write_text("{}")
+                self.results["A"] = {"result": "WAITING", "reason": "on_dependency", "module": "A",
+                                     "next": {"command": "run --module A"}, "result_file": str(result)}
+                started["A"] = 1.0  # the supervisor started the run that wrote this result
+                got = self.fill(look(steps), started=started)
+                self.assertEqual(got, [] if n == 1 else ["A"], n)
+            self.assertIn("A", agent_loop.REPEATING_RUNS)
+            heads.stdout = "def\n"  # the branch moved: something new to try
+            started["A"] = 1.0
+            self.assertEqual(self.fill(look(steps), started=started), ["A"])
+
+    def test_the_next_stretch_of_a_module_gets_one_planner_and_only_once(self):
+        launched = []
+        steps = {"A": step("A", "waiting", reason="for_planning", later=["WP4", "WP5"], work_package="WP4"),
+                 "B": step("B", "waiting", reason="for_planning", later=["WP2"], work_package="WP2")}
+        started = {}
+        with mock.patch.object(agent_loop, "supervisor_launch", lambda argv, where, log: launched.append(argv)), \
+                mock.patch.object(agent_loop, "main_checkout", lambda worktree: Path("/repo")):
+            prof = {"builders_set": True}
+            self.assertEqual(agent_loop.fill_planners(Path("/repo"), prof, look(steps), started), ["A"])
+            self.assertIn("up to WP5", launched[-1][launched[-1].index("--task") + 1])
+            busy = look(steps, loops=[{"role": "plan", "module": "A"}])
+            self.assertEqual(agent_loop.fill_planners(Path("/repo"), prof, busy, started), [])  # one at a time
+            # A's planner ended without planning the stretch: it isn't started again, and B's turn comes
+            self.assertEqual(agent_loop.fill_planners(Path("/repo"), prof, look(steps), started), ["B"])
+            self.assertEqual(agent_loop.fill_planners(Path("/repo"), prof, look(steps), started), [])
+            self.assertEqual(agent_loop.fill_planners(Path("/repo"), {}, look(steps), {}), [])  # no Builders line
+
     def test_main_has_moved_when_its_tip_is_newer_than_the_result(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

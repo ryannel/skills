@@ -27,6 +27,8 @@ from orchestrate import inbox
 from orchestrate.hosts import codex_desktop
 from orchestrate.hosts import routing
 from orchestrate.results import result_files
+from orchestrate import worktrees
+from orchestrate import what_next
 from orchestrate import routine_steps
 from orchestrate import watch
 
@@ -325,6 +327,7 @@ def start_run(worktree: Path, prof: dict, stem: str) -> bool:
 
 
 def supervisor_launch(argv: list[str], where: Path, log_path: Path) -> None:
+    log_path.parent.mkdir(exist_ok=True)
     with open(log_path, "a") as log:
         subprocess.Popen(argv, cwd=str(where), env=supervised_env(), stdin=subprocess.DEVNULL, stdout=log,
                          stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
@@ -374,12 +377,71 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
                                             or recovered_host) or (status == "design_not_approved" and not (
                 recovered_host or routine_steps.upgrade_stopped(last) or (last or {}).get("continue_run"))):
             continue
+        if repeating(worktree, prof, stem, last, started):
+            continue
         started[stem] = time.time()
         if start_run(worktree, prof, stem):
             out.append(stem)
         else:
             runtime.NO_WORKTREE.add(stem)
     return out
+
+
+def repeating(worktree: Path, prof: dict, stem: str, last: dict | None, started: dict) -> bool:
+    """Whether the last two runs the supervisor started for `stem` ended the same way with nothing new between them:
+    the same result, reason and next, and neither the module's branch nor the main branch moved. Starting a third
+    would end the same way again, so it goes to the lead, who can read why. This counts rather than judging any one
+    cause, so it catches loops nobody foresaw. An upgrade stop is not an ending of the run's own."""
+    if not last or routine_steps.upgrade_stopped(last) or not started.get(stem):
+        return False
+    try:
+        if Path(last["result_file"]).stat().st_mtime < started[stem]:
+            return False  # the lead's run, or one still going, not the supervisor's last
+        heads = [repository.git(worktree, "rev-parse", "--verify", "--quiet", ref).stdout.strip()
+                 for ref in (f"refs/heads/{worktrees.build_branch(stem)}", repository.base_ref(prof))]
+    except (KeyError, TypeError, OSError, SystemExit):
+        return False
+    how = f"{last.get('result')}" + (f", {last['reason']}" if last.get("reason") else "")
+    seen = json.dumps([how, (last.get("next") or {}).get("command"), heads])
+    ends = started.setdefault("#ends", {}).setdefault(stem, [])
+    if not ends or ends[-1][0] != last["result_file"] + str(Path(last["result_file"]).stat().st_mtime):
+        ends.append((last["result_file"] + str(Path(last["result_file"]).stat().st_mtime), seen))
+        del ends[:-2]
+    if len(ends) == 2 and ends[0][1] == ends[1][1] == seen:  # and nothing has moved since
+        runtime.REPEATING_RUNS[stem] = how
+        return True
+    runtime.REPEATING_RUNS.pop(stem, None)
+    return False
+
+
+def fill_planners(worktree: Path, prof: dict, look: dict, started: dict) -> list[str]:
+    """Starts a planner for a module whose planned work packages are all Done while its plan names more, which is
+    work the script describes whole: the task is the next stretch the plan already names. One planner at a time,
+    none while any planner runs, and none again for the same stretch, so a planner that didn't plan it goes to the
+    lead rather than round again. A hold on the module stops it, as it stops a build."""
+    if not prof.get("builders_set") or look.get("quiet") or inbox.maintenance_pending(worktree):
+        return []
+    if any(r.get("role") == "plan" for r in look["loops"]):
+        return []
+    tried = started.setdefault("#planned", {})
+    for key, step in sorted(look["steps"].items()):
+        stem = step.get("module") or key
+        if step.get("status") != "waiting" or step.get("reason") != "for_planning":
+            continue
+        later = step.get("later") or [step.get("work_package")]
+        if tried.get(stem) == later:
+            continue
+        tried[stem] = later
+        main = repository.main_checkout(worktree)
+        argv = [sys.executable, str(config.LOOP), "plan", "--worktree", str(main),
+                *commandline.module_args(stem), "--task", what_next.next_stretch_task(stem, later)]
+        lead = helpers.read_json_file(repository.loop_dir(worktree) / LEAD_FILE) or {}
+        routes = bool((prof.get("agents_table") or {}).get("allowed", {}).get("plan"))
+        if not routes and not prof.get("default_host") and lead.get("host") in config.BUILT_IN_HOSTS:
+            argv += ["--host", lead["host"]]
+        supervisor_launch(argv, main, repository.loop_dir(worktree) / "supervisor" / f"{stem}-plan.log")
+        return [stem]
+    return []
 
 
 def build_end(look: dict) -> tuple[str, list[str]] | None:
@@ -488,7 +550,7 @@ def supervise_tick(worktree: Path, prof: dict, look: dict, fresh: bool, started:
         return None
     if inbox.maintenance_pending(worktree):
         return None
-    if begun := fill_builders(worktree, prof, look, started):
+    if begun := fill_builders(worktree, prof, look, started) + fill_planners(worktree, prof, look, started):
         info = helpers.read_json_file(folder / SUPERVISOR_FILE) or {}
         helpers.write_atomic(folder / SUPERVISOR_FILE, {**info,
                                                         "started_runs": (info.get("started_runs") or [])[-50:] + [

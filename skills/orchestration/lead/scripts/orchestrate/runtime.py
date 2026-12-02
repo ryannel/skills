@@ -108,6 +108,7 @@ STEPS_RUN: list = []  # the steps this process ran, each with its result, for it
 STEP_LINES: list = []  # each step's whole result line, for the result files of the modules the steps passed through
 
 
+REPEATING_RUNS: dict = {}  # module: how its last two supervisor-started runs both ended, which `watch` names
 NO_WORKTREE: set = set()  # modules the supervisor couldn't start for want of a worktree, which `watch` names
 
 
