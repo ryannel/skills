@@ -145,6 +145,9 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
                 steps["worktree"]], ""
     busy = (f" {', '.join(steps['busy'])} had a run going, so {'its' if len(steps['busy']) == 1 else 'their'} "
             "design review is still owed, and `run` does it before building.") if steps.get("busy") else ""
+    if result == "BLOCKED" and then.get("widen") and verb == "plan" and not steps.get("widened"):
+        steps["widened"] = True  # once: a whole-project planner that stops again goes to the lead
+        return words, ""
     if decision == "lead":
         return None, f"{ended}. The decision is the lead's"
     if decision == "human" or asks:

@@ -43,6 +43,16 @@ class RoutineSteps(Clean):
         words, why = agent_loop.routine_next(line, state if state is not None else steps())
         return words, why
 
+    def test_a_module_planner_that_needs_another_modules_files_goes_on_to_a_whole_project_planner_once(self):
+        line = result("BLOCKED", run_cmd("plan", "--worktree", WT, "--task", "revise SHELL"), module="SHELL")
+        line["next"]["widen"] = True
+        state = steps("plan")
+        words, _ = self.follows(line, state)
+        self.assertEqual(words[0], "plan")
+        self.assertNotIn("--module", words)
+        words, why = self.follows(line, state)  # the whole-project planner stopping too goes to the lead
+        self.assertIsNone(words)
+
     def test_ready_for_review_goes_on_to_its_review_and_a_work_package_done_on_its_checks_to_the_next(self):
         words, _ = self.follows(result("READY_FOR_REVIEW", run_cmd("review", "--module", "WATER", "--work-package", "WP1",
                                                                      "--commit", "abc", "--worktree", WT),

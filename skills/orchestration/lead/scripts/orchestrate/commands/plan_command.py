@@ -459,12 +459,16 @@ def cmd_plan(a: argparse.Namespace) -> None:
         if scope and result == "BLOCKED" and re.search(r"needs [A-Za-z0-9_-]+'s files", line):
             # The whole end of the report, because what the scoped planner found is what the next one starts from.
             found = (out.get("report") or "").strip()[-1500:]
-            return {"next": commandline.next_cmd(commandline.loop_cmd(
+            # The script writes this task whole, so the steps start it themselves, as they do a revision.
+            then = commandline.next_cmd(commandline.loop_cmd(
                 "plan", "--worktree", str(worktree), *commandline.plan_flags(a), "--task",
                 f"{a.task}\n\nA planner limited to {scope} stopped. The end of its report:\n{found}"
                 + (f" What it wrote is kept in {where}; reuse what holds up." if where else "")), "lead",
-                f"the planner limited to {scope} needs another module's files ({line}); this gives the task to a "
-                "planner for the whole project, which waits for the module planners running now")}
+                f"the planner limited to {scope} needs another module's files ({line}); the command gives the task to "
+                "a planner for the whole project, which waits for any module planners running. The steps start it "
+                "themselves; run it yourself only if these steps stopped before it started")
+            then["widen"] = True
+            return {"next": then}
         if result in ("BLOCKED", "NEEDS_CONTEXT"):
             return {"next": commandline.next_cmd(plan_again(
                 f"Your last turn on this ended: {line} The answer: <the answer, from the files or the user>. "

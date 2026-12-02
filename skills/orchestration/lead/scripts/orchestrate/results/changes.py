@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.7.1": [
+        "A planner limited to one module that stops because it needs another module's files now goes on by itself to "
+        "a planner for the whole project, with the same task and the end of its report. Before, the result described "
+        "that planner as started when the lead still had to run it. If the whole-project planner stops too, the steps "
+        "end there for the lead.",
+    ],
     "3.7.0": [
         "The script hands over evidence and the agents judge it. A running lead should read `stages/4-build.md` again, "
         "and planners read `tasks/fix.md` fresh when they start.",
