@@ -1979,13 +1979,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -6314,8 +6314,9 @@ class BackgroundJobs(Clean):
                                              "echo ready; sleep 30").stdout)
             self.assertIn("matched", self.script("wait", started["job"], "--worktree", tmp, "--until", "ready",
                                                  "--timeout", "20").stdout)
-            self.assertIn("still running after 1 s", self.script("wait", started["job"], "--worktree", tmp,
-                                                                 "--timeout", "1").stdout)
+            waited = self.script("wait", started["job"], "--worktree", tmp, "--timeout", "1").stdout
+            self.assertIn(f"still running after 1 s (pid {started['pid']}, started ", waited)
+            self.assertNotIn(str(os.getpid()), started["job"])
             os.killpg(started["pid"], signal.SIGTERM)
 
     def test_a_resumed_builder_is_told_about_its_running_jobs_and_the_turn_limit(self):
@@ -6733,6 +6734,13 @@ class MergeQueue(Repo):
             err = Path(run["stderr"]).read_text()
             self.assertIn("(timed out)", err)
             self.assertIn("under_frame_gpu", err)
+
+    def test_a_waiting_merge_says_where_it_is_in_the_queue(self):
+        folder = agent_loop.queue_folder(self.wt)
+        for rid in ("01-1", "02-2", "03-3"):
+            agent_loop.write_atomically(folder / f"{rid}.json", {"id": rid})
+        agent_loop.write_atomically(folder / "01-1.result", {"ok": True})
+        self.assertEqual(agent_loop.queue_position(folder, "03-3"), "waiting in the merge queue with 1 request ahead")
 
     def test_a_broken_main_is_found_before_the_batch_is_split(self):
         counter = self.root / "count"
@@ -7658,7 +7666,7 @@ class MainBranchChecks(Repo):
         self.assertEqual((culprit["commit"], culprit["subject"], culprit["modules"]),
                          (c2, "water: foam on the shore", ["WATER"]))
         self.assertEqual([(r["kind"], r["result"]) for r in self.runs()],
-                         [("tip", "pass"), ("tip", "fail"), ("bisect", "fail"), ("bisect", "pass")])
+                         [("tip", "pass"), ("tip", "fail"), ("bisect", "pass"), ("bisect", "fail"), ("bisect", "pass")])
         self.assertIn(f"first failing commit {c2[:12]}", agent_loop.main_check_report_lines(self.wt)[0])
         [broken] = [b for b in agent_loop.main_broken(self.wt) if b["check"] == "images"]
         self.assertEqual(broken["modules"], ["WATER"])
@@ -7682,23 +7690,16 @@ class MainBranchChecks(Repo):
         self.assertEqual(self.counted(), 4)
 
     def test_a_plans_only_bisect_keeps_the_failure_without_a_culprit(self):
-        calm = self.root / "calm"
-        calm.touch()
-        self.declare(f"test -f {calm}")
+        self.declare("test ! -f docs/plans/STATUS.md")
         self.assertEqual(self.go()["latest"]["result"], "pass")
         self.land("orchestrate: update STATUS.md", **{"docs/plans/STATUS.md": "# Status"})
         tip = self.land("tidy the sky", **{"src/sky.txt": "1"})
-        calm.unlink()
         self.go()
         [run] = [r for r in agent_loop.main_check_runs(self.folder(), unjudged=True) if r["commit"] == tip]
         self.assertEqual((run["result"], run["bisect"]), ("fail", "no_culprit"), run)
         self.assertNotIn("culprit", run)
         self.assertIn("changed only the plans folder", run["bisect_why"])
-        self.assertEqual([r["result"] for r in self.runs()], ["pass", "fail", "fail"])
         self.assertFalse(run["flaky"])
-        calm.touch()
-        latest = self.go()["latest"]
-        self.assertEqual((latest["result"], latest["commit"]), ("pass", tip), latest)
 
     def test_a_failure_an_older_version_judged_says_so_and_how_to_judge_it_again(self):
         old = {"result": "fail", "check": "images"}
@@ -7706,6 +7707,18 @@ class MainBranchChecks(Repo):
         self.assertIn("before 2.12.0", agent_loop.older_judge(old))
         self.assertEqual(agent_loop.older_judge({**old, "version": agent_loop.VERSION}), "")
         self.assertEqual(agent_loop.older_judge({"result": "pass", "check": "images"}), "")
+
+    def test_a_failure_from_outside_the_commits_blames_no_commit(self):
+        # A pass recorded before the machine, a tool or this script changed says nothing about the commits since.
+        outside = self.root / "outside"
+        self.declare(f"test ! -f {outside}")
+        self.assertEqual(self.go()["latest"]["result"], "pass")
+        self.land("tidy the sky", **{"src/sky.txt": "1"})
+        outside.touch()
+        latest = self.go()["latest"]
+        self.assertEqual((latest["result"], latest["bisect"]), ("fail", "no_culprit"), latest)
+        self.assertNotIn("culprit", latest)
+        self.assertIn("outside the main branch's commits", latest["bisect_why"])
 
     def test_a_bisect_stops_at_a_commit_it_cant_judge_rather_than_guess(self):
         self.declare("test -f loaded && exit 75; test ! -f broken")

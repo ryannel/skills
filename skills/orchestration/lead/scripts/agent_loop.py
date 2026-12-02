@@ -6884,7 +6884,7 @@ def new_command() -> None:
     COMMAND_STARTED[0] = time.time()
 
 
-VERSION = "3.5.1"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
+VERSION = "3.5.2"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
 
 
 def version_tuple(text: str) -> tuple[int, ...] | None:
@@ -6924,6 +6924,13 @@ def newer_install() -> str | None:
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.5.2": [
+        "A `merge` waiting in the queue writes its place to stderr, so a background merge's log shows it is alive. "
+        "`wait` names the job's own pid and age when it is still running; a job id no longer contains a pid. A queued "
+        "`--message` file stays in the inbox until the turn that carries it ends.",
+        "A main-branch check's bisect first tests its last passing commit again. If that fails now, no commit is "
+        "blamed, since something outside the commits changed: the machine, a tool, or orchestrate's own version.",
+    ],
     "3.5.1": [
         "Main-branch checks retry failures and bisect checks that fail twice. A passing retry is a flake. "
         "A fix planner needs a failure traced to a code commit. Flakes appear in `flow` and wake the lead once "
@@ -12502,7 +12509,8 @@ def cmd_background(a: argparse.Namespace) -> None:
     if top.returncode != 0:
         raise SystemExit(f"error: {where} is not in a git repository, so there is no place to record the job")
     checkout = Path(top.stdout.strip()).resolve()
-    job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+    # No pid in the id: the job's own pid is in its record, and another one here was mistaken for it.
+    job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:12]}"
     log = Path(a.log).resolve() if a.log else jobs_dir(where) / f"{job_id}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     # A custom log can be reused by several jobs, so the exit marker belongs to the job ID.
@@ -12645,7 +12653,9 @@ def cmd_wait(a: argparse.Namespace) -> None:
                 outcome = "ended (no exit code recorded)"
         if outcome is None:
             if time.time() >= deadline:
-                outcome = (f"still running after {a.timeout:.0f} s; wait again" if job.get("id") or job.get("pid")
+                outcome = (f"still running after {a.timeout:.0f} s (pid {job['pid']}"
+                           + (f", started {job_age(job)} ago" if job.get("started_s") else "") + "); wait again"
+                           if job.get("id") or job.get("pid")
                            else f"no match after {a.timeout:.0f} s; wait again")
                 break
             time.sleep(min(5.0, max(0.5, deadline - time.time())))
@@ -12916,6 +12926,17 @@ def upstream_changes(worktree: Path, old_base: str, own: int) -> dict:
 # The script's own records don't queue: they land by `land` without the test command, as before.
 MERGE_QUEUE = "merge-queue"
 QUEUE_POLL_S = 0.5  # how often a waiting `merge` looks for its result, or for the queue to run
+QUEUE_REPORT_S = 60  # how often a waiting `merge` looks at its place in the queue, printing it when it changes
+
+
+def queue_position(folder: Path, rid: str) -> str:
+    """Where request `rid` is: how many requests are ahead of it, and who is testing a group."""
+    ahead = sum(1 for path in folder.glob("*.json")
+                if path.stem < rid and not path.with_suffix(".result").exists())
+    holder = next((t for t in lock_tickets(folder / "locks" / "merge") if t["state"] == "hold"), None) or {}
+    who = (f"; the merge lock is held by pid {holder['pid']} in {holder.get('worktree') or 'its worktree'}"
+           if holder.get("pid") else "")
+    return f"waiting in the merge queue with {plural(ahead, 'request')} ahead{who}"
 BATCH_TREE = "_merge-batch"  # the script's checkout a batch is built and tested in, kept warm like a module's
 MERGE_TEST_TIMEOUT_S = 3600
 MERGE_RESOURCE_WAIT_S = 3600
@@ -13080,10 +13101,19 @@ def queue_merge(worktree: Path, prof: dict, check: bool, base: str) -> dict:
         "module": (building or {}).get("module") or merging_module(worktree, prof, base), "own": own,
         **({"building": building} if building else {})})
     request, answer = folder / f"{rid}.json", folder / f"{rid}.result"
+    said, said_s = None, 0.0
     try:
         while True:
             if (got := read_json_file(answer)) is not None:
                 return got
+            # A merge can wait hours behind other groups. Saying where it is, on stderr, keeps a background job's
+            # log from looking like a dead job's.
+            if time.time() - said_s >= QUEUE_REPORT_S:
+                where = queue_position(folder, rid)
+                if where != said:
+                    print(f"{time.strftime('%H:%M:%S')} {where}", file=sys.stderr, flush=True)
+                    said = where
+                said_s = time.time()
             if not request.exists():
                 return {"ok": False, "detail": "your merge request left the queue without a result, which happens "
                                                "only when someone removes it by hand; run merge again"}
@@ -18425,6 +18455,24 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
     if not commits or commits[-1] != bad:
         return {"bisect": "none", "bisect_why": f"{bad[:12]} isn't on the main branch after {good[:12]}"}
     lo, hi, tried = -1, len(commits) - 1, 0
+    # The pass at `good` may be from before something outside the commits changed, such as the machine, an installed
+    # tool or this script's own version, which a project's tests may use. Without testing it again, that change
+    # would be blamed on the first code commit in the range.
+    started = time.time()
+    current = {"state": "bisecting", "commit": good, "good": good, "bad": bad, "started": now(),
+               "started_s": round(started, 1)}
+    write_atomic(folder / "current.json", {**current, "pid": os.getpid()})
+    row = main_check_row(tree, name, "bisect", good, spec, main_check_try(tree, good, spec, folder, current), started)
+    write_atomic(folder / "runs" / f"{int(started * 1000)}-{good[:12]}.json", row)
+    tried += 1
+    if row["result"] == "unjudged" or row.get("cause") == "checkout":
+        return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
+            f"the check couldn't judge the last passing commit, {good[:12]}, again, so the first failing commit "
+            "isn't known")}
+    if row["result"] != "pass":
+        return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
+            f"the last passing commit, {good[:12]}, fails now too, so the cause is outside the main branch's commits: "
+            "the machine, an installed tool, or orchestrate's own version if the project's tests use it")}
     while hi - lo > 1:
         if _STOP:
             return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": "the runner was stopped"}
@@ -20982,6 +21030,7 @@ run   --module CORE --worktree PATH [--host H --why TEXT] [--model M] [--effort 
                     With `message_queued`, the message is queued for the next turn on the named work package,
                     even if the session changes. If this run ends first, its result lists the message file in
                     `pending_messages`. The message waits for another turn on that package and cannot clear a block.
+                    Its file stays in the inbox until the turn that carries it ends.
                     `unapplied_flags` names options that need a new run, such as --fresh or --human-rule.
                     Retry the full command once the active run stops. A refusal to queue exits 1.
       NO_PROGRESS_FOR_HOURS
