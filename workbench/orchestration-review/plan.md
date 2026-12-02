@@ -1,5 +1,47 @@
 # Plan: give judgement back to the agents
 
+## What gets built, after Fable's review of this plan
+
+Fable reviewed this plan against the code; its points are summarised in
+[fable-plan-review-2026-12-02.md](fable-plan-review-2026-12-02.md). The steps below the line are the plan as first
+written. You approved building it all and installing it on Thrum, so this is the scope being built. It ships as
+one release, 3.7.0, with one commit per part, so that Thrum's runs are stopped once rather than four times.
+
+1. **The history records what it was missing.**
+   - The sweep after each turn writes the work packages, so Done times stop going stale.
+   - An Invalid result keeps its reason, which is in `problems`.
+   - A failed merge keeps its reason in `merges.jsonl`.
+   - A turn that hits the two-hour limit records what it was last waiting on.
+2. **A failed merge shows its evidence to the builder.** The result lists each attempt's failing tests on its own, and
+   says when the attempts failed on different tests, so the builder can judge whether its branch is at fault. The
+   baseline puts most of the slowdown in this path, beginning on 27 November.
+3. **Main-branch checks hand the lead facts, not blame.**
+   - The run record keeps `bisect` and `culprit`, because Thrum's tests read them. It also records the machine load
+     with each attempt.
+   - `fix.md` treats the bisect as evidence.
+   - The dead culprit branches for the test command go, and so does the `older_*` code.
+   - A new `main-check <name> --stop` lets the lead stop a check.
+   - A `fix` plan keeps its `[check-failure:<id>]` tag when the lead writes its own task.
+   - `main_moved_since` stays, because it is a fact, and removing it would cost the lead restarts by hand.
+   - There is no night-time exception.
+4. **A reviewer repairs its own format slips** in the same session, through `one_session`'s `owed` callback.
+5. **`within_design_next` passes the `Human decides` line through verbatim.** The regular expression goes, and no new
+   field is added. `stuck_next` stays as it is.
+6. **The supervisor's starts.**
+   - It starts next-stretch planners itself. It starts at most one at a time, respects `human hold`, never repeats a
+     planner whose last attempt didn't plan, and the sign stops waking the lead for them.
+   - New modules from `plan_ahead` stay with the lead.
+   - A run the supervisor started that ends twice the same way, with no new commit, goes to the lead. That stops
+     restart loops by counting rather than by a rule per cause.
+   - Restarts after an install stay.
+   - `legacy_run_words` stays.
+7. **The skills change with the script.** That means `stages/4-build.md` and `planner/tasks/fix.md`, with a
+   `changed` note telling a running lead to read them again.
+
+The lead is woken for every red main, as now, with no hours setting.
+
+---
+
 2 December 2026, against orchestrate 3.6.2. This plan draws on [Fable 5.2's review](fable-review-2026-12-02.md) and on Thrum's
 defect log and history. It needs your approval before any of it is built.
 
