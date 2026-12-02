@@ -177,6 +177,7 @@ def cmd_merge(a: argparse.Namespace) -> None:
         "batch": len(got.get("batch") or []) or 1, "conflicts": bool(got.get("conflicts")),
         "main_broken": bool(got.get("main_broken")), "role": os.environ.get("ORCHESTRATE_ROLE"),
         **({"rejection": asked} if got.get("rejected") or got.get("conflicts") else {}),
+        **({"detail": str(got.get("detail") or "")[:300]} if not got.get("ok") else {}),
         **{k: got[k] for k in ("flaky", "failed_tests") if k in got}})
     ok, detail = bool(got.get("ok")), got.get("detail") or ""
     out = {"result": "MERGED" if ok else "FAILED", "detail": detail}

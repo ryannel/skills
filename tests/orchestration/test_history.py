@@ -222,5 +222,16 @@ class Commands(Repo):
         self.assertNotIn("quota", row)
 
 
+    def test_an_invalid_result_keeps_its_problems_and_a_timed_out_turn_what_it_waited_on(self):
+        folder = agent_loop.loop_dir(self.root)
+        agent_loop.note_result(folder, {"result": "INVALID", "module": "core", "problems": ["a", "b"]})
+        [event] = h.result_events(folder)
+        self.assertEqual((event["kind"], event["detail"]), ("script_refused", "a; b"))
+        [timed_out] = h.ledger_events([{"exit": 124, "at": "2026-12-02T10:00:00Z", "role": "build",
+                                        "waiting_on": "exec: agent_loop.py wait 123 (open 40 min)"}])
+        self.assertEqual((timed_out["kind"], timed_out["detail"]),
+                         ("turn_timed_out", "waiting on exec: agent_loop.py wait 123 (open 40 min)"))
+
+
 if __name__ == "__main__":
     unittest.main()

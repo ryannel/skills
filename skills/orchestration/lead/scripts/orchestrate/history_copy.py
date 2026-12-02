@@ -61,7 +61,9 @@ def note_usage(worktree: Path, host: str, model: str, effort: str, session: str 
                 **({"session_cost_usd": session_cost} if session_cost is not None else {}),
                 **dict(runtime.TURN_SIZE), "version": config.VERSION,
                 **({"stderr": "\n".join(err.strip().splitlines()[-10:])[-800:]}
-                   if code not in (0, 124, 130) and err.strip() else {})}
+                   if code not in (0, 124, 130) and err.strip() else {}),
+                **({"waiting_on": waiting_on(runtime.LIVE.get("open_tool_call"))}
+                   if code == 124 and runtime.LIVE.get("open_tool_call") else {})}
         folder = Path(runtime._COMMON[key]) / "orchestrate"
         folder.mkdir(parents=True, exist_ok=True)
         with open(folder / "usage.jsonl", "a") as handle:
@@ -69,6 +71,15 @@ def note_usage(worktree: Path, host: str, model: str, effort: str, session: str 
     except Exception:
         pass
     sweep_history(worktree, budget_s=20, wait_s=0)
+    history_work_packages(worktree, only_if_moved=True)
+
+
+def waiting_on(call: dict) -> str:
+    """The tool call a turn had open when it reached the time limit, as one line: what it was waiting on, and for
+    how long."""
+    since = call.get("opened_at")
+    age = f" (open {round((time.time() - since) / 60)} min)" if isinstance(since, (int, float)) else ""
+    return f"{call.get('name')}: {str(call.get('input') or '')[:300]}{age}"
 
 
 # The hosts delete or move their session files (Claude after 30 days), so after each turn the script copies the
@@ -107,16 +118,26 @@ def sweep_history(worktree: Path, budget_s: float = 60.0, wait_s: float = 60.0, 
         return None
 
 
-def history_work_packages(worktree: Path) -> int:
-    """Writes the plan's work packages, with their reviews, into the delivery history. Returns how many."""
+def history_work_packages(worktree: Path, only_if_moved: bool = False) -> int:
+    """Writes the plan's work packages, with their reviews, into the delivery history. Returns how many. After a
+    turn it runs only when the main branch's tip has moved since the last write, so Done times stay current without
+    reading every plan after every turn."""
+    if os.environ.get("ORCHESTRATE_NO_HISTORY"):
+        return 0
     try:
         prof = settings.profile(worktree, missing_ok=True)
         ref = repository.tip(worktree, prof)
+        repo = Path(repository.repository_of(repository.git_common_dir(worktree)))
+        mark = delivery_history.project_dir(repo) / "work_packages.tip"
+        commit = repository.git(worktree, "rev-parse", ref).stdout.strip()
+        if only_if_moved and mark.exists() and mark.read_text().strip() == commit:
+            return 0
         proj = record_file.project(worktree, prof, ref)
+        rows = delivery_history.work_package_rows(proj)
+        delivery_history.write_work_packages(repo, rows, wait_s=0 if only_if_moved else 60.0)
+        mark.write_text(commit)
     except (Exception, SystemExit):
         return 0
-    rows = delivery_history.work_package_rows(proj)
-    delivery_history.write_work_packages(Path(repository.repository_of(repository.git_common_dir(worktree))), rows)
     return len(rows)
 
 

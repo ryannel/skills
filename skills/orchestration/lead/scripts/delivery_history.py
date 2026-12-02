@@ -685,9 +685,15 @@ def ledger_events(rows: list[dict]) -> list[dict]:
         kind = "turn_timed_out" if code == 124 else "turn_stopped" if code in (130, -15, 143) else "turn_failed"
         out.append({"kind": kind, "at": r.get("at"), "host": r.get("host"), "session": r.get("session"),
                     "exit": code, "class": stderr_class(r.get("stderr")) if kind == "turn_failed" else None,
-                    "detail": short(r.get("stderr"), 400) if r.get("stderr") else None,
+                    "detail": short(r.get("stderr") or (f"waiting on {r['waiting_on']}" if r.get("waiting_on") else None),
+                                    400) if r.get("stderr") or r.get("waiting_on") else None,
                     **{k: r.get(k) for k in ("role", "module", "work_package", "model", "effort", "path", "version")}})
     return out
+
+
+def problems_text(problems) -> str:
+    """An Invalid or refused result's `problems`, as one line."""
+    return problems if isinstance(problems, str) else "; ".join(map(str, problems or []))
 
 
 def result_events(orchestrate: Path) -> list[dict]:
@@ -713,7 +719,8 @@ def result_events(orchestrate: Path) -> list[dict]:
         out.append({"kind": "script_refused" if word in REFUSALS else "result", "at": r.get("at"), "result": word,
                     "module": r.get("module"), "work_package": r.get("work_package"), "host": r.get("host"),
                     "model": r.get("model"), "verdict": r.get("verdict"), "version": r.get("version"),
-                    "detail": short(r.get("reason") or r.get("why") or r.get("blocked") or r.get("last_line"), 400)})
+                    "detail": short(r.get("reason") or r.get("why") or r.get("blocked") or problems_text(r.get("problems"))
+                                     or r.get("last_line"), 400)})
     return out
 
 

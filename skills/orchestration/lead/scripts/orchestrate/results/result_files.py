@@ -299,7 +299,8 @@ def unmark(written: Path | None) -> None:
     runtime.MARKED.clear()
 
 
-RESULT_KEPT = ("result", "module", "work_package", "host", "model", "verdict", "version", "reason", "why", "blocked")
+RESULT_KEPT = ("result", "module", "work_package", "host", "model", "verdict", "version", "reason", "why", "blocked",
+               "problems")
 
 
 def note_result(folder: Path, line: dict) -> None:
@@ -309,6 +310,8 @@ def note_result(folder: Path, line: dict) -> None:
     try:
         row = {"at": helpers.now(), "command": sys.argv[1] if len(sys.argv) > 1 else "",
                **{k: (v[:400] if isinstance(v, str) else v) for k in RESULT_KEPT if (v := line.get(k)) is not None}}
+        if isinstance(row.get("problems"), list):  # an Invalid result's reason
+            row["problems"] = "; ".join(map(str, row["problems"]))[:400]
         pins = [step["host_pin"] for step in line.get("steps_run") or [] if step.get("host_pin")]
         if not pins and line.get("host_pin"):
             pins.append(line["host_pin"])
