@@ -168,7 +168,7 @@ class LeadRecords(Repo):
                         agent_loop.cmd_human(parsed)
         self.assertEqual(self.read_record().get("decisions", []), [])
 
-    def test_a_blocked_in_design_split_is_the_leads_unless_reserved(self):
+    def test_a_blocked_in_design_split_is_the_leads_with_the_reserved_decisions_in_hand(self):
         m = work_package("WP1", "blocked", ["open"])
         m["blocked"] = {"reason": "too_many_failed_reviews", "what": "The last chart cases need a separate proof"}
         self.write_done([m, work_package("WP2", "not_started", ["open"])])
@@ -182,7 +182,11 @@ class LeadRecords(Repo):
         settings = self.wt / "ORCHESTRATE.md"
         settings.write_text(settings.read_text() + "\n- **Human decides:** WP1.1; spending\n")
         self.commit_all()
-        self.assertEqual(self.cli(*args, "--within-design", "split")["next"]["decides"], "human")
+        reserved = self.cli(*args, "--within-design", "split")["next"]
+        self.assertEqual(reserved["decides"], "lead")  # the lead reads the reserved line and decides
+        self.assertIn('Human decides line reads "WP1.1; spending"', reserved["why"])
+        self.assertIn("human ask", reserved["alternative"])
+        self.assertIn("The user keeps these decisions for themselves: WP1.1; spending.", reserved["command"])
         (self.wt / "docs/plans/WATER/DESIGN.md").write_text("# Changed design")
         self.commit_all()
         self.assertIn("approved design", self.cli(*args, "--within-design", "split", code=1)["error"])

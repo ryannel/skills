@@ -103,7 +103,8 @@ Follow each result's `next`. Where it says `decides: human`, put its `ask` to th
   findings against the vision and scope document and the quality bar. A finding that asks for more is a question
   of scope, so take it to a planner, or to the user when it reopens their decision, rather than send the builder
   back. A fix that splits or trims a work package within its approved design is usually yours to decide:
-  `next --within-design` checks that and gives it to you.
+  `next --within-design` checks that and gives it to you, with the project's `Human decides` line quoted, so you can
+  tell whether the change is one the user kept for themselves.
 
 Items that need the user at the machine, for access or a device, stop the run `BLOCKED` with `needs_access` or
 `needs_hardware`. Gather them across modules so the user sits down once. Before you ask them to come, set the

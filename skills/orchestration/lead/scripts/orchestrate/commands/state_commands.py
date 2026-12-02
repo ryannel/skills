@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import signal
 import subprocess
 import time
@@ -188,7 +187,7 @@ def cmd_status(a: argparse.Namespace) -> None:
                   f"\t{m.get('name', '')}" + ("\t" + "; ".join(flags) if flags else ""))
 
 
-def within_design_next(worktree: Path, prof: dict, ref: str, stem: str, m: dict, change: str) -> dict | None:
+def within_design_next(worktree: Path, prof: dict, ref: str, stem: str, m: dict, change: str) -> dict:
     """Route a lead-confirmed split or trim through a planner, respecting the design and reserved decisions."""
     if m.get("status") != "blocked" or record_file.blocked_of(m)["reason"] not in (*terms.REPLAN_LIFTS,
                                                                                    "too_many_failed_reviews"):
@@ -201,23 +200,27 @@ def within_design_next(worktree: Path, prof: dict, ref: str, stem: str, m: dict,
     if not record_file.authorised(m, record):
         raise SystemExit("error: --within-design needs authorised work package definitions")
     mid = m["id"]
-    reserved = (prof["bounds"].get("Human decides") or "").casefold()
-    verbs = r"split(?:s|ting)?" if change == "split" else r"trim(?:s|ming)?"
-    names = [stem, mid, *(i["id"] for i in m["items"])]
-    if re.search(r"\b(?:" + "|".join([verbs, *(re.escape(n.casefold()) for n in names)]) + r")\b", reserved):
-        return None
+    reserved = (prof["bounds"].get("Human decides") or "").strip()
     goal = ("Split the work into work packages that can each be proved and reviewed" if change == "split" else
             "Trim the work package to what its approved design requires")
     task = (f"Unblock {stem} {mid}. {goal}. Keep the approved design, user requirements and quality bar. "
             "Use the latest review and the builder's handoff to identify what this plan must still cover. "
             "If the change would alter the approved design or drop a user requirement, leave the plan as it is "
-            "and report the decision needed.")
+            "and report the decision needed."
+            + (f" The user keeps these decisions for themselves: {reserved}. If the change falls under one, leave the "
+               "plan as it is and report the decision needed." if reserved else ""))
+    question = f"May the lead {change} {stem} {mid} within its approved design?"
+    ask = commandline.loop_cmd("human", "ask", "--id", f"{change}-{stem}-{mid}", "--module", stem, "--work-package",
+                               mid, "--worktree", worktree, "--asked", question)
+    # Whether the change is one the user reserved takes reading the line, so the lead decides, with the line in hand.
     return commandline.next_cmd(commandline.loop_cmd("plan", "--worktree", worktree, *commandline.module_args(stem),
                                                      "--kind", "change", "--task", task),
                                 "lead",
-                                f"the lead confirmed an in-design {change} can unblock {stem} {mid}; a planner writes "
-                                f"it",
-                                decides="lead")
+                                f"the lead confirmed an in-design {change} can unblock {stem} {mid}; a planner writes it"
+                                + (f". The project's Human decides line reads \"{reserved}\": if this {change} falls "
+                                   "under it, run `alternative` to ask the user instead, and give their answer to a "
+                                   "planner once they decide" if reserved else ""),
+                                decides="lead", **({"alternative": ask} if reserved else {}))
 
 
 def cmd_next(a: argparse.Namespace) -> None:
@@ -250,19 +253,7 @@ def cmd_next(a: argparse.Namespace) -> None:
     if change := getattr(a, "within_design", None):
         if not ref:
             raise SystemExit("error: can't check the approved design at the main branch's tip")
-        if proposed := within_design_next(worktree, prof, ref, stem, work_package, change):
-            then = proposed
-        else:
-            mid = work_package["id"]
-            question = f"May the lead {change} {stem} {mid} within its approved design?"
-            then = commandline.next_cmd(commandline.loop_cmd("human", "ask", "--id", f"{change}-{stem}-{mid}",
-                                                             "--module", stem,
-                                                             "--work-package", mid, "--worktree", worktree, "--asked",
-                                                             question),
-                                        "lead",
-                                        f"the project's Human decides line reserves this {change}. Record the question "
-                                        "and give the user's answer to a planner once they decide",
-                                        ask=question, decides="human")
+        then = within_design_next(worktree, prof, ref, stem, work_package, change)
         message = then["why"]
     emit.emit("ESCALATION", module=stem, work_package=work_package["id"], **counts, action=action, message=message,
               **({"next": then} if then else {}))

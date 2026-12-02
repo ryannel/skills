@@ -282,6 +282,9 @@ elif role == "review":
         subprocess.run(os.environ["FAKE_DURING"], shell=True, check=True, capture_output=True)
     d = json.loads(path.read_text())
     target = next((m for m in d["work_packages"] if m["status"] == "ready_for_review"), None)
+    repairing = target is None
+    if repairing:  # a turn asked to repair the review's form: the work package it already judged
+        target = next((m for m in d["work_packages"] if any(i.get("verdict") for i in m["items"])), None)
     ev = cwd / ".orchestrate/evidence/WATER"
     ev.mkdir(parents=True, exist_ok=True)
     if mode == "design":
@@ -327,7 +330,7 @@ elif role == "review":
             if os.environ.get("FAKE_FOR_PLANNER"):  # a finding only a planner can settle
                 for f in target["findings"]:
                     f["planner"] = os.environ["FAKE_FOR_PLANNER"]
-            if os.environ.get("FAKE_NO_FINDINGS"):
+            if os.environ.get("FAKE_NO_FINDINGS") and not (repairing and os.environ.get("FAKE_REPAIR")):
                 target.pop("findings")
         if mode == "delete":
             d["work_packages"] = [m for m in d["work_packages"] if m is target or m["status"] != "not_started"]

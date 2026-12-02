@@ -4367,7 +4367,17 @@ class FirstRuns(Repo):
             self.assertEqual(bad["result"], "INVALID", bad)
             self.assertIn("the last line says FAIL, but findings is empty; list each Must Fix with a short name",
                           bad["problems"])
+            # the same reviewer was asked to repair it before the review was refused
+            turns = [json.loads(l) for l in open(os.environ["FAKE_LOG"]) if json.loads(l)["role"] == "review"]
+            self.assertEqual(len(turns), 3, turns)
             self.assertEqual(self.read_done()["work_packages"][0]["status"], "ready_for_review")
+        with self.subTest("a reviewer that repairs its findings when asked is counted"):
+            self.setUp()
+            commit = self.ready_for_review()
+            os.environ.update(FAKE_NO_FINDINGS="1", FAKE_REPAIR="1", FAKE_REVIEW="fail")
+            repaired = self.review(commit=commit)
+            self.assertEqual((repaired["result"], repaired["verdict"]), ("REVIEWED", "FAIL"), repaired)
+            os.environ.pop("FAKE_REPAIR")
         with self.subTest("a pass merges with no findings, whatever the reviewer listed"):
             self.setUp()
             commit = self.ready_for_review()

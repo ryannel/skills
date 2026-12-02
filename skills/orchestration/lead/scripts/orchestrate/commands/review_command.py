@@ -305,12 +305,68 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     except helpers.TipError as e:
         return _result("SCRIPT_FAILED", **info, reason=str(e))
     seen = repository.reflog_size(tree)
+    def judge_format(last_line: str) -> dict:
+        """The review as the reviewer left it, and what about its form stops the script counting it: the review
+        file, the last line, and the done-when file's verdicts and findings."""
+        problems: list[str] = []
+        review_text = latest.read_text(errors="replace") if latest.is_file() else None
+        if not review_text or review_text == before_review:
+            problems.append(f"didn't write the review to {review_path}")
+        m = REVIEW_LINE.match(last_line.strip("`* "))
+        verdict = (m.group(1) or m.group(3)) if m else ""
+        after = None
+        filled: list[str] = []  # the bookkeeping fields the script worked out for the reviewer
+        tally: dict = {}  # the failed review's counts, worked out from its verdicts and findings
+        if not design:
+            if m and m.group(2) != mid:
+                problems.append(f"the last line names {m.group(2)}, but the review was of {mid}")
+            try:
+                after = json.loads((tree / done_path).read_text())
+            except json.JSONDecodeError as e:
+                after = None
+                problems.append(f"{done_path} isn't valid JSON after the review: {e}")
+            if after is not None and verdict in ("PASS", "FAIL"):
+                filled = derive_review_fields(after, mid, verdict, review_path)
+            if after is not None:
+                problems += done_when.validate(after, key) or done_when.delta_problems(before_doc, after, "review", mid)
+                reviewed = done_when.find(after, mid) if not done_when.validate(after, key) else None
+                if reviewed:
+                    verdicts = [i.get("verdict", "") for i in reviewed["items"]]
+                    if "" in verdicts:
+                        problems.append("every item needs a verdict")
+                    if verdict == "PASS" and set(verdicts) != {"pass"}:
+                        problems.append("the last line says PASS, but not every verdict is pass")
+                    tally = {"fail": verdicts.count("fail"), "could_not_judge": verdicts.count("could_not_judge"),
+                             "outside_the_items": sum(1 for f in reviewed.get("findings") or []
+                                                      if isinstance(f, dict) and not f.get("item"))}
+                    found = reviewed.get("findings") or []
+                    if verdict == "FAIL":
+                        named = {f.get("item") for f in found if isinstance(f, dict)}
+                        unnamed = [i["id"] for i in reviewed["items"] if i.get("verdict") != "pass" and i["id"] not in named]
+                        if not found:
+                            problems.append("the last line says FAIL, but findings is empty; list each Must Fix "
+                                            "with a short name")
+                        elif unnamed:
+                            problems.append(f"findings names no finding for {', '.join(unnamed)}, which didn't pass")
+        return {"problems": problems, "review_text": review_text, "verdict": verdict, "after": after,
+                "filled": filled, "tally": tally, "reviewed": reviewed if after is not None and not design else None,
+                "found": found if after is not None and not design and reviewed else []}
+
     def owed(msg: str) -> str | None:
-        """None once the reviewer has ended with its verdict, or, for a work package, with Needs Access."""
+        """None once the reviewer has ended with its verdict, or, for a work package, with Needs Access. A verdict
+        whose review or done-when file the script can't count goes back to the same reviewer to repair, since it
+        still holds the context of the review, and a fresh review would cost the whole turn again."""
         line = headless_turns.report_line(msg)
-        if line.startswith(wanted) or (not design and headless_turns.blocked_report(line)[0] == "needs_access"):
+        if not design and headless_turns.blocked_report(line)[0] == "needs_access":
             return None
-        return prompts.FINISH
+        if not line.startswith(wanted):
+            return prompts.FINISH
+        slips = judge_format(line)["problems"]
+        if not slips:
+            return None
+        return ("The script can't count your review yet, because of its form: " + "; ".join(slips[:10]) + ". Fix "
+                "only these, in the review and the done-when file, and end again with your verdict line. Where the "
+                "last line and the item verdicts disagree, decide which is right.")
 
     out = plan_command.one_session(host, prof, model, effort, tree, prompt, "review", owed,
                                    a.turn_timeout_hours * 3600,
@@ -319,6 +375,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
                                                            review=f"{review_path} (and files under {captures}/)")[0] +
                                    (f"\n\nThe lead's design criteria:\n{a.brief}" if getattr(a, "brief", None) else ""))
     result = out.pop("result")
+    if result == "UNFINISHED" and headless_turns.report_line(out.get("report") or "").startswith(wanted):
+        result = "FINISHED"  # it gave its verdict but didn't repair its form; the checks below say what is wrong
     launch = launching.launch_record(host, model, effort, runtime.SESSION_PATH.get("path"), out.pop("observed", None))
     if out.get("usage"):
         launch["usage"] = out["usage"]
@@ -391,45 +449,10 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     allowed = set() if design else {done_path}
     changed = repository.changed_paths(tree, start)
     problems = [f"changed {p}, which a reviewer doesn't own" for p in changed if p not in allowed]
-    review_text = latest.read_text(errors="replace") if latest.is_file() else None
-    if not review_text or review_text == before_review:
-        problems.append(f"didn't write the review to {review_path}")
-    m = REVIEW_LINE.match(out["last_line"].strip("`* "))
-    verdict = (m.group(1) or m.group(3)) if m else ""
-    after = None
-    filled: list[str] = []  # the bookkeeping fields the script worked out for the reviewer
-    tally: dict = {}  # the failed review's counts, worked out from its verdicts and findings
-    if not design:
-        if m and m.group(2) != mid:
-            problems.append(f"the last line names {m.group(2)}, but the review was of {mid}")
-        try:
-            after = json.loads((tree / done_path).read_text())
-        except json.JSONDecodeError as e:
-            after = None
-            problems.append(f"{done_path} isn't valid JSON after the review: {e}")
-        if after is not None and verdict in ("PASS", "FAIL"):
-            filled = derive_review_fields(after, mid, verdict, review_path)
-        if after is not None:
-            problems += done_when.validate(after, key) or done_when.delta_problems(before_doc, after, "review", mid)
-            reviewed = done_when.find(after, mid) if not done_when.validate(after, key) else None
-            if reviewed:
-                verdicts = [i.get("verdict", "") for i in reviewed["items"]]
-                if "" in verdicts:
-                    problems.append("every item needs a verdict")
-                if verdict == "PASS" and set(verdicts) != {"pass"}:
-                    problems.append("the last line says PASS, but not every verdict is pass")
-                tally = {"fail": verdicts.count("fail"), "could_not_judge": verdicts.count("could_not_judge"),
-                         "outside_the_items": sum(1 for f in reviewed.get("findings") or []
-                                                  if isinstance(f, dict) and not f.get("item"))}
-                found = reviewed.get("findings") or []
-                if verdict == "FAIL":
-                    named = {f.get("item") for f in found if isinstance(f, dict)}
-                    unnamed = [i["id"] for i in reviewed["items"] if i.get("verdict") != "pass" and i["id"] not in named]
-                    if not found:
-                        problems.append("the last line says FAIL, but findings is empty; list each Must Fix "
-                                        "with a short name")
-                    elif unnamed:
-                        problems.append(f"findings names no finding for {', '.join(unnamed)}, which didn't pass")
+    judged_form = judge_format(out["last_line"])
+    problems += judged_form["problems"]
+    review_text, verdict, after = judged_form["review_text"], judged_form["verdict"], judged_form["after"]
+    filled, tally = judged_form["filled"], judged_form["tally"]
     if problems:
         return _result("INVALID", **info, merged=False, problems=problems[:20], last_line=out["last_line"],
              session=out.get("session"))

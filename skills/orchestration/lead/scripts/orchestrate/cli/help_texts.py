@@ -413,8 +413,9 @@ next  --module CORE --worktree PATH --work-package WP2   ESCALATION: what to do 
       builder's message, or for `diagnosis` the planner's task), and `next` the command.
       Pass --within-design split or --within-design trim after verifying that it unblocks work without changing
       the approved design, user requirements or quality bar. `next` checks the design is approved at the tip and
-      gives the lead the decision (`decides: lead`) and a change task for a planner. The decision stays with the
-      user if the project's `Human decides` line names that kind of change, the module, work package or an item ID.
+      gives the lead the decision (`decides: lead`) and a change task for a planner. When the project has a `Human
+      decides` line, `why` quotes it and `alternative` asks the user: if the change falls under the line, run that
+      instead. The planner's task carries the line too.
       The counts, kept by the script on each work package: `failed_reviews`, and `failed_reviews_with_repeat` for
       failed reviews that failed an item an earlier counted review failed, or repeated an earlier finding by name.
       An item that fails again counts even when its finding is new, since the item still isn't done. The first
