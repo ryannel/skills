@@ -245,8 +245,9 @@ def merge_candidate(tree: Path, prof: dict, runs: list[dict], several: bool = Fa
     retry = merge_test_attempt(tree, prof, runs)
     verdict, cause = main_branch_checks.main_check_verdict([first, retry])
     return ("flake" if cause == "load_or_flake" else
-            "unjudged" if cause == "checkout" else verdict), {**retry, "failed_tests": item_checks.failed_tests([first,
-                                                                                                                 retry])}
+            "unjudged" if cause == "checkout" else verdict), {
+        **retry, "failed_tests": item_checks.failed_tests([first, retry]),
+        "attempt_tests": [sorted(item_checks.failed_test_labels(a)) if a["exit"] else [] for a in (first, retry)]}
 
 
 def merge_candidate_result(prof: dict, verdict: str, failure: dict) -> dict:
@@ -263,11 +264,26 @@ def merge_candidate_result(prof: dict, verdict: str, failure: dict) -> dict:
                 "detail": f"Command `{command}` couldn't judge your branch. Run merge again.{whole}{names} "
                           f"The end of stderr: {failure['err'][-400:]}"}
     outcome = "timed out" if failure.get("cause") == "timeout" else f"exited {failure['exit']}"
-    return {"ok": False, "failed_tests": tests, "detail": (
+    return {"ok": False, "failed_tests": tests, **({"attempt_tests": failure["attempt_tests"]}
+                                                   if failure.get("attempt_tests") else {}), "detail": (
         f"{'Setup' if failure.get('problem') else 'Test'} command `{command}` {outcome} with your "
         "branch on top of the main branch's tip and the branches ahead of it in the merge queue. The command failed "
-        f"twice with your branch and passed without it. Nothing of yours landed.{whole}{names} "
+        f"twice with your branch and passed without it. Nothing of yours landed.{whole}{names}"
+        f"{attempts_text(failure.get('attempt_tests'))} "
         f"The end of its stdout: {failure['out'][-400:]} The end of its stderr: {failure['err'][-400:]}")}
+
+
+def attempts_text(attempt_tests: list[list[str]] | None) -> str:
+    """What each failing attempt reported, so the builder can judge whether its branch is the cause. Two attempts
+    that failed on different tests often point at a test that fails under load rather than at the branch."""
+    if not attempt_tests or len(attempt_tests) < 2 or not all(attempt_tests):
+        return ""
+    each = "; ".join(f"attempt {i + 1}: {', '.join(t)}" for i, t in enumerate(attempt_tests))
+    if set(attempt_tests[0]) & set(attempt_tests[1]):
+        return f" Each attempt's failing tests: {each}."
+    return (f" The two attempts failed on different tests ({each}). That often means a test that fails under load "
+            "rather than your change, so read whether your branch touches what they test: if it doesn't, run merge "
+            "again; if it does, fix it.")
 
 
 def compare_merge_base(tree: Path, prof: dict, base: str, runs: list[dict], failure: dict,

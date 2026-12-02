@@ -4979,6 +4979,17 @@ class FirstRuns(Repo):
         self.assertTrue(agent_loop.plans_clash("SKY", "sky") and agent_loop.plans_clash(None, "SKY"))
         self.assertFalse(agent_loop.plans_clash("SKY", "WATER"))
 
+    def test_a_failed_merge_shows_each_attempts_failing_tests(self):
+        prof = {"test_command": "./dev check"}
+        failure = {"exit": 1, "out": "", "err": "", "failed_tests": ["a", "b"], "attempt_tests": [["a"], ["b"]]}
+        detail = agent_loop.merge_candidate_result(prof, "fail", failure)["detail"]
+        self.assertIn("failed on different tests (attempt 1: a; attempt 2: b)", detail)
+        self.assertIn("run merge again", detail)
+        failure["attempt_tests"] = [["a"], ["a", "b"]]
+        detail = agent_loop.merge_candidate_result(prof, "fail", failure)["detail"]
+        self.assertIn("Each attempt's failing tests: attempt 1: a; attempt 2: a, b.", detail)
+        self.assertNotIn("different tests", detail)
+
     def test_a_module_planner_that_backs_off_for_a_whole_project_planner_no_longer_reads_as_running(self):
         folder = agent_loop.loop_dir(self.wt)
         real = agent_loop.run_holder
