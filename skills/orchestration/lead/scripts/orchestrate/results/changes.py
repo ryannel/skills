@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.6.1": [
+        "A run that ended Blocked on a broken main branch is started again by the supervisor only once the main "
+        "branch's tip has moved since it stopped and no test command or main-branch check still fails there. Before, "
+        "a builder that reported the main branch broken on its own, without a `merge` that saved the failure, was "
+        "started again at once, again and again.",
+    ],
     "3.6.0": [
         "The script's code moved from `agent_loop.py` into the `orchestrate/` package beside it, one module per job. "
         "Nothing a command does or prints changed. `agent_loop.py` is still the script to run and to load by file path, "

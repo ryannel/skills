@@ -330,6 +330,17 @@ def supervisor_launch(argv: list[str], where: Path, log_path: Path) -> None:
                          stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
 
 
+def main_moved_since(worktree: Path, prof: dict, last: dict) -> bool:
+    """Whether the main branch's tip has a commit newer than the result `last`, so a run that stopped on a broken main
+    branch has something new to try. When either time can't be read, it assumes the tip moved."""
+    try:
+        ended = Path(last["result_file"]).stat().st_mtime
+        tip = repository.git(worktree, "log", "-1", "--format=%ct", repository.base_ref(prof)).stdout.strip()
+        return int(tip) > ended
+    except (KeyError, TypeError, ValueError, OSError, SystemExit):
+        return True
+
+
 def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list[str]:
     """Starts a run for each module whose next step is routine, up to the free builder slots, and returns their
     names. With no Builders line it starts none, because the user hasn't agreed the first build yet."""
@@ -339,7 +350,7 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
     folder = repository.loop_dir(worktree)
     busy = {(r.get("module") or "").upper() for r in look["loops"]}
     out = []
-    red = any(b["check"] == "test command" for b in look.get("broken", []))
+    red = any(b.get("cause") != "load_or_flake" for b in look.get("broken", []))
     for key, step in sorted(look["steps"].items()):
         stem = step.get("module") or key
         if len(out) >= free:
@@ -349,7 +360,10 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
                 stem.upper() in busy or time.time() - started.get(stem, 0.0) < SUPERVISOR_RESTART_S:
             continue
         last = watch.latest_result(folder, stem)
-        recovered_main = (last or {}).get("reason") == "main_broken" and not red
+        # A builder can report the main branch broken without a merge that saved the failure, and then nothing
+        # here shows main red. Starting it again before the tip has moved would only end the same way.
+        recovered_main = (last or {}).get("reason") == "main_broken" and not red and main_moved_since(worktree, prof,
+                                                                                                       last)
         recovered_host = False
         if (last or {}).get("routing_unavailable"):
             role = {"ready_for_review": "review", "design_not_approved": "design"}.get(status, "build")

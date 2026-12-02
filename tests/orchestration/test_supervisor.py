@@ -268,6 +268,32 @@ class StartingBuilders(Clean):
         self.assertEqual(self.fill(look(steps, loops=[{"role": "review", "module": "A"}])), [])
         self.assertEqual(self.fill(look(steps), started={"A": time.time()}), [])
 
+    def test_a_run_stopped_by_a_broken_main_starts_again_only_once_main_has_moved_and_shows_nothing_red(self):
+        steps = {"A": step("A", "can_start")}
+        self.results["A"] = {"result": "BLOCKED", "reason": "main_broken", "module": "A"}
+        moved = {"value": False}
+        with mock.patch.object(agent_loop, "main_moved_since", lambda worktree, prof, last: moved["value"]):
+            self.assertEqual(self.fill(look(steps)), [])  # the builder's own report, and the tip hasn't moved
+            moved["value"] = True
+            red = [{"check": "exact-images", "cause": "regression"}]
+            self.assertEqual(self.fill(look(steps, broken=red)), [])  # a main-branch check still fails
+            flaky = [{"check": "exact-images", "cause": "load_or_flake"}]
+            self.assertEqual(self.fill(look(steps, broken=flaky)), ["A"])
+
+    def test_main_has_moved_when_its_tip_is_newer_than_the_result(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        result = Path(folder.name) / "A-run.json"
+        result.write_text("{}")
+        os.utime(result, (1000, 1000))
+        tip = mock.Mock(stdout="2000\n")
+        with mock.patch.object(agent_loop, "git", lambda *a: tip), \
+                mock.patch.object(agent_loop, "base_ref", lambda prof: "origin/main"):
+            self.assertTrue(agent_loop.main_moved_since(Path("/repo"), {}, {"result_file": str(result)}))
+            tip.stdout = "999\n"
+            self.assertFalse(agent_loop.main_moved_since(Path("/repo"), {}, {"result_file": str(result)}))
+        self.assertTrue(agent_loop.main_moved_since(Path("/repo"), {}, {}))
+
     def test_a_module_runs_in_its_own_worktree_and_never_in_the_main_checkout(self):
         main, own = Path("/repo"), Path("/repo/.claude/worktrees/water")
         with mock.patch.object(agent_loop, "main_checkout", lambda worktree: main), \
