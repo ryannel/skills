@@ -1,6 +1,6 @@
 ---
 name: dogfood-ui
-description: Uses a web app in a real browser as a curious human would, maps its surfaces and user-question navigation graph, fixes dead ends, data mismatches, pattern gaps and visual flaws, and verifies every fix from screenshots. Use when asked to dogfood a UI, walk through an app's flows, audit navigation and polish, or find why a frontend feels confusing or incomplete. Not for backend-only tests, isolated unit tests, or designing a brand-new product from scratch.
+description: Uses a web app in a real browser as a curious human would, maps its surfaces and user-question navigation graph, fixes dead ends, inconsistent interactions, data mismatches, pattern gaps and visual flaws, and verifies every fix from screenshots. Use when asked to dogfood a UI, run a UX pass, walk through an app's flows, audit navigation and polish, or find why a frontend feels confusing or incomplete. Not for backend-only tests, isolated unit tests, or designing a brand-new product from scratch.
 ---
 
 # Dogfood UI
@@ -19,6 +19,14 @@ On every surface, look at each piece of information shown (every count, chip, ro
 - **Can I inspect this in one click — including truncated items and diagram edges?** If the UI names something or truncates it (an endpoint, table, `+4 more columns…`, an arrow with a count pill, a dependency, an error or a step), a user should be able to click it to peek the full details in place or jump straight to its definition, not hunt for it manually.
 - **Can I zoom out to the bigger picture?** When inspecting a detail inside a narrow view (such as a table in a diff, or a step in a flow), can I reach the full database, service or system view cleanly?
 - **Do I know what state I'm looking at, and does Back always return to the previous thing I looked at?** Context that changes meaning (such as proposed changes vs. current production, or a filtered subset) must be unmistakable. Test both the UI's Back button and native Browser Back after *every* transition — including in-page view switches (tabs, diagram vs. table views, foreign-key jumps, drawer selections). If Back skips over what you were just looking at, treat it as a navigation bug.
+
+## Check how interactions feel, not just where links go
+
+A surface can answer every question and still feel awkward to use when its controls behave inconsistently. Test the same gestures across different kinds of items on the page and notice when the app surprises you:
+
+- **Same gesture, same result.** Compare single-click, double-click, hover, and action buttons across peer elements — for example, clicking a group card versus a service card on a canvas. Flag cases where clicking one card selects it while clicking its neighbor expands it, where a card carries a button that duplicates clicking the card itself, or where a tooltip describes behavior the control does not perform.
+- **Keep what the user clicked in sight and in the same visual state.** When hovering highlights relationships, selecting should highlight them just as clearly. When opening a drawer, expanding a container, or toggling a filter changes the layout, the item the user clicked should stay visible and the viewport should not jump or reset zoom unless the user asked to refit.
+- **Trim overlapping controls and hidden dead ends.** Watch for two or three controls that narrow the same view in slightly different ways, checkboxes in the same menu that flip polarity between "show X" and "hide Y", and actions that vanish when the user zooms out or narrows the window.
 
 ## Look for craft and proven patterns
 
