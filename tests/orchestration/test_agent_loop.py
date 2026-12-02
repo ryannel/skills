@@ -5189,7 +5189,8 @@ class FirstRuns(Repo):
         self.git("pull", "-q", "--rebase", "origin", "main")
         os.environ.update(FAKE_REVIEW="design")
         self.review("design", module="PAY", commit=None)
-        self.assertIn("docs/plans/PAY/RECORD.json under `tasks`", self.calls()[-1]["argv"][-1])
+        # the reviewer's first prompt carries it; a repair turn after it carries only the form problems
+        self.assertTrue(any("docs/plans/PAY/RECORD.json under `tasks`" in c["argv"][-1] for c in self.calls()))
 
     def test_r12_a_planners_assumptions_are_counted_and_reported(self):
         os.environ.update(FAKE_ASSUME="\n\n## Open for the user\n\n- Assumption: accents means any letter with a Latin base\n"
