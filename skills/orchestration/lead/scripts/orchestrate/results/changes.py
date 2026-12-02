@@ -6,6 +6,29 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.7.0": [
+        "The script hands over evidence and the agents judge it. A running lead should read `stages/4-build.md` again, "
+        "and planners read `tasks/fix.md` fresh when they start.",
+        "A failing main branch no longer names a culprit or writes a fix task around one. The fix task carries each "
+        "attempt's failing tests, the machine's load and the bisect's result as evidence, and asks the planner to read "
+        "it and change the task if the evidence points elsewhere. `main-check NAME --stop` ends a check run in flight. "
+        "The code for judging failures recorded by older versions is gone.",
+        "A merge whose attempts failed on different tests says so in `attempt_tests`, and asks the builder to judge "
+        "whether its branch is the cause.",
+        "A reviewer whose verdict line has a format problem gets one turn to repair it, instead of the whole review "
+        "being thrown away as INVALID.",
+        "A design approved within its limits always goes to the lead, with the Human decides line quoted, and the lead "
+        "judges whether it reserves the decision for the user. The script no longer guesses from the words in it.",
+        "The supervisor starts the planner for a module's next stretch, one at a time and once per stretch. A run it "
+        "started that ends the same way twice, with neither the module's branch nor the main branch moving, gets no "
+        "third start, and `flow` shows a `repeating` sign.",
+        "Design reviews no longer go round without end. A design the round limit approved stays at the limit when "
+        "another module's revision changes it, so the revision is approved as it stands instead of starting a new "
+        "round. A design review refused because nothing changed now goes ahead once a planner was given the findings "
+        "and left the design as it was.",
+        "The delivery history keeps the reason for each refusal, the time a work package was Done, why a merge failed, "
+        "and what a turn that hit its time limit was waiting on.",
+    ],
     "3.6.2": [
         "Two planners started together, one for a module and one for the whole project, no longer wait on each other. "
         "A module planner that steps back for a whole-project planner now clears its process ID from its lock, so the "

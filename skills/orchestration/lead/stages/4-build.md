@@ -17,7 +17,7 @@ Contents:
 The script's supervisor keeps as many builders busy as the ready work and the builder limit allow: it takes every routine `next` step itself and
 wakes you for the rest, so a wake is always something for your judgement, and a routine step in it is already
 started. Start a `run` yourself only for what the supervisor can't choose, such as a `--message`, `--fresh` or
-another host. When a result carries `wake`, your host gives the script no way to wake you: start its command in the
+another host. It also starts the planner for a module's next stretch, because the script writes that task whole; hold the stretch with `human hold` when you want to change the task first. When a run the supervisor started ends the same way twice with nothing new to try, it starts no third and `flow` shows a `repeating` sign: read why it keeps ending there, since another identical run would only end there again. When a result carries `wake`, your host gives the script no way to wake you: start its command in the
 background, and again when it ends, or a stopped run waits until you next look.
 
 Start a planner as soon as you know one is needed. `plan` waits its own turn: planners for different modules run
@@ -61,6 +61,7 @@ stop, or ask the user.
 A test that keeps flaking costs every merge and main-branch check a retry, and on a loaded machine it can hold the
 whole queue. When `flow` shows the same tests flaking, find out whether the tests or the load is the cause, and have
 a planner fix the tests or reduce the load, since the script only stops a flake from blaming anyone.
+When the main branch fails, the script gathers the evidence: each attempt's failing tests, the load, and the bisect's result. The bisect is evidence, not a verdict, because a different test failing at each step or an install in between can point it at the wrong commit. The fix task the script writes says so, and you can change it with `--task` before starting the planner. When a main-branch check run is no longer worth its time, such as one on a tip that has moved on, `main-check NAME --stop` ends it.
 
 ## You own delivery
 

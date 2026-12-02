@@ -276,8 +276,12 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
                                                                                                                  stem),
                                                    repository.show(worktree, start, layout.design_rel(prof,
                                                                                                       stem))) if design else ("", None)
+    # A planner given the findings since that review may have judged the design right as it stands; then the review
+    # goes ahead, and the reviewer reads the planner's task and log beside the unchanged design.
+    planner_since = any((task.get("at") or "") > ((rec.get("design") or {}).get("at") or "~")
+                        for task in rec.get("tasks") or [])
     if design and any_change is False and (rec.get("design") or {}).get("verdict") == "changes" and \
-            not (getattr(a, "brief", None) and a.brief != rec["design"].get("brief")):
+            not planner_since and not (getattr(a, "brief", None) and a.brief != rec["design"].get("brief")):
         why = (f"nothing in {stem}'s items or design has changed since its design review asked for changes "
                f"({rec['design'].get('review')}), so a new review would only repeat it; the planner hasn't acted yet")
         return _result("INVALID", **info, problems=[why], next=design_review_next(

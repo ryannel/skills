@@ -686,7 +686,8 @@ watch --worktree PATH [--runs]
       builder slot for {helpers.limit_text(watch.READY_IDLE_WARN_S)} (except work stopped by `pause`), a planner queued for
       {helpers.limit_text(watch.PLANNER_QUEUE_WARN_S)}, work held by a quiet window for {helpers.limit_text(quiet_window.QUIET_WARN_S)} with the
       holder named, a module
-      with one planned work package left, a stalled merge queue, a low or soon-to-fill disk, and a main-branch
+      with one planned work package left, a run the supervisor started that ended the same way twice with neither
+      the module's branch nor the main branch moving (`repeating`; it starts no third), a stalled merge queue, a low or soon-to-fill disk, and a main-branch
       check failing or showing the same flaky test in consecutive runs. The merge queue warns after six times
       the median recent test command duration without a landing or a new confirmed rejection. The warning takes
       at least {helpers.limit_text(watch.MERGE_QUEUE_WARN_S)} and at most {helpers.limit_text(watch.MERGE_QUEUE_WARN_MAX_S)}.
@@ -715,6 +716,11 @@ supervise --worktree PATH [--status | --stop | --test-wake]
       a passed review, or a `next` that is a plain `run` or `review` of the module). A result that asks the lead
       or the user (Blocked, PAUSED, stalled, a --message, --fresh or another host) waits for the lead. It starts
       nothing with no Builders count, or while the test command fails on the main branch.
+      It starts the planner for a module's next stretch when that step is waiting for planning, since the
+      script writes that task whole: one at a time, once per stretch, and none while another planner runs, a
+      quiet window holds or the stretch is held with `human hold`.
+      It starts no third run for a module whose last two runs it started ended the same way with neither the
+      module's branch nor the main branch moving, and `flow` shows that as a `repeating` sign for the lead.
       It wakes the lead, through `watch` when one waits, and otherwise through the lead's host: a message to the
       Claude Code session's inbox socket (cross-session messaging, Claude Code 2.1.224 or later), a queued message
       on a Codex thread the desktop app holds (`codex queue`), or the settings' `Lead wake` command. How to reach

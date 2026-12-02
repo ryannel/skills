@@ -188,13 +188,19 @@ DESIGN_REVIEW_ROUNDS = 2
 
 
 def design_changes_in_a_row(rec: dict) -> list[dict]:
-    """The counted design reviews that asked for changes since the design was last approved, oldest first. A review
-    that judged a plan which changed while it ran (`not_counted`) is skipped, as everywhere."""
+    """The counted design reviews that asked for changes since a review or the user last approved the design, oldest
+    first. A review that judged a plan which changed while it ran (`not_counted`) is skipped, as everywhere. An
+    approval by the round limit doesn't start the count again: when another module's revision later changes this
+    design, the revision is approved as it stands rather than starting a new round of reviews, since designs that
+    depend on each other would otherwise send each other back for review without end."""
     entries = sorted((d for d in [*(rec.get("design_history") or []), rec.get("design") or {}]
                       if d and not d.get("not_counted")), key=lambda d: d.get("at") or "")
     run: list[dict] = []
     for d in entries:
-        run = run + [d] if d.get("verdict") == "changes" else []
+        if d.get("verdict") == "changes":
+            run = run + [d]
+        elif d.get("by") != "review_limit":
+            run = []
     return run
 
 

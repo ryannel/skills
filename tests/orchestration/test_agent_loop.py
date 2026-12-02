@@ -1978,13 +1978,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -6287,6 +6287,21 @@ class DesignReReview(Repo):
         self.assertIn("the planner hasn't acted yet", again["problems"][0])
         self.assertIn(" plan --worktree ", again["next"]["command"])
 
+    def test_an_unchanged_design_is_reviewed_again_once_a_planner_was_given_the_findings(self):
+        # the planner may judge the design right as it stands; refusing its review then loops for ever
+        self.write_done([work_package("WP1", "not_started", ["open"], inspect="frames")], design_ok=False)
+        self.commit_all()
+        os.environ.update(FAKE_REVIEW="design_changes")
+        self.review("design", commit=None)
+        self.git("pull", "-q", "--rebase", "origin", "main")
+        path = self.wt / "docs/plans/WATER/RECORD.json"
+        rec = json.loads(path.read_text())
+        rec.setdefault("tasks", []).append({"task": "resolve the findings", "at": "9999-01-01T00:00:00Z"})
+        path.write_text(json.dumps(rec))
+        self.commit_all()
+        again = self.review("design", commit=None)
+        self.assertEqual(again["result"], "REVIEWED", again)
+
     def test_the_planners_answer_to_the_second_design_changes_is_approved_without_another_review(self):
         self.write_done([work_package("WP1", "not_started", ["open"], inspect="frames")], design_ok=False)
         self.commit_all()
@@ -6317,6 +6332,15 @@ class DesignReReview(Repo):
         rec = {"design_history": [{"verdict": "changes", "at": "1"}, {"verdict": "ok", "at": "2"},
                                   {"verdict": "changes", "at": "3", "not_counted": "the plan changed"}],
                "design": {"verdict": "changes", "at": "4"}}
+        self.assertEqual([d["at"] for d in agent_loop.design_changes_in_a_row(rec)], ["4"])
+
+    def test_an_approval_by_the_round_limit_does_not_start_the_count_again(self):
+        # linked designs revised by each other's planners would otherwise go back for review without end
+        rec = {"design_history": [{"verdict": "changes", "at": "1"}, {"verdict": "changes", "at": "2"},
+                                  {"verdict": "ok", "by": "review_limit", "at": "3"}],
+               "design": {"verdict": "changes", "at": "4"}}
+        self.assertEqual([d["at"] for d in agent_loop.design_changes_in_a_row(rec)], ["1", "2", "4"])
+        rec["design_history"].append({"verdict": "ok", "by": "review", "at": "3.5"})
         self.assertEqual([d["at"] for d in agent_loop.design_changes_in_a_row(rec)], ["4"])
 
 
