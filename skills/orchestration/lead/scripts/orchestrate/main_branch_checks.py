@@ -109,8 +109,7 @@ def main_check_due(spec: dict, rows: list[dict], flight: dict | None, ref: str |
     if not tips:
         return True
     last = max(tips, key=lambda r: r.get("started_s") or 0)
-    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout"
-            or older_check_verdict(last)) and \
+    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout") and \
         time.time() >= (last.get("started_s") or 0) + spec["every_s"]
 
 
@@ -176,11 +175,21 @@ def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dic
     except OSError:
         pass
     cause = cause or check_infrastructure(code, out + "\n" + err)
-    return {"exit": code, "seconds": round(time.time() - started, 1), "at": helpers.now(), **saved,
+    return {"exit": code, "seconds": round(time.time() - started, 1), "at": helpers.now(), "load": machine_load(),
+            **saved,
             **({"cause": cause} if cause else {}),
             **({"timed_out": True} if code == 124 else {}),
             "tail": prompts.stream_end(err or out, 8),
             **({"diagnostics": item_checks.check_failure_diagnostics(out + "\n" + err)} if code else {})}
+
+
+def machine_load() -> float | None:
+    """The one-minute load average, recorded with each attempt, since a failure under load says little about the
+    commit."""
+    try:
+        return round(os.getloadavg()[0], 1)
+    except OSError:
+        return None
 
 
 def main_check_try(tree: Path, commit: str, spec: dict, folder: Path, current: dict) -> list[dict]:
@@ -369,8 +378,7 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         passes = {r["commit"] for r in rows if main_check_passed(r)}
         if not force and tips:
             latest = max(tips, key=lambda r: r.get("started_s") or 0)
-            if latest["commit"] == ref and latest["result"] != "unjudged" and latest.get("cause") != "checkout" \
-                    and not older_check_verdict(latest):
+            if latest["commit"] == ref and latest["result"] != "unjudged" and latest.get("cause") != "checkout":
                 return {"result": "NOTHING", "check": name, "commit": ref, "why": "the tip already has a run"}
         used_checkout = True
         started = time.time()
@@ -413,22 +421,8 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         handle.close()
 
 
-def older_judge(row: dict) -> str:
-    """A note when an older orchestrate judged a failure, since a runner finishes the run it started on the version
-    it started with, and a later version may judge the same failure differently."""
-    v = helpers.version_tuple(row.get("version") or "0")
-    if row.get("result") != "fail" or (v and v >= (helpers.version_tuple(config.VERSION) or ())):
-        return ""
-    return (f" Orchestrate {row.get('version') or 'before 2.12.0'} judged this run, and {config.VERSION} may judge it "
-            f"differently; `main-check {row.get('check') or '<name>'} --start` runs it again on the tip.")
-
-
 def main_check_passed(row: dict) -> bool:
     return row["result"] == "pass" or any(a.get("exit") == 0 for a in row.get("attempts", []))
-
-
-def older_check_verdict(row: dict) -> bool:
-    return row["result"] == "fail" and (helpers.version_tuple(row.get("version") or "0") or ()) < (3, 5, 1)
 
 
 @lru_cache(maxsize=32)
@@ -442,32 +436,6 @@ def saved_check_diagnostics(stdout: str | None, stderr: str | None) -> str | Non
             except OSError:
                 pass
     return item_checks.check_failure_diagnostics("\n".join(streams)) if streams else None
-
-
-def main_check_latest(row: dict) -> dict:
-    """Read an old runner's verdict without trusting its bisect or rewriting its logs."""
-    if not older_check_verdict(row):
-        return row
-    row = {k: v for k, v in row.items() if k != "culprit"}
-    attempts = []
-    for saved in row.get("attempts") or []:
-        if not isinstance(saved.get("exit"), int):
-            continue
-        attempt = dict(saved)
-        if attempt["exit"] and attempt.get("diagnostics") is None:
-            attempt["diagnostics"] = saved_check_diagnostics(attempt.get("stdout"), attempt.get("stderr"))
-        attempt["cause"] = attempt.get("cause") or check_infrastructure(attempt["exit"], attempt.get("tail", ""))
-        attempts.append(attempt)
-    if attempts:
-        result, cause = main_check_verdict(attempts)
-        if cause == "load_or_flake":
-            return {**row, "result": result, "cause": cause, "flaky": True, "bisect": "no_culprit",
-                    "failed_tests": item_checks.failed_tests(attempts), "attempts": attempts}
-        row.update(attempts=attempts, failed_tests=item_checks.failed_tests(attempts), flaky=False)
-    if row.get("cause") != "checkout":
-        row.update(cause="unconfirmed", bisect="none",
-                   bisect_why="run this check again to confirm the verdict from an older script")
-    return row
 
 
 def main_check_view(row: dict | None) -> dict | None:
@@ -494,8 +462,6 @@ def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False
         folder = main_check_dir(worktree, name)
         rows = [r for r in main_check_runs(folder, unjudged=True) if r.get("command") == spec["command"]]
         tips = [r for r in rows if r.get("kind") == "tip"]
-        if tips:
-            tips[-1] = main_check_latest(tips[-1])
         flight = building.main_check_flight(folder)
         last_pass = next((r for r in reversed(rows) if r["result"] == "pass"), None)
         behind = int(repository.git(worktree, "rev-list", "--count",
@@ -511,7 +477,7 @@ def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False
                     if latest["result"] == "fail" else next((cause for cause in causes if cause), "unconfirmed")
         extra = {}
         if failure_details and latest and latest.get("flaky") and len(tips) > 1:
-            previous = main_check_latest(tips[-2])
+            previous = tips[-2]
             if previous.get("flaky"):
                 names = {item_checks.failure_test_name(test) for test in previous.get("failed_tests") or []}
                 extra["repeated_flakes"] = sorted({item_checks.failure_test_name(test) for test in latest.get("failed_tests") or []}
@@ -544,8 +510,6 @@ def main_check_report_lines(worktree: Path) -> list[str]:
             if latest["result"] == "fail" and (culprit := latest.get("culprit")):
                 text += (f"; first failing commit {culprit['commit'][:12]} ({culprit['subject']})" +
                          (f", module {', '.join(culprit['modules'])}" if culprit.get("modules") else ""))
-            if latest["result"] == "fail" and (older := older_judge({**latest, "check": c.get("name")})):
-                text += ";" + older.rstrip(".")
             if c["commits_since_latest"]:
                 text += f"; {helpers.plural(c['commits_since_latest'], 'commit')} on the main branch since"
         if flight:

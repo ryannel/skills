@@ -7562,6 +7562,23 @@ class MainBranchChecks(Repo):
         [check] = line["checks"]
         return check
 
+    def test_stop_ends_the_run_in_flight_and_records_it_unjudged(self):
+        self.declare("sleep 30")
+        self.assertEqual(self.ask(name="images", stop=True)[1]["result"], "NOTHING")
+        code, started = self.ask(name="images", start=True)
+        self.assertEqual(started["result"], "STARTED", started)
+        self.in_flight()
+        end = time.time() + 20
+        while not (agent_loop.main_check_flight(self.folder()) or {}).get("pid") and time.time() < end:
+            time.sleep(0.05)
+        code, stopping = self.ask(name="images", stop=True)
+        self.assertEqual((code, stopping["result"]), (0, "STOPPING"), stopping)
+        self.settle()
+        self.assertIsNone(agent_loop.main_check_flight(self.folder()))
+        [run] = agent_loop.main_check_runs(self.folder(), unjudged=True)
+        self.assertEqual(run["result"], "unjudged", run)
+        self.assertIsNotNone(run["attempts"][0].get("load"))
+
     def test_a_run_on_the_tip_is_recorded_and_listed(self):
         self.declare(f"echo run >> {self.count}; test ! -f broken", "; lock gpu")
         head = agent_loop.head_commit(self.wt)
@@ -7656,25 +7673,6 @@ class MainBranchChecks(Repo):
         self.assertEqual(latest["culprit"]["commit"], bad)
         self.assertEqual(latest["failed_tests"], ["FAILED t.py::test_a"])
 
-    def test_an_old_runner_cannot_leave_a_culprit_after_different_tests_fail(self):
-        command = "true"
-        self.declare(command)
-        commit = agent_loop.head_commit(self.wt)
-        first, retry = self.root / "first.stdout", self.root / "retry.stderr"
-        put(first, "test gpu_wait ... FAILED\n")
-        put(retry, "FAIL: test_timing (test_run.Timing)\n")
-        row = {"kind": "tip", "command": command, "commit": commit, "version": "3.5.0", "result": "fail",
-               "culprit": {"commit": commit}, "attempts": [{"exit": 1, "stdout": str(first)},
-                                                         {"exit": 1, "stderr": str(retry)}]}
-        path = self.folder() / "runs" / "old.json"
-        put(path, json.dumps(row))
-        latest = self.listed()["latest"]
-        self.assertEqual((latest["result"], latest["cause"]), ("fail", "unconfirmed"))
-        self.assertNotIn("culprit", latest)
-        self.assertEqual(len(latest["failed_tests"]), 2)
-        self.assertTrue(self.listed()["due"])
-        self.assertEqual(json.loads(path.read_text()), row)
-
     def test_a_failure_that_holds_is_bisected_to_the_commit_that_broke_it(self):
         self.declare("test ! -f broken")
         self.assertEqual(self.go()["latest"]["result"], "pass")
@@ -7722,13 +7720,6 @@ class MainBranchChecks(Repo):
         self.assertNotIn("culprit", run)
         self.assertIn("changed only the plans folder", run["bisect_why"])
         self.assertFalse(run["flaky"])
-
-    def test_a_failure_an_older_version_judged_says_so_and_how_to_judge_it_again(self):
-        old = {"result": "fail", "check": "images"}
-        self.assertIn("main-check images --start", agent_loop.older_judge(old))
-        self.assertIn("before 2.12.0", agent_loop.older_judge(old))
-        self.assertEqual(agent_loop.older_judge({**old, "version": agent_loop.VERSION}), "")
-        self.assertEqual(agent_loop.older_judge({"result": "pass", "check": "images"}), "")
 
     def test_a_failure_from_outside_the_commits_blames_no_commit(self):
         # A pass recorded before the machine, a tool or this script changed says nothing about the commits since.

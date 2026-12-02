@@ -367,6 +367,8 @@ def build_parser() -> argparse.ArgumentParser:
                             "one is in flight, without waiting for it")
     main_check.add_argument("--due", action="store_true", help="start each check (or the one named) that is due: "
                             "the main branch has moved since its last run and its `every` has passed")
+    main_check.add_argument("--stop", action="store_true", help="stop the run in flight of the named check, as when "
+                            "you judge its failures to be load rather than code")
     main_check.add_argument("--runner", action="store_true", help=argparse.SUPPRESS)
     main_check.add_argument("--force", action="store_true", help=argparse.SUPPRESS)
     main_check.set_defaults(func=maintenance_commands.cmd_main_check)

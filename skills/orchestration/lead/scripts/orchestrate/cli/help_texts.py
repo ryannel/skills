@@ -641,7 +641,7 @@ runs [--worktree PATH] [--json]
       repository holding that path; --json is for a lead.
 """,
     "main-check": f"""\
-main-check [NAME] [--worktree PATH] [--start] [--due]
+main-check [NAME] [--worktree PATH] [--start] [--due] [--stop]
       Main-branch checks: slow checks declared by `Main-branch check <name>:` lines in the project settings, run on
       the main branch's tip after merges, one run covering every commit merged since the last. One run at a time per
       check, for the whole repository. A failing command is retried. A pass after failure is a flake. Two failures
@@ -661,6 +661,9 @@ main-check [NAME] [--worktree PATH] [--start] [--due]
       as a failure and is recorded on the attempt.
       A planner is suggested only when the bisect found a regression that fails on the current
       tip. Each flight uses a disposable checkout and keeps its attempt logs. A quiet window holds new flights.
+      NAME --stop stops that check's run in flight (STOPPING, or NOTHING when none is), for when you judge its
+      failures to be load rather than code; the run is recorded as unjudged. Each attempt records the machine's
+      load average when it ended, in `load`.
       The runner's log records the check verdict as pass, fail or unjudged.
 """,
     "watch": f"""\

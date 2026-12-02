@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from orchestrate import locks
 from orchestrate import registry
 from orchestrate.results import result_files
 from orchestrate.merge import checkouts
+from orchestrate import building
 from orchestrate import main_branch_checks
 from orchestrate.merge import landing
 from orchestrate import what_next
@@ -331,6 +333,19 @@ def cmd_main_check(a: argparse.Namespace) -> None:
     if a.name and a.name not in checks:
         raise SystemExit(f"error: the project settings declare no main-branch check named {a.name!r} (they declare "
                          f"{', '.join(checks) or 'none'}); one is a `- **Main-branch check <name>:** `<command>`` line")
+    if a.stop:
+        if not a.name:
+            raise SystemExit("error: name the check to stop: `main-check <name> --stop`")
+        flight = building.main_check_flight(main_branch_checks.main_check_dir(worktree, a.name)) or {}
+        if not flight.get("pid"):
+            main_branch_checks.main_check_out("NOTHING", 0, check=a.name, why=f"no run of {a.name} is in flight")
+        try:
+            os.kill(int(flight["pid"]), signal.SIGTERM)
+        except ProcessLookupError:
+            main_branch_checks.main_check_out("NOTHING", 0, check=a.name, why=f"no run of {a.name} is in flight")
+        main_branch_checks.main_check_out("STOPPING", 0, check=a.name, commit=flight.get("commit"), why=(
+            f"the run of {a.name} stops its command within seconds and records it as unjudged; the check is due again "
+            "once its `every` has passed, or `--start` runs it at once"))
     if a.runner:
         processes.install_stop()
         main_branch_checks.main_check_out(**{"code": 0, **main_branch_checks.main_check_runner(worktree, prof, a.name,

@@ -333,7 +333,6 @@ def broken_base(tree: Path, prof: dict, base: str, runs: list | None = None) -> 
 
 def main_broken_result(command: str, broken: dict) -> dict:
     """A merge request's result when the main branch fails the test command without it."""
-    who = broken.get("culprit")
     if cause := broken.get("cause"):
         return {"ok": False, "main_broken": broken, "detail": (
             f"The test command could not judge the main branch at {broken['commit'][:12]} "
@@ -342,8 +341,7 @@ def main_broken_result(command: str, broken: dict) -> dict:
             f"The end of stderr: {broken.get('err', '')}")}
     return {"ok": False, "main_broken": broken, "detail": (
         f"Test command `{command}` fails on the main branch at {broken['commit'][:12]} without your branch "
-        f"(exit {broken['exit']})" + (f", since commit {who['commit'][:12]} ({who['subject']})" if who else "") +
-        ", so this isn't your branch's doing and nothing of yours landed. Stop, and end your turn with "
+        f"(exit {broken['exit']}), so this isn't your branch's doing and nothing of yours landed. Stop, and end your turn with "
         "`BLOCKED main_broken: <this commit and the test that fails>`; the lead gives the fix to whoever owns it, and "
         "starts you again once the main branch passes. The end of its stderr: "
         + broken.get("err", ""))}

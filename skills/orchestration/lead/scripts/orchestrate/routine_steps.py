@@ -443,7 +443,7 @@ def main_broken(worktree: Path, prof: dict | None = None, *, include_flakes: boo
                 then = merge_queue.main_check_fix_next(worktree, c["name"], culprit,
                                                        f"the main-branch check {c['name']} fails")
                 then = merge_queue.tag_check_fix(then, failure, latest.get("failed_tests") or [])
-            elif not current or cause == "checkout" or main_branch_checks.older_check_verdict(latest):
+            elif not current or cause == "checkout":
                 why = ("inspect the check's logs and resolve the checkout, setup or disk problem before retrying"
                        if cause == "checkout" else "run the check on the current tip in a fresh checkout")
                 then = commandline.next_cmd(commandline.loop_cmd("main-check", c["name"], "--start", "--worktree",

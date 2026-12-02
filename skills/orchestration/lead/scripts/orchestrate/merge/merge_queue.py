@@ -322,43 +322,23 @@ def settle_batch(tree: Path, prof: dict, base: str, group: list[dict], results: 
 
 
 def main_broken_next(worktree: Path, prof: dict, broken: dict) -> dict:
-    """`next` when the main branch fails its test command on its own: a planner for the module whose commit broke
-    it, when that commit is known and changed a module's plans or evidence, or else the lead."""
-    who = broken.get("culprit") or {}
+    """`next` when the main branch fails its test command on its own: a planner for the whole project, or the lead
+    when the command couldn't judge the main branch. A merge only learns that the command fails without the branch;
+    which commit broke it is the planner's to find."""
     command = prof.get("test_command")
     if cause := broken.get("cause"):
         return commandline.next_cmd(None, "lead",
                                     f"{main_branch_checks.check_cause_text(cause)}. Check the test command's output "
                                     f"and restore "
                                     "its ability to test the main branch, then restart the builder")
-    if who.get("modules"):
-        mods = " and ".join(who["modules"])
-        then = commandline.next_cmd(commandline.loop_cmd("plan", "--worktree", str(worktree),
-                                                         *commandline.module_args((who["modules"][0] if len(who["modules"]) == 1 else None)), "--kind", "fix", "--task",
-                                                         f"The main branch fails its test command `{command}` since "
-                                                         f"commit "
-                                                         f"{who['commit'][:12]} ({who['subject']}), which changed "
-                                                         f"{mods}'s files, and no "
-                                                         "builder can merge until it passes. Find what in that commit "
-                                                         "breaks it, and fix it "
-                                                         f"in {mods}'s plan. If it needs a work package, place it "
-                                                         f"before the first unfinished work package."), "lead",
-                                    f"the main branch fails its test command on its own since {who['commit'][:12]}, "
-                                    f"which "
-                                    f"changed {mods}'s files; a planner fixes it, and builders merge again once it "
-                                    f"passes")
-    else:
-        then = unowned_fix_next(worktree, f"The main branch fails its test command `{command}` at "
-                                      f"{broken['commit'][:12]} on its own", who.get("commit", ""),
-                            "builders merge again once it passes")
+    then = unowned_fix_next(worktree, f"The main branch fails its test command `{command}` at "
+                                      f"{broken['commit'][:12]} on its own", "", "builders merge again once it passes")
     return tag_check_fix(then, test_command_failure_id(prof, broken), broken.get("failed_tests") or [])
 
 
 def test_command_failure_id(prof: dict, broken: dict) -> str:
-    culprit = (broken.get("culprit") or {}).get("commit")
     return helpers.text_hash(json.dumps([prof.get("test_command"),
-                                         culprit
-                                         or (broken["code_commit"] if "code_commit" in broken else broken.get("commit"))]))[:16]
+                                         broken["code_commit"] if "code_commit" in broken else broken.get("commit")]))[:16]
 
 
 def tag_check_fix(then: dict, failure: str, failed_tests: list[str]) -> dict:
@@ -368,7 +348,9 @@ def tag_check_fix(then: dict, failure: str, failed_tests: list[str]) -> dict:
     if failed_tests:
         words[task] += "\nThe check output reported these failing tests:\n" + "\n".join(
             f"- {json.dumps(test, ensure_ascii=False)}" for test in failed_tests)
-    return {**then, "command": shlex.join(words)}
+    return {**then, "command": shlex.join(words), "why": then["why"] + (
+        f". Read the evidence before you start it, and change the task if your reading differs; keep "
+        f"`[check-failure:{failure}]` at its start, which is how the script knows the fix is planned")}
 
 
 def main_check_fix_next(worktree: Path, name: str, culprit: dict, why: str) -> dict:
@@ -383,9 +365,12 @@ def main_check_fix_next(worktree: Path, name: str, culprit: dict, why: str) -> d
                                                          f"The main-branch check {name} fails since commit "
                                                          f"{commit[:12]} "
                                                          f"({culprit.get('subject', '')}), which changed {mods}'s "
-                                                         f"files. Find what in that "
-                                                         f"commit breaks it. Plan a fix work package before the first "
-                                                         f"unfinished work package in {mods}."), "lead",
+                                                         f"files: its bisect found that commit to be the first that "
+                                                         f"failed twice after a pass. Take that as evidence, not a "
+                                                         f"verdict: `main-check {name}` lists each attempt's failing "
+                                                         f"tests, time and load. Decide what breaks it, and plan the "
+                                                         f"fix before the first unfinished work package in {mods}."),
+                                                         "lead",
                                                          why + "; a planner plans the fix" + revert_why(commit, name),
                                     **revert_alternative(worktree, commit))
     return unowned_fix_next(worktree, f"The main-branch check {name} fails", commit, why, name)
@@ -434,7 +419,8 @@ def unowned_fix_next(worktree: Path, what: str, commit: str, why: str, check: st
     module whose code it is, and reverting the commit, when it is known, is the alternative."""
     task = (what + (f" since commit {commit[:12]}, which no module's merge made" if commit else
                     ", and the script couldn't tell which commit broke it") +
-            ". Find what breaks it. Plan the fix before the first unfinished work package in the module that owns the code.")
+            ". Find what breaks it, taking what the script measured as evidence rather than a verdict. Plan the fix "
+            "before the first unfinished work package in the module that owns the code.")
     return commandline.next_cmd(commandline.loop_cmd("plan", "--worktree", str(worktree), "--kind", "fix", "--task",
                                                      task), "lead",
                                 why + "; no module's merge made the commit that broke it, so a planner for the whole "
