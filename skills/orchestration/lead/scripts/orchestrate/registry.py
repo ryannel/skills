@@ -382,12 +382,20 @@ def module_planners(worktree: Path) -> list[str]:
 
 
 def release_run_lock(worktree: Path, name: str) -> None:
-    """Lets go of a run lock this process took, so another run can take it."""
+    """Lets go of a run lock this process took, so another run can take it. It empties the pid first, while it still
+    holds the lock, because `run_holder` believes the pid of any live run: a module planner that backs off for a
+    whole-project planner would otherwise still read as running, and the two would wait on each other."""
     path = repository.loop_dir(worktree) / f"run-{name}.lock"
     for entry in [e for e in runtime._RUN_LOCKS if e[0] == path]:
         runtime._RUN_LOCKS.remove(entry)
         if entry[1] in runtime._HELD:
             runtime._HELD.remove(entry[1])
+        try:
+            entry[1].seek(0)
+            entry[1].truncate()
+            entry[1].flush()
+        except OSError:
+            pass
         entry[1].close()
 
 

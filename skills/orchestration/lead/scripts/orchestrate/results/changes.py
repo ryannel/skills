@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.6.2": [
+        "Two planners started together, one for a module and one for the whole project, no longer wait on each other. "
+        "A module planner that steps back for a whole-project planner now clears its process ID from its lock, so the "
+        "whole-project planner no longer reads it as still running.",
+    ],
     "3.6.1": [
         "A run that ended Blocked on a broken main branch is started again by the supervisor only once the main "
         "branch's tip has moved since it stopped and no test command or main-branch check still fails there. Before, "
