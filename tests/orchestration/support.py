@@ -108,7 +108,7 @@ def release():
     for handle in agent_loop._HELD:
         handle.close()
     agent_loop._HELD.clear()
-    agent_loop._STOP = False
+    agent_loop.STOP.clear()
     signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     for name, start in STATE.items():

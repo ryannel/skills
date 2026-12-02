@@ -44,9 +44,9 @@ agent then trusts a skill over the script it is running. So:
 - Where an agent needs a path or a setting, the skill says "`settings` prints it", once, and gives no path.
 - Where a procedure is a command, the skill names the command and says when to reach for it, and leaves the steps
   to that command's help.
-- A new setting goes in `SETTINGS_TEMPLATE` in `agent_loop.py`, which `settings --template` prints with each line's
+- A new setting goes in `SETTINGS_TEMPLATE` in `orchestrate/settings.py`, which `settings --template` prints with each line's
   meaning and default, and in `profile()` if the script reads it.
-- A new result's meaning goes in its command's entry in `COMMAND_HELP`, and the rules every result keeps go in the
+- A new result's meaning goes in its command's entry in `COMMAND_HELP`, in `orchestrate/cli/help_texts.py`, and the rules every result keeps go in the
   script's top-level help. `tests/orchestration/test_names.py` fails when a result the script prints isn't explained
   in the help of a command, and `test_help.py` when a command has no help of its own.
 - When an agent keeps needing a fact the script doesn't give, make the script give it, in a field of the result or a
@@ -92,7 +92,7 @@ script reads them with `prompt_text`. Where the script knows which kind of task 
 a reviewer, the prompt also carries that kind's instructions, read from the skill's `tasks/` folder, and the skill
 keeps only what every kind shares.
 
-Those prompts, and the shorter texts still in `agent_loop.py` (search `_TEMPLATE`), follow `prompting-agents` too. A
+Those prompts, and the shorter texts in `orchestrate/prompts.py`, follow `prompting-agents` too. A
 session's first prompt carries that session's facts: its paths, whether it is visible, which items need someone, the
 user's rules. The message on a resumed turn restates the goal, because a compacted session may have lost the skill.
 A boundary the script enforces needs no line in a prompt. A message about a failed review says what a review is and
@@ -113,11 +113,20 @@ have a `Builders:` line.
 
 ## The script and its tests
 
-The script is standard-library Python. A script that starts agents goes through the host adapters in
-`agent_loop.py`, so that every host is handled in one place and Claude sessions get no API key.
+The script is standard-library Python. Anything that starts an agent goes through the host adapters in
+`orchestrate/hosts/`, so that every host is handled in one place and Claude sessions get no API key.
+
+`agent_loop.py` is the entry point, and the code lives in the `orchestrate/` package beside it. Each module has one
+job, named in its docstring, and `MODULES` in `orchestrate/__init__.py` lists them from the bottom up. A module
+imports only modules below it, so there are no import cycles, and it imports the module rather than a name from it
+(`from orchestrate import repository`, then `repository.git(...)`), so a test that patches `repository.git` reaches
+every caller. Module state is a constant or a container changed in place, never a rebound global, because
+`agent_loop.py` re-exports every module's names, and Thrum and the tests load the script by file path and use those
+names. A patch on `agent_loop` reaches the module that owns the name. `tests/orchestration/test_structure.py` checks
+all of this, and the names and parameters Thrum calls.
 
 Its tests are in `tests/orchestration/`, which isn't shipped with the skill. Run `python3 tests/orchestration/run.py`
-before a commit: it runs about 600 tests in up to eight processes, in about two minutes on the user's Mac. The tests
+before a commit: it runs about 900 tests in up to eight processes, in a few minutes on the user's Mac. The tests
 share a fake host, a repository and the reset between tests in `tests/orchestration/support.py`. Put a new test on
 `Repo` only when it needs a repository.
 

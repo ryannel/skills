@@ -492,7 +492,7 @@ class Watching(Repo):
         run = {"pid": 4242, "role": "build", "module": "WATER", "work_package": "WP1",
                "worktree": str(self.wt), "started_at": old - 60}
         queue = agent_loop.queue_folder(self.wt)
-        agent_loop.write_atomically(queue / "one.json", {"worktree": str(self.wt), "pid": os.getpid()})
+        agent_loop.write_atomic(queue / "one.json", {"worktree": str(self.wt), "pid": os.getpid()})
         stamp = time.time()
         (folder / agent_loop.MERGES_FILE).write_text(json.dumps({"asked_s": stamp - 5400, "done_s": stamp - 1,
                                                                 "ok": True}) + "\n")
@@ -590,7 +590,7 @@ class Watching(Repo):
         head = agent_loop.head_commit(self.wt)
 
         def save(index, tests):
-            agent_loop.write_atomically(folder / f"{index}.json", {
+            agent_loop.write_atomic(folder / f"{index}.json", {
                 "kind": "tip", "command": "test e2e", "commit": head, "result": "pass", "started_s": index,
                 "finished_s": index, "flaky": True, "cause": "load_or_flake", "failed_tests": tests})
 

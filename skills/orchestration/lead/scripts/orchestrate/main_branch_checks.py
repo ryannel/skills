@@ -1,0 +1,594 @@
+"""Main-branch checks: running them on landed commits and finding the commit that broke one."""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+from orchestrate import config
+from orchestrate import helpers
+from orchestrate import runtime
+from orchestrate import processes
+from orchestrate import repository
+from orchestrate.plans import layout
+from orchestrate import evidence
+from orchestrate import settings
+from orchestrate import locks
+from orchestrate import worktrees
+from orchestrate import quiet_window
+from orchestrate import prompts
+from orchestrate import building
+from orchestrate.results import result_files
+from orchestrate.merge import checkouts
+from orchestrate import item_checks
+
+
+def subject_module(worktree: Path, prof: dict, commit: str) -> str | None:
+    """The known module a commit's subject starts with, as in `ENGINE WP3: ...` or `ENGINE fix round:`."""
+    subject = repository.git(worktree, "log", "-1", "--format=%s", commit).stdout.strip()
+    word = re.match(r"[\[(]?([A-Za-z0-9_.-]+)", subject)
+    if not word:
+        return None
+    known = {m.upper(): m for m in layout.modules_at(worktree, prof, commit)}
+    return known.get(word.group(1).rstrip(":.").upper())
+
+
+def changes_code(prof: dict, files: list[str]) -> bool:
+    """Whether a commit's files can change what a check runs: any file outside the plans folder other than the
+    settings file, since the script reads the settings from the main branch's tip, not from the commit it tests."""
+    plans = (prof.get("plans") or settings.PROFILE_FIELDS["plans"]).rstrip("/") + "/"
+    return any(not f.startswith(plans) and f != config.PROFILE_FILE for f in files)
+
+
+MAIN_CHECK_POLL_S = 5.0  # how often a runner waiting out `every` looks again
+# A check's command exits 75 (EX_TEMPFAIL) when it couldn't judge the commit at all: a capture that dropped frames on a
+# busy machine, say, which says nothing about the code. Counted as a failure, such a run would fail the main branch and
+# start a bisect that names whichever commit happened to run under load. So the script tries it again, up to three
+# attempts, and a run it still can't judge is kept as `unjudged`: it covers nothing, fails nothing, and the check runs
+# again once `every` has passed.
+MAIN_CHECK_UNJUDGED_EXIT = 75
+MAIN_CHECK_TRIES = 3
+
+# The check's own subprocesses find the script here, so an item can write `python3 "$ORCHESTRATE_SCRIPT" main-check
+# <name>` without naming the folder this copy is installed in, which changes with each version.
+os.environ["ORCHESTRATE_SCRIPT"] = str(config.LOOP)
+
+
+def main_check_dir(worktree: Path, name: str) -> Path:
+    path = repository.loop_dir(worktree) / config.MAIN_CHECKS_DIR / name
+    if not runtime.SERVING_READ_ONLY.is_set():
+        (path / "runs").mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def main_check_runs(folder: Path, limit: int | None = None, unjudged: bool = False) -> list[dict]:
+    """The check's finished runs, oldest first: a run on the tip (`kind` tip) and each commit a bisect tried (`kind`
+    bisect), each with its `commit`, `result` (pass or fail, after its retry), `attempts` and times. With `unjudged`,
+    the runs the check couldn't judge too, which space out its runs but answer nothing."""
+    rows = []
+    for path in (folder / "runs").glob("*.json"):
+        try:
+            row = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(row, dict) and row.get("commit") and row.get("result") in ("pass", "fail", *(("unjudged",) if unjudged else ())):
+            rows.append({**row, "file": str(path)})
+    rows.sort(key=lambda r: r.get("finished_s") or 0)
+    return rows[-limit:] if limit else rows
+
+
+def main_check_cover(worktree: Path, rows: list[dict], commit: str) -> tuple[str | None, dict | None]:
+    """("pass", run) for the newest pass on a main-branch commit that contains `commit`; else ("fail", run) for the
+    newest failure that does, a run on the tip before a bisect's, since the tip's run holds the bisect's answer; else
+    (None, None). A pass anywhere after the commit covers it, a bisect's too."""
+    fails = []
+    for row in reversed(rows):
+        if row["commit"] != commit and not repository.is_ancestor(worktree, commit, row["commit"]):
+            continue
+        if row["result"] == "pass":
+            return "pass", row
+        fails.append(row)
+    fail = next((r for r in fails if r.get("kind") == "tip"), fails[0] if fails else None)
+    return ("fail", fail) if fail else (None, None)
+
+
+def main_check_due(spec: dict, rows: list[dict], flight: dict | None, ref: str | None) -> bool:
+    """Whether the check should run now on its own. Nothing is in flight, and `every` has passed since the last
+    run started. The last run either tested an older tip or could not judge the current one."""
+    tips = [r for r in rows if r.get("kind") == "tip" and r.get("command") == spec["command"]]
+    if flight or not ref:
+        return False
+    if not tips:
+        return True
+    last = max(tips, key=lambda r: r.get("started_s") or 0)
+    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout"
+            or older_check_verdict(last)) and \
+        time.time() >= (last.get("started_s") or 0) + spec["every_s"]
+
+
+def main_check_spawn(worktree: Path, name: str, force: bool = False) -> subprocess.Popen:
+    """Starts a runner for the check in a process session of its own, so it outlives the request that started it,
+    even one the script stops at its check timeout. Its own output goes to runner.log beside its runs."""
+    folder = main_check_dir(worktree, name)
+    with open(folder / "runner.log", "a") as log:
+        return subprocess.Popen([sys.executable, str(config.LOOP), "main-check", name, "--worktree", str(worktree),
+                                 "--runner",
+                                 *(["--force"] if force else [])], cwd=str(worktree), stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log, start_new_session=True)
+
+
+def main_check_tree(worktree: Path, name: str, ref: str) -> Path:
+    """The check's own clean checkout at `ref`, held under its run lock."""
+    path = repository.loop_dir(worktree) / config.MAIN_CHECKS_DIR / name / "checkout"
+    if (path / ".git").exists():
+        if repository.git(path, "checkout", "--quiet", "--force", "--detach", ref).returncode == 0:
+            repository.git(path, "clean", "-ffdq")
+            evidence.link_evidence(path)
+            return path
+        shutil.rmtree(path, ignore_errors=True)
+    repository.git(worktree, "worktree", "prune")
+    r = repository.git(worktree, "worktree", "add", "--quiet", "--force", "--detach", str(path), ref)
+    if r.returncode != 0:
+        raise helpers.TipError(f"couldn't make a clean checkout at {path}: {r.stderr.strip()[-300:]}")
+    evidence.link_evidence(path)
+    return path
+
+
+def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dict:
+    """One run of the check's command at `commit` in its checkout, holding its locks, with the whole output saved."""
+    from contextlib import ExitStack
+    checked = repository.git(tree, "checkout", "--quiet", "--force", "--detach", commit)
+    cleaned = repository.git(tree, "clean", "-ffdq") if checked.returncode == 0 else checked
+    started = time.time()
+    cause = None
+    if cleaned.returncode:
+        code, out, err = MAIN_CHECK_UNJUDGED_EXIT, cleaned.stdout, cleaned.stderr
+        cause = "checkout"
+    elif setup := item_checks.run_setup(tree, {"setup_command": spec.get("setup"),
+                                               "build_output": spec.get("build_output")}):
+        # A failed setup says nothing about the commit, so the attempt is one that couldn't judge it, and is tried
+        # again rather than counted as a failure and bisected.
+        code, out, err = MAIN_CHECK_UNJUDGED_EXIT, setup["out"], setup["err"] + "\n" + setup["problem"]
+        cause = "checkout"
+    else:
+        with ExitStack() as stack:
+            uses = [stack.enter_context(locks.held(lock, tree)) for lock in spec["locks"]]
+            code, out, err = processes.run_proc(spec["command"], tree, spec["timeout_s"], shell=True,
+                                                env=worktrees.build_output_env(tree, spec, "main-check-" + folder.name))
+            for use in uses:
+                use["exit"] = code
+    stem = folder / "logs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{commit[:12]}-{os.getpid()}-{int(started * 1000) % 1000:03d}"
+    saved = {}
+    try:
+        stem.parent.mkdir(parents=True, exist_ok=True)
+        for field, text in (("stdout", out), ("stderr", err)):
+            path = stem.with_suffix(f".{field}")
+            path.write_text(text)
+            saved[field] = str(path)
+    except OSError:
+        pass
+    cause = cause or check_infrastructure(code, out + "\n" + err)
+    return {"exit": code, "seconds": round(time.time() - started, 1), "at": helpers.now(), **saved,
+            **({"cause": cause} if cause else {}),
+            **({"timed_out": True} if code == 124 else {}),
+            "tail": prompts.stream_end(err or out, 8),
+            **({"diagnostics": item_checks.check_failure_diagnostics(out + "\n" + err)} if code else {})}
+
+
+def main_check_try(tree: Path, commit: str, spec: dict, folder: Path, current: dict) -> list[dict]:
+    """Retry until the command passes, fails twice, or runs out of attempts."""
+    attempts = [main_check_attempt(tree, commit, spec, folder)]
+    while not runtime.STOP.is_set() and attempts[-1].get("cause") != "stopped" and len(attempts) < MAIN_CHECK_TRIES \
+            and main_check_verdict(attempts)[0] == "unjudged":
+        helpers.write_atomic(folder / "current.json", {**current, "state": "retrying", "pid": os.getpid()})
+        attempts.append(main_check_attempt(tree, commit, spec, folder))
+    return attempts
+
+
+def check_infrastructure(code: int, output: str) -> str | None:
+    if code == 0:
+        return None
+    if code == 130:
+        return "stopped"
+    if code == 124:
+        return "timeout"
+    if re.search(r"no space left on device|disk quota exceeded", output, re.I):
+        return "checkout"
+    if code == MAIN_CHECK_UNJUDGED_EXIT:
+        return "load"
+    return None
+
+
+def check_cause_text(cause: str) -> str:
+    return {"checkout": "the check's checkout, setup or disk prevented a verdict",
+            "load": "the command reported a temporary failure",
+            "load_or_flake": "the check was flaky",
+            "timeout": "the command timed out",
+            "stopped": "the run was stopped before the command could finish",
+            "unconfirmed": "no first failing code commit has been confirmed",
+            "regression": "the bisect identified a first failing code commit"}.get(cause, cause)
+
+
+def main_check_verdict(attempts: list[dict]) -> tuple[str, str | None]:
+    """A pass settles the check. Two command failures, including timeouts, justify a failure."""
+    failures = 0
+    for attempt in attempts:
+        if attempt["exit"] == 0:
+            return "pass", "load_or_flake" if failures else None
+        if attempt.get("cause") in (None, "timeout"):
+            failures += 1
+    if failures >= 2:
+        return "fail", None
+    if sum(a.get("cause") == "checkout" and a["exit"] != MAIN_CHECK_UNJUDGED_EXIT for a in attempts) >= 2:
+        return "fail", "checkout"
+    return "unjudged", "unconfirmed"
+
+
+def main_check_row(worktree: Path, name: str, kind: str, commit: str, spec: dict, attempts: list[dict],
+                   started: float) -> dict:
+    result, cause = main_check_verdict(attempts)
+    if cause == "unconfirmed":
+        cause = next((a["cause"] for a in reversed(attempts) if a.get("cause")), cause)
+    tests = item_checks.failed_tests(attempts)
+    return {"check": name, "kind": kind, "commit": commit,
+            "subject": repository.git(worktree, "log", "-1", "--format=%s", commit).stdout.strip(), "result": result,
+            "flaky": cause == "load_or_flake", "command": spec["command"], "attempts": attempts,
+            **({"failed_tests": tests} if tests or cause == "load_or_flake" else {}),
+            **({"cause": cause} if cause else {}),
+            "started": datetime.fromtimestamp(started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "started_s": round(started, 1), "finished": helpers.now(), "finished_s": round(time.time(), 3),
+            "version": config.VERSION}
+
+
+def commit_modules(worktree: Path, prof: dict, commit: str) -> tuple[list[str], list[str]]:
+    """(modules, files) for a commit: the files it changed, and whose it is. A commit that changed files in modules'
+    plan folders is theirs. One that changed none, such as a builder's code commit, is the module whose merge landed
+    it, as the merge queue noted, or else the module its subject starts with, as in `ENGINE WP3: ...`, because
+    builders name their commits that way. Evidence is never committed, so it
+    shows nothing here."""
+    files = [f for f in repository.git(worktree, "diff", "--name-only", f"{commit}^", commit).stdout.splitlines() if f]
+    modules = {where[0] for f in files if (where := layout.module_of(prof, f))}
+    if not modules:
+        full = repository.git(worktree, "rev-parse", "--verify", "--quiet", commit).stdout.strip()
+        landed = (helpers.read_json_file(repository.loop_dir(worktree) / checkouts.LANDED_FILE) or {}).get(full)
+        if isinstance(landed, dict):
+            landed = landed.get("module")
+        if landed or (landed := subject_module(worktree, prof, commit)):
+            modules = {landed}
+    return sorted(modules), files
+
+
+def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Path, good: str, bad: str) -> dict:
+    """The first failing commit between `good` (a pass) and `bad` (a failure that held), by halving the main branch's
+    commits between them. Each commit tried is kept as a run of its own, so a pass found here covers the commits
+    before the culprit."""
+    commits = repository.git(tree, "rev-list", "--first-parent", "--reverse", f"{good}..{bad}").stdout.split()
+    if not commits or commits[-1] != bad:
+        return {"bisect": "none", "bisect_why": f"{bad[:12]} isn't on the main branch after {good[:12]}"}
+    lo, hi, tried = -1, len(commits) - 1, 0
+    # The pass at `good` may be from before something outside the commits changed, such as the machine, an installed
+    # tool or this script's own version, which a project's tests may use. Without testing it again, that change
+    # would be blamed on the first code commit in the range.
+    started = time.time()
+    current = {"state": "bisecting", "commit": good, "good": good, "bad": bad, "started": helpers.now(),
+               "started_s": round(started, 1)}
+    helpers.write_atomic(folder / "current.json", {**current, "pid": os.getpid()})
+    row = main_check_row(tree, name, "bisect", good, spec, main_check_try(tree, good, spec, folder, current), started)
+    helpers.write_atomic(folder / "runs" / f"{int(started * 1000)}-{good[:12]}.json", row)
+    tried += 1
+    if row["result"] == "unjudged" or row.get("cause") == "checkout":
+        return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
+            f"the check couldn't judge the last passing commit, {good[:12]}, again, so the first failing commit "
+            "isn't known")}
+    if row["result"] != "pass":
+        return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
+            f"the last passing commit, {good[:12]}, fails now too, so the cause is outside the main branch's commits: "
+            "the machine, an installed tool, or orchestrate's own version if the project's tests use it")}
+    while hi - lo > 1:
+        if runtime.STOP.is_set():
+            return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": "the runner was stopped"}
+        mid = (lo + hi) // 2
+        started = time.time()
+        current = {"state": "bisecting", "commit": commits[mid], "good": commits[lo] if lo >= 0 else good,
+                   "bad": commits[hi], "started": helpers.now(), "started_s": round(started, 1)}
+        helpers.write_atomic(folder / "current.json", {**current, "pid": os.getpid()})
+        attempts = main_check_try(tree, commits[mid], spec, folder, current)
+        row = main_check_row(tree, name, "bisect", commits[mid], spec, attempts, started)
+        helpers.write_atomic(folder / "runs" / f"{int(started * 1000)}-{commits[mid][:12]}.json", row)
+        tried += 1
+        if row["result"] == "unjudged" or row.get("cause") == "checkout":
+            return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
+                f"the check couldn't judge {commits[mid][:12]} in {len(row['attempts'])} attempts, "
+                "so the first failing commit isn't known")}
+        lo, hi = (mid, hi) if row["result"] == "pass" else (lo, mid)
+    culprit = commits[hi]
+    modules, files = commit_modules(tree, prof, culprit)
+    if files and not changes_code(prof, files):
+        return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
+            f"the first failing commit, {culprit[:12]} "
+            f"({repository.git(tree, 'log', '-1', '--format=%s', culprit).stdout.strip()}), "
+            "changed only the plans folder or the settings")}
+
+    return {"bisect": "done", "bisect_runs": tried, "culprit": {
+        "commit": culprit, "subject": repository.git(tree, "log", "-1", "--format=%s", culprit).stdout.strip(),
+        "modules": modules, "files": files[:20],
+        **({} if modules else {"modules_why": "the commit changed no file in a module's plans folder, "
+                                              "so its files are the guide"})}}
+
+
+def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: bool = False) -> dict:
+    """One flight of the check: wait out `every` since the last run on the tip started, run on the main branch's tip
+    (unless it already has a run, or `force`), retry a failure once, and bisect a failure that holds. Returns at once,
+    doing nothing, when another runner holds the check's lock."""
+    spec = {**spec, "setup": prof.get("setup_command") or "", "build_output": prof.get("build_output")}
+    folder = main_check_dir(worktree, name)
+    handle = open(folder / "run.lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return {"result": "ALREADY_RUNNING", "check": name}
+    checkout = folder / "checkout"
+    used_checkout = False
+    try:
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(os.getpid()))
+        handle.flush()
+        rows = [r for r in main_check_runs(folder, unjudged=True) if r.get("command") == spec["command"]]
+        tips = [r for r in rows if r.get("kind") == "tip"]
+        last = max((r.get("started_s") or 0 for r in tips), default=0.0)
+        start_at = 0.0 if force or not tips else last + spec["every_s"]
+        while not runtime.STOP.is_set() and time.time() < start_at:
+            helpers.write_atomic(folder / "current.json", {"state": "scheduled", "pid": os.getpid(),
+                                                           "start_at_s": start_at,
+                                                           "start_at": helpers.iso(start_at)})
+            time.sleep(min(MAIN_CHECK_POLL_S, max(0.0, start_at - time.time())))
+        gap_at = last + (spec.get("gap_s") or 0) if tips else 0.0
+        while not runtime.STOP.is_set() and time.time() < gap_at:  # a run started by hand also keeps the gap
+            helpers.write_atomic(folder / "current.json", {"state": "scheduled", "pid": os.getpid(),
+                                                           "start_at_s": gap_at,
+                                                           "start_at": helpers.iso(gap_at)})
+            time.sleep(min(MAIN_CHECK_POLL_S, max(0.0, gap_at - time.time())))
+        def mark_flight(state):
+            helpers.write_atomic(folder / "current.json", {"state": state, "pid": os.getpid()})
+
+        mark_flight("waiting_for_quiet")
+        building.quiet_wait(worktree, on_ready=lambda: mark_flight("running"))
+        if runtime.STOP.is_set():
+            return {"result": "NOTHING", "check": name, "why": "stopped while waiting for a quiet window"}
+        ref = repository.tip(worktree, prof)
+        passes = {r["commit"] for r in rows if main_check_passed(r)}
+        if not force and tips:
+            latest = max(tips, key=lambda r: r.get("started_s") or 0)
+            if latest["commit"] == ref and latest["result"] != "unjudged" and latest.get("cause") != "checkout" \
+                    and not older_check_verdict(latest):
+                return {"result": "NOTHING", "check": name, "commit": ref, "why": "the tip already has a run"}
+        used_checkout = True
+        started = time.time()
+        current = {"state": "running", "commit": ref, "started": helpers.now(), "started_s": round(started, 1)}
+        helpers.write_atomic(folder / "current.json", {**current, "pid": os.getpid()})
+        # A pre-upgrade checkout may have grown for days. Drop it before running even the first attempt.
+        try:
+            if checkout.exists() and not checkouts.remove_detached_checkout(worktree, checkout):
+                raise helpers.TipError(f"couldn't replace the check's old checkout at {checkout}")
+            tree = main_check_tree(worktree, name, ref)
+        except (helpers.TipError, OSError) as exc:
+            attempts = [{"exit": MAIN_CHECK_UNJUDGED_EXIT, "cause": "checkout", "tail": str(exc)}]
+        else:
+            attempts = main_check_try(tree, ref, spec, folder, current)
+        row = main_check_row(worktree, name, "tip", ref, spec, attempts, started)
+        last_pass = next((r for r in reversed(rows) if r["commit"] in passes and r["commit"] != ref
+                          and repository.is_ancestor(worktree, r["commit"], ref)), None)
+        code_failed = row["result"] == "fail" and row.get("cause") != "checkout"
+        if code_failed:
+            row.update(last_pass=last_pass["commit"] if last_pass else None,
+                       bisect="running" if last_pass else "none",
+                       **({} if last_pass else {"bisect_why": "no earlier pass on the main branch to bisect from"}))
+        path = folder / "runs" / f"{int(started * 1000)}-{ref[:12]}.json"
+        helpers.write_atomic(path, row)  # requests waiting on this run read it now; the bisect follows
+        if code_failed and last_pass and not runtime.STOP.is_set():
+            row.update(main_check_bisect(tree, prof, name, spec, folder, last_pass["commit"], ref))
+            helpers.write_atomic(path, row)
+        return {k: row[k] for k in ("check", "commit", "result", "flaky", "cause", "culprit", "failed_tests")
+                if k in row}
+    finally:
+        try:
+            if used_checkout:
+                checkouts.remove_detached_checkout(worktree, checkout)
+        except OSError:
+            pass
+        try:
+            (folder / "current.json").unlink(missing_ok=True)
+        except OSError:
+            pass
+        handle.close()
+
+
+def older_judge(row: dict) -> str:
+    """A note when an older orchestrate judged a failure, since a runner finishes the run it started on the version
+    it started with, and a later version may judge the same failure differently."""
+    v = helpers.version_tuple(row.get("version") or "0")
+    if row.get("result") != "fail" or (v and v >= (helpers.version_tuple(config.VERSION) or ())):
+        return ""
+    return (f" Orchestrate {row.get('version') or 'before 2.12.0'} judged this run, and {config.VERSION} may judge it "
+            f"differently; `main-check {row.get('check') or '<name>'} --start` runs it again on the tip.")
+
+
+def main_check_passed(row: dict) -> bool:
+    return row["result"] == "pass" or any(a.get("exit") == 0 for a in row.get("attempts", []))
+
+
+def older_check_verdict(row: dict) -> bool:
+    return row["result"] == "fail" and (helpers.version_tuple(row.get("version") or "0") or ()) < (3, 5, 1)
+
+
+@lru_cache(maxsize=32)
+def saved_check_diagnostics(stdout: str | None, stderr: str | None) -> str | None:
+    """Attempt logs are immutable, so the supervisor needs to read each old log only once."""
+    streams = []
+    for path in (stdout, stderr):
+        if path:
+            try:
+                streams.append(Path(path).read_text(errors="replace"))
+            except OSError:
+                pass
+    return item_checks.check_failure_diagnostics("\n".join(streams)) if streams else None
+
+
+def main_check_latest(row: dict) -> dict:
+    """Read an old runner's verdict without trusting its bisect or rewriting its logs."""
+    if not older_check_verdict(row):
+        return row
+    row = {k: v for k, v in row.items() if k != "culprit"}
+    attempts = []
+    for saved in row.get("attempts") or []:
+        if not isinstance(saved.get("exit"), int):
+            continue
+        attempt = dict(saved)
+        if attempt["exit"] and attempt.get("diagnostics") is None:
+            attempt["diagnostics"] = saved_check_diagnostics(attempt.get("stdout"), attempt.get("stderr"))
+        attempt["cause"] = attempt.get("cause") or check_infrastructure(attempt["exit"], attempt.get("tail", ""))
+        attempts.append(attempt)
+    if attempts:
+        result, cause = main_check_verdict(attempts)
+        if cause == "load_or_flake":
+            return {**row, "result": result, "cause": cause, "flaky": True, "bisect": "no_culprit",
+                    "failed_tests": item_checks.failed_tests(attempts), "attempts": attempts}
+        row.update(attempts=attempts, failed_tests=item_checks.failed_tests(attempts), flaky=False)
+    if row.get("cause") != "checkout":
+        row.update(cause="unconfirmed", bisect="none",
+                   bisect_why="run this check again to confirm the verdict from an older script")
+    return row
+
+
+def main_check_view(row: dict | None) -> dict | None:
+    """A run as a result shows it: no saved output, which the run's file holds."""
+    if not row:
+        return None
+    keep = ("kind", "commit", "subject", "result", "flaky", "started", "finished", "last_pass", "bisect", "bisect_why",
+            "culprit", "file", "version", "cause", "failed_tests")
+    out = {k: row[k] for k in keep if row.get(k) not in (None, "")}
+    out["attempts"] = len(row.get("attempts") or [])
+    out["minutes"] = round(sum(a.get("seconds") or 0 for a in row.get("attempts") or []) / 60, 1)
+    return out
+
+
+def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False) -> list[dict]:
+    """Each declared check with its settings, its latest run on the tip, its latest pass, its run in flight, and
+    whether it is due to run on its own."""
+    try:
+        ref = repository.tip(worktree, prof, fetch=False)
+    except helpers.TipError:
+        ref = None
+    out = []
+    for name, spec in (prof.get("main_checks") or {}).items():
+        folder = main_check_dir(worktree, name)
+        rows = [r for r in main_check_runs(folder, unjudged=True) if r.get("command") == spec["command"]]
+        tips = [r for r in rows if r.get("kind") == "tip"]
+        if tips:
+            tips[-1] = main_check_latest(tips[-1])
+        flight = building.main_check_flight(folder)
+        last_pass = next((r for r in reversed(rows) if r["result"] == "pass"), None)
+        behind = int(repository.git(worktree, "rev-list", "--count",
+                                    f"{tips[-1]['commit']}..{ref}").stdout.strip() or 0) \
+            if tips and ref else None
+        latest = main_check_view(tips[-1] if tips else None)
+        if latest:
+            latest["on_current_tip"] = latest["commit"] == ref if ref else None
+            if "cause" not in latest and latest["result"] != "pass":
+                attempts = tips[-1].get("attempts") or []
+                causes = [a.get("cause") or check_infrastructure(a.get("exit"), a.get("tail", "")) for a in attempts]
+                latest["cause"] = ("regression" if latest.get("culprit") else "unconfirmed") \
+                    if latest["result"] == "fail" else next((cause for cause in causes if cause), "unconfirmed")
+        extra = {}
+        if failure_details and latest and latest.get("flaky") and len(tips) > 1:
+            previous = main_check_latest(tips[-2])
+            if previous.get("flaky"):
+                names = {item_checks.failure_test_name(test) for test in previous.get("failed_tests") or []}
+                extra["repeated_flakes"] = sorted({item_checks.failure_test_name(test) for test in latest.get("failed_tests") or []}
+                                                  & names)
+        if failure_details and latest and latest["result"] == "fail":
+            extra["last_tip_pass"] = next((r for r in reversed(tips) if r["result"] == "pass"), None)
+        out.append({"name": name, **spec, **extra, "latest": latest,
+                    "last_pass": main_check_view(last_pass), "in_flight": flight,
+                    "commits_since_latest": behind, "due": main_check_due(spec, tips, flight, ref)})
+    return out
+
+
+def main_check_report_lines(worktree: Path) -> list[str]:
+    """One line per main-branch check for the report's `## Flow` part: its latest run on the tip, the first failing
+    commit while it fails, and what is under way."""
+    try:
+        checks = main_check_list(worktree, settings.profile(worktree))
+    except (SystemExit, OSError):
+        return []
+    lines = []
+    for c in checks:
+        latest, flight = c["latest"], c["in_flight"]
+        if not latest:
+            text = "no run yet"
+        else:
+            said = {"pass": "passed on", "fail": "failed on"}.get(latest["result"], "couldn't judge")
+            text = (f"{said} {latest['commit'][:12]} "
+                    f"({helpers.hours_since(latest.get('finished')):.1f} h ago, {latest['minutes']} min" +
+                    (", flaky" if latest.get("flaky") else "") + ")")
+            if latest["result"] == "fail" and (culprit := latest.get("culprit")):
+                text += (f"; first failing commit {culprit['commit'][:12]} ({culprit['subject']})" +
+                         (f", module {', '.join(culprit['modules'])}" if culprit.get("modules") else ""))
+            if latest["result"] == "fail" and (older := older_judge({**latest, "check": c.get("name")})):
+                text += ";" + older.rstrip(".")
+            if c["commits_since_latest"]:
+                text += f"; {helpers.plural(c['commits_since_latest'], 'commit')} on the main branch since"
+        if flight:
+            text += f"; {flight.get('state', 'running')}" + (f" on {flight['commit'][:12]}" if flight.get("commit") else "")
+        elif c["due"]:
+            text += "; due to run"
+        lines.append(f"- main-branch check `{c['name']}`: {text}")
+    return lines
+
+
+def own_status(result: str, code: int, **fields) -> None:
+    """The result line of a command that keeps its own exit status (`adopt`, `migrate`, `human`, `main-check`):
+    one JSON line as `emit` prints it, but exiting `code`, so a shell or a check can test the status."""
+    fields = result_files.fit_nexts(fields)
+    warnings = list(runtime.WARNINGS)
+    print(json.dumps({"result": result, **fields, **({"warnings": warnings} if warnings else {}),
+                      "version": config.VERSION}))
+    sys.exit(code)
+
+
+def main_check_out(result: str, code: int, **fields) -> None:
+    """Prints the result line of `main-check`, with any reason on stderr, and exits with `code`."""
+    if fields.get("why"):
+        print(fields["why"], file=sys.stderr)
+    own_status(result, code, **fields)
+
+
+def start_due_checks(worktree: Path, prof: dict, ref: str, names: list[str] | None = None,
+                     force: bool = False) -> tuple[list[str], list[dict]]:
+    """Starts each main-branch check (of `names`, or all) whose interval has passed and whose main branch has moved,
+    or each one not already running when `force`. Returns (the checks started, the runs already in flight). `watch`
+    calls it each time it fetches, so the checks run while the lead waits."""
+    checks = prof.get("main_checks") or {}
+    started, running = [], []
+    if quiet_window.quiet_claim(worktree) and not force:
+        return started, running
+    for name in names or list(checks):
+        folder = main_check_dir(worktree, name)
+        flight = building.main_check_flight(folder)
+        if flight:
+            running.append({"check": name, **flight})
+            continue
+        if force or main_check_due(checks[name], main_check_runs(folder, unjudged=True), None, ref):
+            main_check_spawn(worktree, name, force=force)
+            started.append(name)
+    return started, running

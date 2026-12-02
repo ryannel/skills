@@ -241,7 +241,8 @@ class Plans(QuotaDir):
         self.assertEqual(p["status"], "unmeasured")
 
     def test_never_redeems(self):
-        files = [Path(agent_loop.__file__)] + sorted(Path(agent_loop._RELAY).rglob("*.py"))
+        script = Path(agent_loop.__file__)
+        files = [script, *sorted((script.parent / "orchestrate").rglob("*.py")), *sorted(Path(agent_loop._RELAY).rglob("*.py"))]
         source = "".join(f.read_text() for f in files)
         calls = re.findall(r"""["']account/rateLimitResetCredit/consume["']""", source)
         self.assertEqual(calls, [], "nothing in the script or agent-relay redeems a banked reset")

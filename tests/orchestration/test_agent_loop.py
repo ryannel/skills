@@ -443,11 +443,10 @@ class Profiles(Clean):
             args, env = agent_loop.host_command("gemini", p, "g-2", "medium", Path(tmp), "do it now", None)
             self.assertEqual(args, ["gemini", "-p", "do it now", "-m", "g-2", "-e", "medium"])
             self.assertEqual(env["ORCHESTRATE_ROLE"], "build")
-            with mock.patch.object(agent_loop, "claude_supports", lambda flag: True):
-                new = agent_loop.host_command("claude", p, "m", "high", Path(tmp), "go", None, new_id="abc",
+            new = agent_loop.host_command("claude", p, "m", "high", Path(tmp), "go", None, new_id="abc",
+                                          title="thrum · WATER · WP1 build")[0]
+            resumed = agent_loop.host_command("claude", p, "m", "high", Path(tmp), "go", "abc",
                                               title="thrum · WATER · WP1 build")[0]
-                resumed = agent_loop.host_command("claude", p, "m", "high", Path(tmp), "go", "abc",
-                                                  title="thrum · WATER · WP1 build")[0]
             self.assertEqual(new[new.index("--name") + 1], "thrum · WATER · WP1 build")
             self.assertNotIn("--name", resumed)  # a resumed session keeps the name it started with
 
@@ -623,7 +622,7 @@ class Processes(Clean):
     def test_fable_6_a_pause_stops_the_whole_process_group(self):
         with tempfile.TemporaryDirectory() as tmp:
             pidfile = Path(tmp) / "child"
-            threading.Timer(0.1, lambda: setattr(agent_loop, "_STOP", True)).start()
+            threading.Timer(0.1, agent_loop.STOP.set).start()
             started = time.time()
             code, _, _ = agent_loop.run_proc(["sh", "-c", f"sleep 30 & echo $! > {pidfile}; wait"], None, 60)
             self.assertEqual(code, 130)
@@ -1381,7 +1380,7 @@ class Leads(Repo):
         code = (f"import sys, time; sys.path.insert(0, {str(SCRIPTS)!r}); import agent_loop; from pathlib import Path\n"
                 f"wt = Path({str(self.wt)!r}); agent_loop.run_lock(wt, 'WATER')\n"
                 "agent_loop.loop_register(wt, 'build', module='WATER'); agent_loop.install_stop(); print('up', flush=True)\n"
-                "while not agent_loop._STOP: time.sleep(0.05)\nprint('paused', flush=True)\n")
+                "while not agent_loop.STOP.is_set(): time.sleep(0.05)\nprint('paused', flush=True)\n")
         proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
         self.assertEqual(proc.stdout.readline().strip(), "up")
         out = io.StringIO()
@@ -1514,7 +1513,7 @@ class Loops(Repo):
     def test_a_quiet_window_holds_other_work_back_until_it_ends(self):
         other = subprocess.Popen(["sleep", "30"])
         self.addCleanup(lambda: other.poll() is None and (other.kill(), other.wait()))
-        agent_loop.write_atomically(agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE,
+        agent_loop.write_atomic(agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE,
                                     {"pid": other.pid, "work_package": "SHIPS WP2"})
         waited = threading.Thread(target=agent_loop.quiet_wait, args=(self.wt,))
         with mock.patch.object(agent_loop, "SLOT_POLL_S", 0.05):
@@ -1979,13 +1978,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -2286,7 +2285,7 @@ def pause_once_a_turn_is_running(app) -> None:
         deadline = time.time() + 30
         while time.time() < deadline and not any(t.get("running") for t in app.threads.values()):
             time.sleep(0.01)
-        agent_loop._STOP = True
+        agent_loop.STOP.set()
     threading.Thread(target=wait_then_stop, daemon=True).start()
 
 
@@ -6620,7 +6619,7 @@ class MergeQueue(Repo):
     def enqueue(self, name, file):
         tree = self.builder(name, {file: "x"})
         folder = agent_loop.queue_folder(self.wt)
-        agent_loop.write_atomically(folder / f"{name}.json", {
+        agent_loop.write_atomic(folder / f"{name}.json", {
             "id": name, "worktree": str(tree), "pid": os.getpid(), "commit": agent_loop.head_commit(tree),
             "check": True, "setup": agent_loop.merge_setup(agent_loop.profile(tree))})
         return folder
@@ -6738,8 +6737,8 @@ class MergeQueue(Repo):
     def test_a_waiting_merge_says_where_it_is_in_the_queue(self):
         folder = agent_loop.queue_folder(self.wt)
         for rid in ("01-1", "02-2", "03-3"):
-            agent_loop.write_atomically(folder / f"{rid}.json", {"id": rid})
-        agent_loop.write_atomically(folder / "01-1.result", {"ok": True})
+            agent_loop.write_atomic(folder / f"{rid}.json", {"id": rid})
+        agent_loop.write_atomic(folder / "01-1.result", {"ok": True})
         self.assertEqual(agent_loop.queue_position(folder, "03-3"), "waiting in the merge queue with 1 request ahead")
 
     def test_a_broken_main_is_found_before_the_batch_is_split(self):
@@ -6790,7 +6789,7 @@ class MergeQueue(Repo):
         self.enqueue("checked", "a.txt")
         folder = agent_loop.queue_folder(self.wt)
         tree = self.builder("unchecked", {"bad": "x"})
-        agent_loop.write_atomically(folder / "unchecked.json", {
+        agent_loop.write_atomic(folder / "unchecked.json", {
             "id": "unchecked", "worktree": str(tree), "pid": os.getpid(), "commit": agent_loop.head_commit(tree),
             "check": False, "setup": agent_loop.merge_setup(agent_loop.profile(tree))})
         agent_loop.run_queue(self.wt, until="checked")

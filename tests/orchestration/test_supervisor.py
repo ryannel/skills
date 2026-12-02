@@ -185,7 +185,7 @@ class WakingTheLead(Wiring):
         session = self.claude()
         waiter = subprocess.Popen(["sleep", "30"])
         self.addCleanup(lambda: (waiter.kill(), waiter.wait()))
-        agent_loop.write_atomically(self.folder / agent_loop.WAITER_FILE, {"pid": waiter.pid})
+        agent_loop.write_atomic(self.folder / agent_loop.WAITER_FILE, {"pid": waiter.pid})
         rec = self.deliver()
         self.assertEqual(rec["via"], "watch")
         time.sleep(0.2)
@@ -429,7 +429,7 @@ class NewestCopyWins(Wiring):
 
     def test_a_newer_supervisor_is_left_alone_and_ignores_an_older_copys_stop(self):
         stop = self.folder / agent_loop.SUPERVISOR_STOP
-        agent_loop.write_atomically(self.folder / agent_loop.SUPERVISOR_FILE, {"pid": 1, "version": "99.0.0"})
+        agent_loop.write_atomic(self.folder / agent_loop.SUPERVISOR_FILE, {"pid": 1, "version": "99.0.0"})
         with mock.patch.object(agent_loop, "supervisor_alive", lambda folder: True):
             self.assertTrue(agent_loop.ensure_supervisor(self.wt))
         self.assertFalse(stop.exists(), "an older copy never stops a newer supervisor")
@@ -441,14 +441,14 @@ class NewestCopyWins(Wiring):
 
     def test_an_older_supervisor_is_asked_to_stop(self):
         stop = self.folder / agent_loop.SUPERVISOR_STOP
-        agent_loop.write_atomically(self.folder / agent_loop.SUPERVISOR_FILE, {"pid": 1, "version": "2.0.0"})
+        agent_loop.write_atomic(self.folder / agent_loop.SUPERVISOR_FILE, {"pid": 1, "version": "2.0.0"})
         with mock.patch.object(agent_loop, "supervisor_alive", lambda folder: True), \
                 mock.patch.object(agent_loop, "SUPERVISOR_HANDOVER_S", 0.0):
             self.assertTrue(agent_loop.ensure_supervisor(self.wt))
         self.assertEqual(stop.read_text(), "newer")
 
     def test_supervise_status_replaces_an_older_supervisor_too(self):
-        agent_loop.write_atomically(self.folder / agent_loop.SUPERVISOR_FILE, {"pid": 1, "version": "2.0.0"})
+        agent_loop.write_atomic(self.folder / agent_loop.SUPERVISOR_FILE, {"pid": 1, "version": "2.0.0"})
         asked = []
         with mock.patch.object(agent_loop, "supervisor_alive", lambda folder: True), \
                 mock.patch.object(agent_loop, "ensure_supervisor", lambda worktree, restart=False: asked.append(1)):
@@ -490,7 +490,7 @@ class MachineOverview(Repo):
                 mock.patch.object(agent_loop.os, "cpu_count", return_value=14), \
                 mock.patch.object(agent_loop.time, "time", return_value=stamp):
             state = {"woke_at": stamp - 3600}
-            agent_loop.write_atomically(folder / agent_loop.WATCH_FILE, state)
+            agent_loop.write_atomic(folder / agent_loop.WATCH_FILE, state)
             _, wake = agent_loop.watch_wake(self.wt, prof, tick=lambda *_: ("CHECK_IN", ["test wake"]))
             cli = json.loads(self.printed(agent_loop.cmd_flow, worktree=str(self.wt), since=None))
         self.assertEqual(ps.call_count, 1)  # the wake only points at `flow`, which reads the machine

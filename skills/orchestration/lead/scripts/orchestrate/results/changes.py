@@ -1,0 +1,269 @@
+"""The release notes, which a newer script prints to a lead still on an older one."""
+from __future__ import annotations
+
+# What a lead must do differently, or tell the user, in each version, for a lead whose project has just moved to it.
+# The first result after the change carries the lines as `changed`. Everything before 2.6.0 is one entry, under 2.5.0,
+# so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
+# and told the user so.
+CHANGES = {
+    "3.6.0": [
+        "The script's code moved from `agent_loop.py` into the `orchestrate/` package beside it, one module per job. "
+        "Nothing a command does or prints changed. `agent_loop.py` is still the script to run and to load by file path, "
+        "it still has every name it had, and patching a name on it still reaches the code that uses that name.",
+    ],
+    "3.5.2": [
+        "A `merge` waiting in the queue writes its place to stderr, so a background merge's log shows it is alive. "
+        "`wait` names the job's own pid and age when it is still running; a job id no longer contains a pid. A queued "
+        "`--message` file stays in the inbox until the turn that carries it ends.",
+        "A main-branch check's bisect first tests its last passing commit again. If that fails now, no commit is "
+        "blamed, since something outside the commits changed: the machine, a tool, or orchestrate's own version.",
+    ],
+    "3.5.1": [
+        "Main-branch checks retry failures and bisect checks that fail twice. A passing retry is a flake. "
+        "A fix planner needs a failure traced to a code commit. Flakes appear in `flow` and wake the lead once "
+        "per check when the same test flakes in consecutive runs. "
+        "Run `main-check --start` to confirm a failure judged by an older copy.",
+        "Merges need a passing test command. Two failures split a batch, and a branch is blamed only if the command "
+        "passes without it. A batch that fails twice tests the main branch alone before it splits, and a timeout in "
+        "a batch splits it at once. Each group finishes verification before the next starts. `watch` uses the project's "
+        "usual test command time to warn when the queue has stalled, and wakes once per broken main-branch tip.",
+        "Disk space stays in `flow`. A wake means the disk is within four hours of filling or has less than "
+        "16 GiB free.",
+        "`human --help` now says which actions take `--said`, `--asked` or `--text`.",
+    ],
+    "3.5.0": [
+        "The lead now keeps records of its own that outlive a compaction: `human ask` before each question to the "
+        "user (closed by `human answer` or `human dismiss`), `human consent` for something the user agreed will come "
+        "up again, and `human hold` for ready work held back on purpose. `report` lists them. If the conversation "
+        "has questions open or work held back, record them now.",
+        "`defect` records a fault in the script for whoever maintains orchestrate; use it rather than a workaround "
+        "that edits the records.",
+        "`plan` queues itself behind planners that would clash, and `runs` shows which wait, so a planner can be "
+        "started as soon as one is needed. A planner can now park a work package with its reason; `plan` warns "
+        "when the parked attempt's commits already reached the main branch, and reverting them is your decision.",
+        "Runs that an upgrade stopped start again, fix work packages go before the module's other work, a worktree "
+        "that has fallen behind is brought up to date or replaced with the old one saved, and a `--message` to a "
+        "running builder waits for its next turn.",
+        "Builders use `lock quiet` around a measurement that needs the machine to itself. `run --quiet` reopens a "
+        "saved `needs_quiet` block. Builders keep going while a main-branch check is red, and only a regression that fails "
+        "on the tip suggests a fix planner.",
+        "New settings lines, which `settings --template` explains: Build output, Done evidence retention, Display "
+        "wake and Access check. `cleanup --apply` clears the script's own disposable copies without asking.",
+        "`ready` shows a design the script approved at the round limit, `next --within-design` checks a split or "
+        "trim against the approved design, and `review --design --brief` judges a design against what the user "
+        "names. Read stage 4 of the lead skill again.",
+        "Routing now skips a host whose program failed to start an agent in the last few minutes, and an Agents "
+        "table cell can end in `backup`, used only when no other cell can take the work. `run --host` and `plan "
+        "--host` need `--why` where the table could route. `quota` forecasts when each window runs out, and a wake "
+        "comes before it does. Run `models` once to check the table against the installed programs.",
+    ],
+    "3.4.0": [
+        "Builders and reviewers now judge visual work as a whole before its checklist: seen as end users see it, "
+        "beside the reference, does it read as the thing? A no is a Must Fix that says what gives it away, whatever "
+        "the lines say, and planners write that question as the first line of each `inspect`. Existing items need no "
+        "new plan for it. If the project's settings carry a rule of their own to the same effect, it can stay or go.",
+    ],
+    "3.3.0": [
+        "`serve` shows the project in the user's browser: Now, the plan and program board, delivery, machinery and "
+        "retro, refreshed as the project changes. Tell the user it exists; when they want it, start it in the "
+        "background as `serve --help` describes and give them the link. Read stage 4 of the lead skill again.",
+        "A work package that closes a milestone now carries `closes: <slug>` in its done-when file, written only by a "
+        "planner; it doesn't reset the work package. If the vision and scope document has milestones and no work "
+        "package has the mark, start one planner with a `plan` task to add the marks, so the page can show each "
+        "milestone's work. For a milestone reached before orchestration, add `closed YYYY-MM-DD` inside its "
+        "parentheses in the vision and scope document, through `adopt`.",
+        "Reviewers now open each review with a short `## Summary`, which the page shows beside the verdict.",
+    ],
+    "3.2.0": [
+        "Every agent now starts through agent-relay, a separate plugin installed with orchestrate; if the script says "
+        "it can't find agent-relay, run the install line it prints, or `python3 install.py` from the skills "
+        "repository, and try again.",
+        "Headless Codex sessions no longer appear in the Codex app's Recents. Claude sessions always run headless: "
+        "`ORCHESTRATE_VISIBLE=1` shows Codex threads in the app, and a Claude session can be opened in Claude "
+        "Desktop once its turn has ended, with `relay.py open --host claude --session <id>`.",
+    ],
+    "3.1.0": [
+        "Antigravity (`agy`) is a third built-in host. The settings can have an `## Agents` table naming, for each kind "
+        "of agent, the model and effort on each host; with a Builder row, a run that names no host is routed to the "
+        "host with most quota that would otherwise go unused, and `routed` in its result says where and why. Agree a "
+        "table with the user from `models`, and write each cell with `settings --set 'Agents <Role> <Host>'`.",
+        "`quota` covers every host: usage windows, banked resets and when they expire, and a reset plan for each. When "
+        "a plan is due, bring it to the user; record what they agree with `quota --plan agree ID --said TEXT`. Never "
+        "redeem a banked reset: tell the user when, and they redeem it. Read stages 3 and 4 of the lead skill again.",
+        "The new models skill keeps the model catalogue and the Agents table current when models launch or retire.",
+    ],
+    "3.0.8": [
+        "Milestones have names the user would say and slugs made from them, referred to as `milestone/<slug>`. Talk "
+        "about a milestone, module or work package by its name, with any ID after it. When the plans call "
+        "milestones by codes, agree names with the user, write each as `- **<Name>** (`milestone/<slug>`)` under "
+        "`## Milestones` in the vision and scope document with `adopt`, then run `rename` once the runs have stopped.",
+    ],
+    "3.0.7": [
+        "A run whose hold push fails with no other lead holding the work package tries again, then ends "
+        "SCRIPT_FAILED with the push's error, rather than IN_PROGRESS_ELSEWHERE by \"another lead\".",
+    ],
+    "3.0.6": [
+        "The supervisor no longer starts a module again after an INVALID result. Read the refusal, and start the "
+        "module yourself once what it names has changed.",
+    ],
+    "3.0.5": [
+        "A work package made Ready for Review before the 3.0 migrations is reviewed at the migrate commit where its "
+        "items match their authorisation. Run `review` again for any that gave INVALID with \"aren't the "
+        "authorised ones\".",
+    ],
+    "3.0.4": [
+        "If `migrate` 3.0.3 failed because it changed a file under a folder evidence moved out of, run it again. "
+        "It now leaves those files as they are. Pause any runs first.",
+    ],
+    "3.0.3": [
+        "Run `migrate` once on projects migrated by 3.0 to 3.0.2. It points links at the headings the renames "
+        "changed (`#leases-m1` to `#leases-wp1`) and at VISION.md in every markdown file, keeps design approvals "
+        "current for the designs it touches, and fixes handoff and review links into renamed work package folders. "
+        "Pause any runs first.",
+    ],
+    "3.0.2": [
+        "Run `migrate` once on projects migrated by 3.0 or 3.0.1 to finish renaming IDs in plan lists and ranges. "
+        "Pause any runs first.",
+    ],
+    "3.0.1": [
+        "If the module plans still call work packages milestones, pause every run and run `migrate` once "
+        "to update their wording.",
+    ],
+    "3.0.0": [
+        "Pause every run and run `migrate` once. Work packages have WP IDs, planner instructions are stored in "
+        "`tasks`, and the vision and scope document is VISION.md. Use --work-package to select a work package.",
+    ],
+    "2.14.0": [
+        "The settings' Builders line is the user's most, and a line with no number means no limit. Set the "
+        "working number yourself with `builders --set N --why TEXT`, from what the machine and the work can take; "
+        "`run --more-builders` is gone. Read the lead skill's build stage again.",
+        "A wake says only why it came, in `woke_for`, and names `flow` in `look`. Run `flow` on each wake: it now "
+        "carries the ended commands' results with their `next`, every warning sign in full, and `details`.",
+        "A main-branch check gates no work package. An item's check that asks `main-check` is REFUSED, so have a "
+        "planner rewrite such items in open work packages, to check what the work package can show before the merge or "
+        "be dropped. `run` no longer runs the test command again before Ready for Review, since the merge ran it.",
+        "A builder's commit inside a long turn counts as progress, so the no-progress sign no longer fires on a "
+        "builder that is committing.",
+    ],
+    "2.13.0": [
+        "A wake and `flow` show the same overview of delivery, stalled work and where time goes, with the "
+        "builder count, disk space, Codex quota, and a machine snapshot with load, memory pressure, CPU by app "
+        "and check times beside their usual times.",
+        "The lead decides what to do about a busy machine, since work outside orchestrate can be the cause. "
+        "The supervisor no longer gates builders or wakes the lead on load, and the builder hold is gone. "
+        "Checks judge their exits as usual, and a merge retries a failing main branch right away.",
+    ],
+    "2.12.4": [
+        "`supervise`, with or without --status, now replaces an older supervisor with the newest copy too, as "
+        "every other command does.",
+    ],
+    "2.12.3": [
+        "Every command now starts the newest copy of the supervisor installed, and stops only an older one, so a "
+        "run still going on an older copy can't put its supervisor back. A supervisor from 2.12.3 on ignores an "
+        "older copy's request to stop.",
+    ],
+    "2.12.2": [
+        "A command run inside Codex's sandbox no longer starts the supervisor, which would have kept the sandbox, "
+        "and the supervisor no longer passes the Codex turn that started it on to the runs it starts.",
+    ],
+    "2.12.1": [
+        "The supervisor starts a module's run in the worktree on its build/<module> branch, never in the main "
+        "checkout. With no such worktree and no `Worktrees:` settings line, it leaves the module to you, and "
+        "`watch` names it in `no_worktree`.",
+        "The `overloaded` sign shows only while the load is over the limit, and an overload ends 15 minutes after "
+        "the load was last seen over it.",
+    ],
+    "2.12.0": [
+        "A merge no longer calls the main branch failing on one failed test run: it tests the main branch again, "
+        "after the machine's load falls if it was overloaded, and calls it failing only if that fails too. A commit "
+        "that changes only the plans folder or the settings is never named as the one that broke it, by a merge or "
+        "by a main-branch check's bisect. A branch's failure on an overloaded machine says so.",
+        "A new optional settings line, `Load limit` (such as `1.5 per core`), sets the load at which the "
+        "supervisor stops starting builders and a failing check judges nothing. Left out, it is 1.5 per core.",
+        "A main-branch check failure judged by an older orchestrate says so, with the command that judges it "
+        "again.",
+    ],
+    "2.11.4": [
+        "The `overloaded` sign measures the overload from the start of the look, so its duration is never negative, "
+        "and it keeps an overload that began under 2.11.1 or 2.11.2 rather than starting it again.",
+    ],
+    "2.11.3": [
+        "The `overloaded` sign wakes you once per overload. It wakes you again only when the load passes another "
+        "multiple of the limit, when the ready work changes, or after another hour. A dip under the limit shorter "
+        "than 15 minutes doesn't end the overload, and the load falling back wakes nobody, because the supervisor "
+        "starts the builders itself then.",
+    ],
+    "2.11.2": [
+        "A main-branch check that fails while the machine is overloaded no longer counts as failing, because tests "
+        "time out whatever the code: the attempt counts as unjudged and is tried again later. A bisect whose first "
+        "failing commit changed only the plans folder, such as a STATUS.md update, now names no culprit (`bisect` "
+        "no_culprit) and keeps the failure as unjudged, because the same code both failed and passed.",
+    ],
+    "2.11.1": [
+        "The supervisor gained a load gate and a builder hold, both retired in 2.13.0.",
+    ],
+    "2.11.0": [
+        "The script now runs a supervisor for each repository, which any command starts again if it isn't running. "
+        "It keeps the builders the settings allow busy on routine work and wakes you for the rest, so a result that "
+        "reaches you needs your judgement. Read stage 4 of the lead skill again.",
+        "If a result carries `wake`, the script can't reach your session: start its `watch` command in the "
+        "background, and again when it ends. `supervise --status` shows how you are woken and what it started.",
+        "A planner now diagnoses a work package after 3 failed reviews on an item or finding that failed before.",
+        "`thread stop|pause|resume|unqueue|status` manages a visible Codex builder's thread. On this Codex app a "
+        "running turn can't be stopped from outside; `thread stop` pauses the goal and tells you what to ask the "
+        "user to click.",
+    ],
+    "2.10.1": [
+        "A reviewer now holds a work package to its items, the vision and scope document's \"How it will be judged\" and the quality bar; "
+        "anything beyond them is a Suggestion. If reviews keep failing on demands the vision and scope document never made, look at the "
+        "Must Fix findings before you send the builder back, as stage 4 of the lead skill says.",
+        "A failed review that fails an item an earlier review failed now counts as a repeat, even with a new finding, "
+        "so a stuck work package reaches a planner's diagnosis sooner. A work package whose items a planner changes starts "
+        "its review counts again.",
+        "`flow` gives two new signs, a low review pass rate and planning that churns, and counts planner, design "
+        "review, builder and review turns. When a refused command sends you to `adopt`, run the `adopt` command as "
+        "given: its `next` brings you back to the command that refused.",
+    ],
+    "2.10.0": [
+        "Read the lead skill again. It is much shorter, because each command's --help now says what the command does, "
+        "its results and its fields, and the top-level --help gives the result contract.",
+        "Change a settings line with `settings --set LABEL VALUE --said TEXT`, with the user's words, once they have "
+        "agreed. `settings` prints every setting, the model and effort each kind of agent gets, and every path.",
+        "When a builder runs on a model or effort other than the settings name, rerun it as set, as its `next` says, "
+        "and tell the user. Only when the rerun does the same does `next` carry `decides: human` with an `ask`.",
+        "The script names the model and effort on every launch, so a `Host <name>:` line in the settings needs "
+        "`{model}` and `{effort}` placeholders. Add them with `settings --set` once the user agrees.",
+        "The user's pick between options is reviewed after they answer, as a module's last work package always is. "
+        "2.9.0 said it closes without a reviewer, which was wrong.",
+    ],
+    "2.9.0": [
+        "The person you work with is now called the user, and the people who use what is built are end users. "
+        "Stored names keep `human`, such as the `human` commands and `decides: human`.",
+        "The lead now leads a project from the user's first description: the interview is its first stage, and its "
+        "skill says which stage the project is in. Planners and reviewers are no longer skills to call by hand.",
+        "The lead writes the settings from the vision and scope document before planning, with `Merge: local`, and asks the user how "
+        "many builders they want before the first build, since `run` refuses to start one without a `Builders:` line.",
+        "Every question a builder or planner can't answer comes to the lead as `NEEDS_CONTEXT`. Pass `--kind change` "
+        "to `plan` when the user asks for something new or changes their mind.",
+    ],
+    "2.8.0": [
+        "The skills are named for the agent that reads them, and the script is now at lead/scripts/agent_loop.py, so "
+        "start later commands from that path. The user runs `/lead` where they ran `/build`.",
+    ],
+    "2.7.1": [
+        "After history is rewritten, such as by `git filter-repo`, run `migrate --commit-map` with every run stopped.",
+    ],
+    "2.7.0": [
+        "A design is approved by the script after two design reviews in a row ask for changes, so building can start "
+        "without a third review. Tell the user when `PLANNED` names a module under `design_approved_at_limit`.",
+    ],
+    "2.6.0": [
+        "Evidence is no longer committed. Run `migrate` when a command names it, and tell the user that links into "
+        "the evidence folder open on this computer but not in a fresh clone. `cleanup` removes files only on the "
+        "user's word.",
+    ],
+    "2.5.0": [
+        "From before 2.6.0: read the lead skill again, and run `migrate` when a command names it. Codex agents "
+        "default to gpt-6.2-sol, and the daily report is gone: `report` gives the facts when the user asks.",
+    ],
+}

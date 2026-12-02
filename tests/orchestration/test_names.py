@@ -23,8 +23,16 @@ AVOIDED_IN_FIELDS = ("land", "integrat", "park", "attend", "harness", "claim", "
 READ_FOR_OLD_FILES = {"PIN": 'state.get("result") in ("WRONG_MODEL_OR_EFFORT", "PIN")'}
 
 
+# The script's entry point and the package that holds its code.
+SOURCES = [SCRIPT, *sorted((SCRIPT.parent / "orchestrate").rglob("*.py"))]
+
+
+def script_text() -> str:
+    return "".join(path.read_text() for path in SOURCES)
+
+
 def script_tree() -> ast.Module:
-    return ast.parse(SCRIPT.read_text())
+    return ast.Module(body=[node for path in SOURCES for node in ast.parse(path.read_text()).body], type_ignores=[])
 
 
 def call_name(node: ast.Call) -> str | None:
@@ -104,7 +112,7 @@ class ResultNames(unittest.TestCase):
     def test_old_result_names_are_only_read_from_old_files(self):
         _, old = glossary_results()
         self.assertTrue(old)
-        text = SCRIPT.read_text()
+        text = script_text()
         for name in sorted(old):
             uses = [l.strip() for l in text.splitlines() if f'"{name}"' in l and not l.strip().startswith("#")]
             allowed = READ_FOR_OLD_FILES.get(name)

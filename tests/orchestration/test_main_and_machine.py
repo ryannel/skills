@@ -270,7 +270,7 @@ output = loop.build_output_env(tree)['ORCHESTRATE_BUILD_OUTPUT']
     def test_quiet_claims_use_the_lease_even_when_the_process_table_is_unavailable(self):
         path = agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE
         claim = {"pid": os.getpid() + 1, "id": "test window", "lease": True}
-        agent_loop.write_atomically(path, claim)
+        agent_loop.write_atomic(path, claim)
         with mock.patch.object(agent_loop, "process_identity", return_value=None), \
                 mock.patch.object(agent_loop, "pid_alive", return_value=True):
             with agent_loop.file_lock(path.with_suffix(".lease")):
