@@ -1,0 +1,17 @@
+ Nextest run ID fa09ac34-192f-47c8-a7e6-9c716c01d9a3 with nextest profile: default
+    Starting 2378 tests across 293 binaries (28 tests skipped)
+     TIMEOUT [  10.009s] ( 524/2378) thrum-app::game_contract game_receives_portable_keys_frame_edits_and_offscreen_readback
+     TIMEOUT [  10.019s] ( 529/2378) thrum-clouds::capabilities_gpu metal_creates_and_runs_only_declared_cloud_capabilities
+     Summary [ 273.656s] 2378 tests run: 2302 passed, 76 timed out, 28 skipped
+     TIMEOUT [  10.009s] ( 524/2378) thrum-app::game_contract game_receives_portable_keys_frame_edits_and_offscreen_readback
+     TIMEOUT [  10.019s] ( 529/2378) thrum-clouds::capabilities_gpu metal_creates_and_runs_only_declared_cloud_capabilities
+error: test run failed
+ Nextest run ID bbdb9a2b-cc83-4371-8f19-4f3d9bd28380 with nextest profile: workspace-rerun
+    Starting 76 tests across 38 binaries (730 tests and 255 binaries skipped)
+        PASS [  10.329s] ( 1/76) thrum-app::game_contract game_receives_portable_keys_frame_edits_and_offscreen_readback
+        PASS [   5.250s] ( 2/76) thrum-clouds::capabilities_gpu metal_creates_and_runs_only_declared_cloud_capabilities
+     Summary [ 385.742s] 76 tests run: 76 passed, 730 skipped
+ Nextest run ID 3504b0c5-4610-419f-89d3-f27eae2fe18f with nextest profile: default
+    Starting 4 tests across 1 binary (10 tests skipped)
+     Summary [  17.730s] 4 tests run: 4 passed, 10 skipped
+Error: "repository guards: python3 scripts/repo_check.py failed (exit status: 1)"

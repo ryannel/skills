@@ -110,6 +110,7 @@ import uuid
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from statistics import median
 
@@ -4142,8 +4143,13 @@ def take_resource(common: Path, queue: Path, resource: str, mode: str, capacity:
     return None, None
 
 
+class LockWaitExpired(Exception):
+    pass
+
+
 @contextmanager
-def lock_turn(common: Path, resource: str, mode: str, capacity: int | None, info: dict, waiting=None):
+def lock_turn(common: Path, resource: str, mode: str, capacity: int | None, info: dict, waiting=None,
+              deadline: float | None = None):
     """Queues for the resource in first-come order and holds it for the block. `waiting` is called once, with a
     sentence, if the request has to wait."""
     queue = common / "orchestrate" / "locks" / resource
@@ -4161,6 +4167,9 @@ def lock_turn(common: Path, resource: str, mode: str, capacity: int | None, info
     try:
         delay, told = LOCK_POLL_S[0], False
         while True:
+            remaining = float("inf") if deadline is None else deadline - time.monotonic()
+            if remaining <= 0:
+                raise LockWaitExpired(resource)
             others = lock_tickets(queue, skip=key)
             ahead = [t for t in others if t["state"] == "wait" and t["key"] < key]
             if not ahead:
@@ -4176,7 +4185,7 @@ def lock_turn(common: Path, resource: str, mode: str, capacity: int | None, info
                          if ahead else "") +
                         ", so this command waits its turn. That is expected, and it starts by itself when its turn "
                         "comes. The `locks` command shows who holds it.")
-            time.sleep(delay)
+            time.sleep(min(delay, remaining))
             delay = min(delay * 1.5, LOCK_POLL_S[1])
         os.rename(path, queue / f"{key}.hold")
         path = queue / f"{key}.hold"
@@ -4198,7 +4207,8 @@ def lock_turn(common: Path, resource: str, mode: str, capacity: int | None, info
 
 
 @contextmanager
-def held(name: str, worktree: Path, what: str = "", waiting=None, settings: dict | None = None):
+def held(name: str, worktree: Path, what: str = "", waiting=None, settings: dict | None = None,
+         deadline: float | None = None):
     """Holds the repository-wide lock `name` for the duration of the block, and yields a dict the caller may put
     `exit` (and `stopped`) in. A resource the settings declare shared is shared up to its capacity, and
     `<name>.alone` asks for it alone. The dict's `limit_s` is the hold limit the caller stops its command at (None
@@ -4224,7 +4234,7 @@ def held(name: str, worktree: Path, what: str = "", waiting=None, settings: dict
     command = what or shlex.join([Path(sys.argv[0]).name, *sys.argv[1:]])
     info = {"worktree": str(worktree), "command": command[:300], "role": os.environ.get("ORCHESTRATE_ROLE")}
     asked = time.time()
-    with lock_turn(common, resource, mode, capacity, info, waiting):
+    with lock_turn(common, resource, mode, capacity, info, waiting, deadline):
         got = time.time()
         try:
             yield use
@@ -5188,7 +5198,19 @@ LAND_TRIES = 6  # a merge whose push loses the race to a record tries again from
 
 
 def land(tree: Path, prof: dict, check: bool = False, building: dict | None = None,
-         landed_from: list[str] | None = None) -> tuple[bool, str]:
+         landed_from: list[str] | None = None, merge_verdict: dict | None = None) -> tuple[bool, str]:
+    verdict = {} if merge_verdict is None else merge_verdict
+    verdict.clear()
+    try:
+        return land_checked(tree, prof, check, building, landed_from, verdict)
+    except LockWaitExpired as e:
+        verdict.clear()
+        verdict.update(merge_lock_wait_result(e))
+        return False, verdict["detail"]
+
+
+def land_checked(tree: Path, prof: dict, check: bool, building: dict | None,
+                 landed_from: list[str] | None, merge_verdict: dict) -> tuple[bool, str]:
     """Merges the commits in `tree`: rebase onto the base, optionally run the project's test command, then push
     (push) or fast-forward the local branch (local). Returns (ok, merged commit or the problem).
 
@@ -5208,7 +5230,7 @@ def land(tree: Path, prof: dict, check: bool = False, building: dict | None = No
                     return False, f"git fetch failed: {f.stderr.strip()[-300:]}"
                 git(tree, "update-ref", f"refs/remotes/{prof['remote']}/{prof['branch']}", "FETCH_HEAD")
             base = base_ref(prof)
-            if building or landed_from is not None:
+            if building or landed_from is not None or (check and prof["test_command"]):
                 base = git(tree, "rev-parse", base).stdout.strip() or base
             if building:
                 if problem := merge_order_problem(tree, prof, base, building):
@@ -5219,19 +5241,20 @@ def land(tree: Path, prof: dict, check: bool = False, building: dict | None = No
                 return False, f"rebase onto {base} failed: {(r.stdout + r.stderr).strip()[-400:]}"
             if committed := evidence_in_commits(tree, prof, base):
                 return False, evidence_commit_problem(committed, prof)
-            if check and prof["test_command"] and (setup := run_setup(tree, prof)):
-                return False, " ".join(setup["problem"].split("\n"))
             if check and prof["test_command"]:
-                # Only the test command runs here, under the merge lock. The items' checks run later in the script's
-                # own process, outside the builder's sandbox and outside this lock: in Thrum they took 35 to 49
-                # minutes, which would have held every other builder's merge. A pass on these same files, from the
-                # builder's `check`, isn't run again.
-                r = run_check(tree, prof["test_command"], prof.get("test_command_lock"), 3600, prof.get("plans"),
-                              hold_limit=False)
-                if r["exit"] != 0:
-                    whole = f" Its whole output is in {r['stdout']} and {r['stderr']}." if r["stdout"] else ""
-                    return False, (f"Test command `{prof['test_command']}` exited {r['exit']}.{whole} The end of its "
-                                   f"stdout: {r['out'][-400:]} The end of its stderr: {r['err'][-400:]}")
+                merge_verdict.clear()
+                runs = []
+                verdict, failure = merge_candidate(tree, prof, runs)
+                if verdict == "fail":
+                    try:
+                        baseline = verify_tree(tree, BATCH_TREE, base)
+                    except TipError as e:
+                        return False, f"Couldn't prepare the merge baseline: {e}. Run merge again."
+                    merge_verdict.update(compare_merge_base(baseline, prof, base, runs, failure))
+                else:
+                    merge_verdict.update(merge_candidate_result(prof, verdict, failure))
+                if not merge_verdict["ok"]:
+                    return False, merge_verdict["detail"]
             new = head_commit(tree)
             if landed_from is not None:
                 landed_from[:] = [base]  # the base of this attempt, used only if publication succeeds
@@ -5485,7 +5508,7 @@ def files_key(tree: Path, plans: str | None, reads: list[str] | None = None) -> 
 
 def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plans: str | None = None,
               save: bool = True, reads: list[str] | None = None, env: dict | None = None,
-              hold_limit: bool = True) -> dict:
+              hold_limit: bool = True, lock_wait_s: float | None = None) -> dict:
     """Runs one check in `tree`, under `lock` if it names one, unless the same command already passed on the same
     files (the files its item `reads`, when it names them, or else the whole tree, as `files_key` says), and saves
     its stdout and stderr to files under `<git common dir>/orchestrate/checks/`. Returns `exit`,
@@ -5494,7 +5517,8 @@ def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plan
     that writes files fails the script's clean-checkout test. With `reads` that means the whole checkout's changes,
     not only the named files', are the same after the run as before it. Nothing is saved for a folder outside git.
     Without `hold_limit`, as for the test command, the lock's hold limit doesn't stop it: its own timeout does,
-    because a long test run stopped part way would fail every merge and look like a broken main branch."""
+    because a long test run stopped part way would fail every merge and look like a broken main branch.
+    `lock_wait_s` bounds acquiring the lock separately from running the command."""
     folder = None
     if save:
         try:
@@ -5519,7 +5543,8 @@ def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plan
                     "reused": saved.get("at") or True}
     started = time.time()
     if lock:
-        with held(lock, tree, what=command) as use:
+        deadline = time.monotonic() + lock_wait_s if lock_wait_s is not None else None
+        with held(lock, tree, what=command, deadline=deadline) as use:
             limit = use.get("limit_s") if hold_limit else None
             code, out, err = run_proc(command, tree, min(timeout_s, limit) if limit else timeout_s, shell=True,
                                       env=full_env)
@@ -6859,7 +6884,7 @@ def new_command() -> None:
     COMMAND_STARTED[0] = time.time()
 
 
-VERSION = "3.5.0"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
+VERSION = "3.5.1"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
 
 
 def version_tuple(text: str) -> tuple[int, ...] | None:
@@ -6899,6 +6924,19 @@ def newer_install() -> str | None:
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.5.1": [
+        "Main-branch checks retry failures and bisect checks that fail twice. A passing retry is a flake. "
+        "A fix planner needs a failure traced to a code commit. Flakes appear in `flow` and wake the lead once "
+        "per check when the same test flakes in consecutive runs. "
+        "Run `main-check --start` to confirm a failure judged by an older copy.",
+        "Merges need a passing test command. Two failures split a batch, and a branch is blamed only if the command "
+        "passes without it. A batch that fails twice tests the main branch alone before it splits, and a timeout in "
+        "a batch splits it at once. Each group finishes verification before the next starts. `watch` uses the project's "
+        "usual test command time to warn when the queue has stalled, and wakes once per broken main-branch tip.",
+        "Disk space stays in `flow`. A wake means the disk is within four hours of filling or has less than "
+        "16 GiB free.",
+        "`human --help` now says which actions take `--said`, `--asked` or `--text`.",
+    ],
     "3.5.0": [
         "The lead now keeps records of its own that outlive a compaction: `human ask` before each question to the "
         "user (closed by `human answer` or `human dismiss`), `human consent` for something the user agreed will come "
@@ -8597,7 +8635,7 @@ def agents_working(worktree: Path, owner: list | None = None) -> list[str]:
     """What else works in this repository now: builder turns, reviews, planners and main-branch check runs."""
     loops, _ = live_loops(repository_of(git_common_dir(worktree)), clean=False, processes=False)
     busy = [f"{r.get('role')} {r.get('module') or ''} {r.get('work_package') or ''}".strip() for r in loops
-            if r["pid"] != os.getpid() and [r["pid"], r["started_at"]] != owner and
+            if r.get("pid") != os.getpid() and [r.get("pid"), r.get("started_at")] != owner and
             r.get("step") != WAITING_FOR_QUIET and not r.get("waiting_for") and
             (r.get("role") in ("review", "plan") or r.get("role") == "build" and
              r.get("step") != WAITING_FOR_SLOT)]
@@ -11299,35 +11337,32 @@ def cmd_plan(a: argparse.Namespace) -> None:
             if committed:
                 git(tree, "reset", "--quiet", "--mixed", "HEAD~1")
             not_merged(f"the project settings the plan left can't be read: {e}")
-    ok, landed = land(tree, land_prof, check=bool(outside))
+    merge_verdict: dict = {}
+    ok, landed = land(tree, land_prof, check=bool(outside), merge_verdict=merge_verdict)
     if not ok and committed and landed.startswith("rebase onto"):
         # a conflict with what landed meanwhile, such as a builder's result in a done-when file, a log entry or
         # another planner's glossary entry, is settled keeping both, and only a real clash sends the turn back
         replayed, unsettled = replay_plan(tree, prof)
         if replayed:
             prior_ref = tip(tree, prof, fetch=False)
-            ok, landed = land(tree, land_prof, check=bool(outside))
+            ok, landed = land(tree, land_prof, check=bool(outside), merge_verdict=merge_verdict)
         elif unsettled:
             landed = (f"it changes the same lines as work that landed meanwhile, in {', '.join(unsettled[:5])}. "
                       + landed)
     if ok and outside and land_prof.get("test_command"):
         (loop_dir(worktree) / MAIN_BROKEN_FILE).unlink(missing_ok=True)  # the main branch passes with this plan
-    if not ok and committed and outside and landed.startswith("Test command `"):
+    if not ok and committed and outside:
         # Was the main branch already failing without the plan? Then the plan isn't at fault and needs no new
         # planner turn: it is kept on a branch and lands as it is once the main branch passes.
-        try:
-            base = tip(worktree, prof)
-            broken = broken_base(verify_tree(worktree, BATCH_TREE, base), land_prof, base)
-        except TipError:
-            broken = None
+        broken = merge_verdict.get("main_broken")
         if broken:
             kept = leave()
             fix = main_broken_next(worktree, land_prof, broken)
             later = loop_cmd("plan", "--worktree", str(worktree), *plan_flags(a), *module_args(scope),
                              "--merge-kept", kept.get("branch", ""), "--task", a.task)
             try:
-                write_json(loop_dir(worktree) / MAIN_BROKEN_FILE,
-                           {"main_broken": broken, "next": fix, "at": time.time()})
+                write_atomically(loop_dir(worktree) / MAIN_BROKEN_FILE,
+                                 {"main_broken": broken, "next": fix, "at": time.time()})
             except OSError:
                 pass
             emit("PLAN_NOT_MERGED", **info, **out, merged=False, main_broken=broken, merge_kept_later=later,
@@ -12410,7 +12445,6 @@ def worktree_jobs(worktree: Path, running_only: bool = False) -> list[dict]:
     return out
 
 
-MERGE_WAIT_S = 2.5 * 3600  # `merge` may run the test command for an hour, and twice when its first push is refused
 MERGE_POLL_S = 2.0  # how often the run checks whether a builder's background merge has ended
 
 
@@ -12423,17 +12457,16 @@ def is_merge_job(command: str) -> bool:
     return any(w.endswith("agent_loop.py") for w in words) and "merge" in words
 
 
-def wait_for_merges(worktree: Path, limit_s: float = MERGE_WAIT_S) -> list[str]:
-    """Waits for the `merge` jobs still running in the builder's worktree, up to `limit_s`, and returns each one's id
-    with how it ended. Nothing to wait for returns an empty list at once."""
+def wait_for_merges(worktree: Path) -> list[str]:
+    """Waits for the builder's background merges to finish or for the run to be stopped.
+    Returns each job's id and state."""
     out = []
-    deadline = time.time() + limit_s
     for job in worktree_jobs(worktree, running_only=True):
         if not is_merge_job(job.get("command", "")):
             continue
         loop_note(step=f"waiting for the builder's merge, background job {job['id']}",
                   merge_waiting_since=job.get("started_s") or time.time())
-        while job_state(job)[0] == "running" and time.time() < deadline and not _STOP:
+        while not _STOP and job_state(job)[0] == "running":
             time.sleep(MERGE_POLL_S)
         state, code = job_state(job)
         out.append(f"{job['id']}: " + (f"exited {code}" if state == "exited" else state))
@@ -12767,9 +12800,12 @@ def cmd_merge(a: argparse.Namespace) -> None:
         "asked_s": round(queued_at, 1), "done_s": round(time.time(), 1), "ok": bool(got.get("ok")),
         "module": merging_module(worktree, prof, base) if base else None, "commits": own,
         "batch": len(got.get("batch") or []) or 1, "conflicts": bool(got.get("conflicts")),
-        "main_broken": bool(got.get("main_broken")), "role": os.environ.get("ORCHESTRATE_ROLE")})
+        "main_broken": bool(got.get("main_broken")), "role": os.environ.get("ORCHESTRATE_ROLE"),
+        **({"rejection": asked} if got.get("rejected") or got.get("conflicts") else {}),
+        **{k: got[k] for k in ("flaky", "failed_tests") if k in got}})
     ok, detail = bool(got.get("ok")), got.get("detail") or ""
     out = {"result": "MERGED" if ok else "FAILED", "detail": detail}
+    out.update({k: got[k] for k in ("flaky", "failed_tests") if k in got})
     if "batch" in got:
         # A batch landed this branch from a checkout of its own, so the worktree still holds the commit it asked
         # with. It moves to the landed tip, as a merge of one branch leaves it.
@@ -12795,7 +12831,7 @@ def cmd_merge(a: argparse.Namespace) -> None:
         if got.get("main_broken"):
             for path in (saved, shared):
                 path.parent.mkdir(parents=True, exist_ok=True)
-                write_json(path, {"main_broken": out["main_broken"], "next": out["next"], "at": time.time()})
+                write_atomically(path, {"main_broken": out["main_broken"], "next": out["next"], "at": time.time()})
         elif ok and not a.no_check and prof.get("test_command"):  # only a merge that ran the test command proves it
             saved.unlink(missing_ok=True)
             shared.unlink(missing_ok=True)
@@ -12873,7 +12909,7 @@ def upstream_changes(worktree: Path, old_base: str, own: int) -> dict:
 # ------------------------------------------------------------------------------------------------ the merge queue
 # Each `merge` puts a request in a queue in the repository's loop folder and waits for its result. One waiting
 # `merge` at a time runs the queue: it takes every request waiting, rebases them in the order they arrived onto a
-# checkout of the main branch's tip, runs the test command once on the result and lands it. One request waiting
+# checkout of the main branch's tip, and verifies the group before taking more requests. One request waiting
 # alone lands as before, by `land` in its own worktree. In Thrum about eleven builders merged one at a time, each
 # running a test command of several minutes under the merge lock, so merges queued behind each other and the test
 # command ran once per builder rather than once per landing.
@@ -12882,6 +12918,12 @@ MERGE_QUEUE = "merge-queue"
 QUEUE_POLL_S = 0.5  # how often a waiting `merge` looks for its result, or for the queue to run
 BATCH_TREE = "_merge-batch"  # the script's checkout a batch is built and tested in, kept warm like a module's
 MERGE_TEST_TIMEOUT_S = 3600
+MERGE_RESOURCE_WAIT_S = 3600
+
+
+def merge_lock_wait_result(error: LockWaitExpired) -> dict:
+    return {"ok": False, "detail": f"The merge waited {limit_text(MERGE_RESOURCE_WAIT_S)} for the test command "
+            f"lock `{error}`. Your branch couldn't be judged. Run merge again once the lock is available."}
 
 
 def queue_folder(worktree: Path) -> Path:
@@ -12907,7 +12949,8 @@ def read_json_file(path: Path) -> dict | None:
 
 def merge_setup(prof: dict) -> dict:
     """The project settings a landing depends on. Only requests with the same ones go in a batch together."""
-    return {k: prof.get(k) for k in ("merge", "remote", "branch", "test_command", "setup_command", "plans")}
+    return {k: prof.get(k) for k in ("merge", "remote", "branch", "test_command", "test_command_lock",
+                                     "setup_command", "plans")}
 
 
 LANDED_FILE = "landed_modules.json"  # {commit: module or {module, work_package}} for commits the queue landed
@@ -13052,6 +13095,8 @@ def queue_merge(worktree: Path, prof: dict, check: bool, base: str) -> dict:
                 run_queue(worktree, until=rid)
             finally:
                 handle.close()
+            if not answer.exists():
+                time.sleep(QUEUE_POLL_S)
     finally:
         request.unlink(missing_ok=True)
         answer.unlink(missing_ok=True)
@@ -13084,24 +13129,24 @@ def waiting_requests(folder: Path) -> list[dict]:
 
 
 def run_queue(worktree: Path, until: str) -> None:
-    """Runs batches from the queue until the request `until` has a result. The caller holds the queue's lock. When
-    the process running this dies, the kernel drops that lock, and the next waiting `merge` takes it and runs the
-    requests still waiting."""
+    """Runs the oldest group to a verdict under the queue lock."""
     folder = queue_folder(worktree)
-    while not (folder / f"{until}.result").exists():
-        waiting = waiting_requests(folder)
-        if not waiting or until not in [r["id"] for r in waiting]:
-            return
-        setup = waiting[0]["setup"]
-        batch = [r for r in waiting if r.get("setup") == setup]
-        try:
-            results = land_requests(worktree, setup, batch)
-        except Exception as e:  # a result for each request beats waiters that loop on the same error
-            results = {r["id"]: {"ok": False, "detail": f"the merge queue failed with {type(e).__name__}: {e}. "
-                                                        "Nothing of yours landed; run merge again"} for r in batch}
-        for r in batch:
-            write_atomically(folder / f"{r['id']}.result", results.get(r["id"]) or {
-                "ok": False, "detail": "the merge queue gave no result for this request; run merge again"})
+    if (folder / f"{until}.result").exists():
+        return
+    waiting = waiting_requests(folder)
+    if not any(r["id"] == until for r in waiting):
+        return
+    setup = waiting[0]["setup"]
+    batch = [r for r in waiting if r.get("setup") == setup and bool(r.get("check")) == bool(waiting[0].get("check"))]
+    try:
+        results = land_requests(worktree, setup, batch)
+    except Exception as e:  # a result for each request beats waiters that loop on the same error
+        results = {r["id"]: {"ok": False, "detail": f"the merge queue failed with {type(e).__name__}: {e}. "
+                                                    "Nothing of yours landed; run merge again"} for r in batch}
+    for r in batch:
+        result = results.get(r["id"]) or {
+            "ok": False, "detail": "the merge queue gave no result for this request; run merge again"}
+        write_atomically(folder / f"{r['id']}.result", result)
 
 
 def request_problem(req: dict) -> str | None:
@@ -13135,19 +13180,13 @@ def land_requests(worktree: Path, setup: dict, batch: list[dict]) -> dict[str, d
                 Path(git(tree, "rev-parse", "--git-path", "rebase-apply").stdout.strip() or "-").exists():
             git(tree, "rebase", "--abort")  # left by a runner that died mid-rebase
         landed_from = []
-        ok, detail = land(tree, setup, check=r["check"], building=r.get("building"), landed_from=landed_from)
-        results[r["id"]] = {"ok": ok, "detail": detail}
+        verdict: dict = {}
+        ok, detail = land(tree, setup, check=r["check"], building=r.get("building"), landed_from=landed_from,
+                          merge_verdict=verdict)
+        results[r["id"]] = {**verdict, "ok": ok, "detail": detail}
         if ok and r.get("own"):
             note_landed(worktree, git(tree, "rev-list", f"{landed_from[0]}..{detail}").stdout.split(),
                         r.get("module"), r.get("building"))
-        if not ok and detail.startswith("Test command `"):  # alone on the tip: was the tip already broken?
-            try:
-                base = tip(worktree, setup)
-                broken = broken_base(verify_tree(worktree, BATCH_TREE, base), setup, base)
-            except TipError:
-                broken = None
-            if broken:
-                results[r["id"]] = main_broken_result(setup["test_command"], broken)
     elif ready:
         results.update(land_batch(worktree, setup, ready))
     return results
@@ -13155,9 +13194,8 @@ def land_requests(worktree: Path, setup: dict, batch: list[dict]) -> dict[str, d
 
 def land_batch(worktree: Path, prof: dict, batch: list[dict]) -> dict[str, dict]:
     """Lands several branches as one batch, under the merge lock: rebases each, in the order they arrived, onto a
-    checkout of the main branch's tip, leaves out any that conflict, runs the test command once on the result, and
-    pushes it or fast-forwards the main branch. When the test command fails, the batch is split in halves to find
-    the branch that broke it, and the rest land. A push the remote refuses is tried once more from a fresh tip."""
+    checkout of the main branch's tip, leaves out any that conflict, tests the result, and pushes it or
+    fast-forwards the main branch. A repeated failure splits the batch."""
     batch_id = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
     results: dict[str, dict] = {}
     runs: list[dict] = []
@@ -13170,7 +13208,13 @@ def land_batch(worktree: Path, prof: dict, batch: list[dict]) -> dict[str, dict]
             except TipError as e:
                 detail = str(e)
                 break
-            final, landed = settle_batch(tree, prof, start, batch, results, runs, bases={})
+            try:
+                final, landed = settle_batch(tree, prof, start, batch, results, runs)
+            except LockWaitExpired as e:
+                for r in batch:
+                    if r["id"] not in results or results[r["id"]]["ok"]:
+                        results[r["id"]] = merge_lock_wait_result(e)
+                return results
             if not landed:
                 return results
             ok, detail, again = publish_batch(worktree, tree, prof, start, final)
@@ -13181,8 +13225,10 @@ def land_batch(worktree: Path, prof: dict, batch: list[dict]) -> dict[str, dict]
                                 r.get("module"), r.get("building"))
                 names = [r.get("branch") or Path(r["worktree"]).name for r, _, _ in landed]
                 for place, (r, prior, head) in enumerate(landed, 1):
+                    checked = results.get(r["id"], {})
+                    flake = {k: checked[k] for k in ("flaky", "failed_tests") if k in checked} if checked.get("ok") else {}
                     results[r["id"]] = {
-                        "ok": True, "detail": final,
+                        **flake, "ok": True, "detail": final,
                         "batch": {"id": batch_id, "landed": names, "your_place": place, "test_runs": len(runs),
                                   "note": batch_note(batch_id, place, names, len(runs), prof)},
                         **batch_upstream(tree, r, prior, head, final)}
@@ -13207,13 +13253,74 @@ def batch_note(batch_id: str, place: int, names: list[str], test_runs: int, prof
             + (f", with {others} other branch{'' if others == 1 else 'es'}" if others else "") + f"; {tested}.")
 
 
+def merge_test_attempt(tree: Path, prof: dict, runs: list[dict]) -> dict:
+    if setup := run_setup(tree, prof):
+        run = {**setup, "reused": False}
+    else:
+        run = run_check(tree, prof["test_command"], prof.get("test_command_lock"), MERGE_TEST_TIMEOUT_S,
+                        prof.get("plans"), hold_limit=False, lock_wait_s=MERGE_RESOURCE_WAIT_S)
+    if not run["reused"]:
+        runs.append(run)
+    output = run["out"] + "\n" + run["err"]
+    return {**run, "cause": check_infrastructure(run["exit"], output),
+            "tail": stream_end(run["err"] or run["out"], 8),
+            "diagnostics": check_failure_diagnostics(output) if run["exit"] else ""}
+
+
+def merge_candidate(tree: Path, prof: dict, runs: list[dict], several: bool = False) -> tuple[str, dict]:
+    """Spend one retry on the same candidate before spending any tests splitting it."""
+    first = merge_test_attempt(tree, prof, runs)
+    if not first["exit"]:
+        return "pass", first
+    if first.get("cause") == "stopped":
+        return "unjudged", first
+    if first.get("cause") == "timeout" and several:
+        # An hour is too long to spend confirming a hang in a batch: the split finds the branch, and one branch
+        # alone is still blamed only after failing twice.
+        return "fail", {**first, "failed_tests": failed_tests([first])}
+    retry = merge_test_attempt(tree, prof, runs)
+    verdict, cause = main_check_verdict([first, retry])
+    return ("flake" if cause == "load_or_flake" else
+            "unjudged" if cause == "checkout" else verdict), {**retry, "failed_tests": failed_tests([first, retry])}
+
+
+def merge_candidate_result(prof: dict, verdict: str, failure: dict) -> dict:
+    if verdict == "pass":
+        return {"ok": True}
+    tests = failure.get("failed_tests") or []
+    if verdict == "flake":
+        return {"ok": True, "flaky": True, "failed_tests": tests}
+    whole = f" Its whole output is in {failure['stdout']} and {failure['stderr']}." if failure.get("stdout") else ""
+    command = prof["setup_command"] if failure.get("problem") else prof["test_command"]
+    names = f" Failing tests reported: {', '.join(tests)}." if tests else ""
+    if verdict == "unjudged":
+        return {"ok": False, "failed_tests": tests,
+                "detail": f"Command `{command}` couldn't judge your branch. Run merge again.{whole}{names} "
+                          f"The end of stderr: {failure['err'][-400:]}"}
+    outcome = "timed out" if failure.get("cause") == "timeout" else f"exited {failure['exit']}"
+    return {"ok": False, "failed_tests": tests, "detail": (
+        f"{'Setup' if failure.get('problem') else 'Test'} command `{command}` {outcome} with your "
+        "branch on top of the main branch's tip and the branches ahead of it in the merge queue. The command failed "
+        f"twice with your branch and passed without it. Nothing of yours landed.{whole}{names} "
+        f"The end of its stdout: {failure['out'][-400:]} The end of its stderr: {failure['err'][-400:]}")}
+
+
+def compare_merge_base(tree: Path, prof: dict, base: str, runs: list[dict], failure: dict,
+                       bases: dict | None = None) -> dict:
+    bases = {} if bases is None else bases
+    if base not in bases:
+        bases[base] = broken_base(tree, prof, base, runs)
+    if bases[base] is not None:
+        return main_broken_result(prof["test_command"], bases[base])
+    return {**merge_candidate_result(prof, "fail", failure), "rejected": True}
+
+
 def settle_batch(tree: Path, prof: dict, base: str, group: list[dict], results: dict, runs: list,
                  failed: dict | None = None, bases: dict | None = None) -> tuple[str, list[tuple[dict, str, str]]]:
     """Builds `group` on `base` in `tree` and keeps what passes the test command. Returns the new base and, for each
     request kept, (request, the commit before its own, its last commit). A request that conflicts, or that alone
     fails the test command, gets its result in `results`. `failed` is the test run already known to fail on this
-    same group, which isn't run again. `bases` holds what is known of each base this batch has tested: None for one
-    that passes, or `broken_base`'s answer for one that fails without any branch on it."""
+    same group, which isn't run again. `bases` keeps each baseline's verdict."""
     bases = {} if bases is None else bases
     built = build_batch(tree, base, group, results, prof)
     if not built:
@@ -13223,43 +13330,44 @@ def settle_batch(tree: Path, prof: dict, base: str, group: list[dict], results: 
     command = prof.get("test_command")
     if not command or not any(r["check"] for r, _, _ in built):
         return built[-1][2], built
-    if bases.get(base):  # the main branch fails on its own, so no branch on it can pass
+    if base in bases and bases[base]:  # the main branch failed on its own
         for r, _, _ in built:
             results[r["id"]] = main_broken_result(command, bases[base])
         return base, []
     if failed is None:
         loop_note(step=f"testing a merge batch of {len(built)} branch{'' if len(built) == 1 else 'es'}")
-        setup = run_setup(tree, prof)
-        r = {**setup, "stdout": None, "stderr": None, "reused": False} if setup else \
-            run_check(tree, command, prof.get("test_command_lock"), MERGE_TEST_TIMEOUT_S, prof.get("plans"),
-                      hold_limit=False)
-        if not r["reused"]:
-            runs.append(r)
-        if r["exit"] == 0:
+        verdict, failed = merge_candidate(tree, prof, runs, several=len(built) > 1)
+        if verdict in ("pass", "flake"):
             bases[built[-1][2]] = None
-            return built[-1][2], built
-        failed = r
+        if verdict != "fail":
+            result = merge_candidate_result(prof, verdict, failed)
+            for r, _, _ in built:
+                results[r["id"]] = result
+            return (built[-1][2], built) if result["ok"] else (base, [])
     if len(built) == 1:
         req = built[0][0]
-        if base not in bases:  # whether the branch broke it, or the main branch was already broken
-            bases[base] = broken_base(tree, prof, base, runs)
-        if bases[base]:
-            results[req["id"]] = main_broken_result(command, bases[base])
-            return base, []
-        whole = f" Its whole output is in {failed['stdout']} and {failed['stderr']}." if failed.get("stdout") else ""
-        results[req["id"]] = {"ok": False, "detail": (
-            f"{'Setup' if failed.get('problem') else 'Test'} command "
-            f"`{prof['setup_command'] if failed.get('problem') else command}` exited {failed['exit']} with your branch "
-            f"on top of the main branch's tip and "
-            f"the branches ahead of it in the merge queue, and passed without it, so nothing of yours landed.{whole} "
-            f"The end of its stdout: {failed['out'][-400:]} The end of its stderr: {failed['err'][-400:]}")}
+        result = compare_merge_base(tree, prof, base, runs, failed, bases)
+        results[req["id"]] = result
         return base, []
+    if base not in bases:
+        # A main branch that fails on its own would otherwise be found only at the bottom of the split.
+        bases[base] = broken_base(tree, prof, base, runs)
+        if bases[base]:
+            for r, _, _ in built:
+                results[r["id"]] = main_broken_result(command, bases[base])
+            return base, []
     group = [r for r, _, _ in built]
     half = len(group) // 2
     middle, kept_first = settle_batch(tree, prof, base, group[:half], results, runs, bases=bases)
     # When the whole first half landed, the second half on top of it is the candidate that already failed.
-    after, kept_rest = settle_batch(tree, prof, middle, group[half:], results, runs,
-                                    failed if len(kept_first) == half else None, bases=bases)
+    try:
+        after, kept_rest = settle_batch(tree, prof, middle, group[half:], results, runs,
+                                        failed if len(kept_first) == half else None, bases=bases)
+    except LockWaitExpired as e:
+        for r in group[half:]:
+            if r["id"] not in results or results[r["id"]]["ok"]:
+                results[r["id"]] = merge_lock_wait_result(e)
+        return middle, kept_first
     return after, kept_first + kept_rest
 
 
@@ -13271,78 +13379,37 @@ def changes_code(prof: dict, files: list[str]) -> bool:
 
 
 def broken_base(tree: Path, prof: dict, base: str, runs: list | None = None) -> dict | None:
-    """Whether the main branch at `base` fails the test command with no branch on it: None when it passes (a pass
-    on the same files counts, as everywhere), or {commit, exit, culprit?}. The script lands its own commits (plans,
-    reviews, adopted files, the user's decisions) without the test command, so the main branch can break with no
-    builder's merge to blame. The culprit is the latest commit on `base` that changed files outside the plans folder,
-    when its parent passes, or else the first such commit to fail, found by halving the last 50 commits when the
-    oldest of them passes. A checkout, setup or machine failure prevents a verdict and stops the bisect.
-    The script retries a failure at `base` right away. A single timeout or intermittent failure can happen even
-    when the main branch is sound, and calling it failing stops every builder's merge."""
-    command = prof["test_command"]
+    """Return None if the baseline passes, or report its failure or inability to run. Scheduled main-branch
+    checks do the bisect. The merge only needs to know whether the command passes without the branch."""
+    runs = [] if runs is None else runs
 
-    def attempt(commit: str) -> dict:
-        checked = git(tree, "checkout", "--quiet", "--force", "--detach", commit)
+    def attempt() -> dict:
+        checked = git(tree, "checkout", "--quiet", "--force", "--detach", base)
         cleaned = git(tree, "clean", "-ffdq") if checked.returncode == 0 else checked
         if cleaned.returncode:
             return {"exit": cleaned.returncode, "err": cleaned.stderr, "cause": "checkout"}
-        if setup := run_setup(tree, prof):
-            return {**setup, "cause": "checkout"}
-        loop_note(step=f"testing the main branch at {commit[:12]} without the branches")
-        r = run_check(tree, command, prof.get("test_command_lock"), MERGE_TEST_TIMEOUT_S, prof.get("plans"),
-                      hold_limit=False)
-        if runs is not None and not r["reused"]:
-            runs.append(r)
-        return {**r, "cause": check_infrastructure(r["exit"], r["out"] + "\n" + r["err"])}
+        loop_note(step=f"testing the main branch at {base[:12]} without the branches")
+        r = merge_test_attempt(tree, prof, runs)
+        return {**r, "cause": "checkout"} if r.get("problem") else r
 
-    r = attempt(base)
-    if r["exit"] == 0:
+    attempts = [attempt()]
+    if attempts[0]["exit"] and attempts[0].get("cause") != "stopped":
+        attempts.append(attempt())
+    verdict, cause = main_check_verdict(attempts)
+    if verdict == "pass":
         return None
-    if r.get("cause") != "stopped":
-        first = r
-        r = attempt(base)
-        if r["exit"] and first.get("cause") and not r.get("cause"):
-            r = first  # only one attempt judged the code
-    if r["exit"] == 0:
-        return None
-    out = {"commit": base, "exit": r["exit"], **({"stdout": r["stdout"], "stderr": r["stderr"]} if r.get("stdout")
+    r = attempts[-1]
+    plans = (prof.get("plans") or PROFILE_FIELDS["plans"]).rstrip("/")
+    code = git(tree, "log", "-1", "--format=%H", base, "--", ".", f":(exclude){plans}/",
+               f":(exclude){PROFILE_FILE}").stdout.strip()
+    out = {"commit": base, "code_commit": code, "exit": r["exit"],
+           **({"stdout": r["stdout"], "stderr": r["stderr"]} if r.get("stdout")
                                                  else {}), "err": r["err"][-400:]}
-    if r.get("cause"):
-        return {**out, "cause": r["cause"]}
-    # Only commits that change code can change what the test command sees, newest first.
-    code = [c for c in git(tree, "rev-list", "--first-parent", "--max-count=50", base).stdout.split()
-            if changes_code(prof, git(tree, "diff-tree", "--no-commit-id", "--name-only", "-r", c).stdout.split())]
-
-    def state(commit: str) -> bool | None:
-        """True when the main branch passes after `commit`, False when it fails, None when it can't be told."""
-        r = attempt(commit)
-        return None if r.get("cause") else r["exit"] == 0
-
-    def before(c: str) -> str:
-        return git(tree, "rev-parse", "--verify", "--quiet", f"{c}^").stdout.strip()
-
-    culprit = None
-    if code and before(code[0]) and state(before(code[0])):
-        culprit = code[0]  # the usual case: the latest change broke it, found with one run
-    elif len(code) > 1 and before(code[-1]) and state(before(code[-1])):
-        # Something earlier broke it: halve the changes between the last pass and the newest failure.
-        oldest_first = code[::-1]
-        lo, hi = -1, len(oldest_first) - 1  # the state before oldest_first[0] passes, after oldest_first[hi] fails
-        while hi - lo > 1:
-            mid = (lo + hi) // 2
-            got = state(oldest_first[mid])
-            if got is None:
-                break
-            lo, hi = (mid, hi) if got else (lo, mid)
-        else:
-            culprit = oldest_first[hi]
-    if culprit:
-        try:
-            modules = commit_modules(tree, profile(tree, missing_ok=True), culprit)[0]
-        except (SystemExit, KeyError):
-            modules = []
-        out["culprit"] = {"commit": culprit, "modules": modules,
-                          "subject": git(tree, "log", "-1", "--format=%s", culprit).stdout.strip()}
+    if verdict != "fail" or cause:
+        return {**out, "cause": cause if cause != "unconfirmed" else next(
+            (a["cause"] for a in reversed(attempts) if a.get("cause")), cause)}
+    if tests := failed_tests(attempts):
+        out["failed_tests"] = tests
     return out
 
 
@@ -13385,19 +13452,22 @@ def main_broken_next(worktree: Path, prof: dict, broken: dict) -> dict:
         then = unowned_fix_next(worktree, f"The main branch fails its test command `{command}` at "
                                       f"{broken['commit'][:12]} on its own", who.get("commit", ""),
                             "builders merge again once it passes")
-    return tag_check_fix(then, test_command_failure_id(prof, broken))
+    return tag_check_fix(then, test_command_failure_id(prof, broken), broken.get("failed_tests") or [])
 
 
 def test_command_failure_id(prof: dict, broken: dict) -> str:
     culprit = (broken.get("culprit") or {}).get("commit")
-    failure = (culprit, broken.get("exit"), (broken.get("err") or "").strip() if not culprit else "")
-    return text_hash(json.dumps([prof.get("test_command"), failure]))[:16]
+    return text_hash(json.dumps([prof.get("test_command"),
+                                 culprit or (broken["code_commit"] if "code_commit" in broken else broken.get("commit"))]))[:16]
 
 
-def tag_check_fix(then: dict, failure: str) -> dict:
+def tag_check_fix(then: dict, failure: str, failed_tests: list[str]) -> dict:
     words = shlex.split(then["command"])
     task = words.index("--task") + 1
     words[task] = f"[check-failure:{failure}] {words[task]}"
+    if failed_tests:
+        words[task] += "\nThe check output reported these failing tests:\n" + "\n".join(
+            f"- {json.dumps(test, ensure_ascii=False)}" for test in failed_tests)
     return {**then, "command": shlex.join(words)}
 
 
@@ -13473,6 +13543,7 @@ def build_batch(tree: Path, base: str, group: list[dict], results: dict,
     git(tree, "clean", "-ffdq")
     built = []
     for r in group:
+        results.pop(r["id"], None)
         prior = head_commit(tree)
         if prof and r.get("building") and (problem := merge_order_problem(tree, prof, prior, r["building"])):
             results[r["id"]] = {"ok": False, "detail": problem}
@@ -18186,13 +18257,14 @@ def main_check_cover(worktree: Path, rows: list[dict], commit: str) -> tuple[str
 def main_check_due(spec: dict, rows: list[dict], flight: dict | None, ref: str | None) -> bool:
     """Whether the check should run now on its own. Nothing is in flight, and `every` has passed since the last
     run started. The last run either tested an older tip or could not judge the current one."""
-    tips = [r for r in rows if r.get("kind") == "tip"]
+    tips = [r for r in rows if r.get("kind") == "tip" and r.get("command") == spec["command"]]
     if flight or not ref:
         return False
     if not tips:
         return True
     last = max(tips, key=lambda r: r.get("started_s") or 0)
-    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout") and \
+    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout"
+            or older_check_verdict(last)) and \
         time.time() >= (last.get("started_s") or 0) + spec["every_s"]
 
 
@@ -18260,16 +18332,14 @@ def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dic
             **({"cause": cause} if cause else {}),
             **({"timed_out": True} if code == 124 else {}),
             "tail": stream_end(err or out, 8),
-            **({"diagnostics": diagnostics} if code and (diagnostics := check_failure_diagnostics(out + "\n" + err))
-               else {})}
+            **({"diagnostics": check_failure_diagnostics(out + "\n" + err)} if code else {})}
 
 
 def main_check_try(tree: Path, commit: str, spec: dict, folder: Path, current: dict) -> list[dict]:
-    """The attempts at one commit, until one passes, two fail, or there have been three. A failure counts only when a
-    retry fails too, since a quarter of Thrum's verifier runs failed with nothing changed; an attempt that couldn't
-    judge the commit is tried again without counting either way."""
+    """Retry until the command passes, fails twice, or runs out of attempts."""
     attempts = [main_check_attempt(tree, commit, spec, folder)]
-    while not _STOP and main_check_result(attempts) == "unjudged" and len(attempts) < MAIN_CHECK_TRIES:
+    while not _STOP and attempts[-1].get("cause") != "stopped" and len(attempts) < MAIN_CHECK_TRIES \
+            and main_check_verdict(attempts)[0] == "unjudged":
         write_atomic(folder / "current.json", {**current, "state": "retrying", "pid": os.getpid()})
         attempts.append(main_check_attempt(tree, commit, spec, folder))
     return attempts
@@ -18280,6 +18350,8 @@ def check_infrastructure(code: int, output: str) -> str | None:
         return None
     if code == 130:
         return "stopped"
+    if code == 124:
+        return "timeout"
     if re.search(r"no space left on device|disk quota exceeded", output, re.I):
         return "checkout"
     if code == MAIN_CHECK_UNJUDGED_EXIT:
@@ -18290,34 +18362,38 @@ def check_infrastructure(code: int, output: str) -> str | None:
 def check_cause_text(cause: str) -> str:
     return {"checkout": "the check's checkout, setup or disk prevented a verdict",
             "load": "the command reported a temporary failure",
-            "load_or_flake": "the same code passed and failed during the bisect",
+            "load_or_flake": "the check was flaky",
             "timeout": "the command timed out",
             "stopped": "the run was stopped before the command could finish",
             "unconfirmed": "no first failing code commit has been confirmed",
             "regression": "the bisect identified a first failing code commit"}.get(cause, cause)
 
 
-def main_check_result(attempts: list[dict]) -> str:
-    """Two code failures or two command failures from disk pressure confirm a failed run."""
-    if attempts[-1]["exit"] == 0:
-        return "pass"
-    judged = [a for a in attempts if a["exit"] not in (0, 130, MAIN_CHECK_UNJUDGED_EXIT)]
-    code = sum(a.get("cause") != "checkout" for a in judged)
-    disk = len(judged) - code
-    return "fail" if max(code, disk) >= 2 else "unjudged"
+def main_check_verdict(attempts: list[dict]) -> tuple[str, str | None]:
+    """A pass settles the check. Two command failures, including timeouts, justify a failure."""
+    failures = 0
+    for attempt in attempts:
+        if attempt["exit"] == 0:
+            return "pass", "load_or_flake" if failures else None
+        if attempt.get("cause") in (None, "timeout"):
+            failures += 1
+    if failures >= 2:
+        return "fail", None
+    if sum(a.get("cause") == "checkout" and a["exit"] != MAIN_CHECK_UNJUDGED_EXIT for a in attempts) >= 2:
+        return "fail", "checkout"
+    return "unjudged", "unconfirmed"
 
 
 def main_check_row(worktree: Path, name: str, kind: str, commit: str, spec: dict, attempts: list[dict],
                    started: float) -> dict:
-    result = main_check_result(attempts)
-    cause = None
-    if result == "unjudged":
-        cause = next((a["cause"] for a in reversed(attempts) if a.get("cause")), "unconfirmed")
-    elif result == "fail" and attempts[-1].get("cause") == "checkout":
-        cause = "checkout"
+    result, cause = main_check_verdict(attempts)
+    if cause == "unconfirmed":
+        cause = next((a["cause"] for a in reversed(attempts) if a.get("cause")), cause)
+    tests = failed_tests(attempts)
     return {"check": name, "kind": kind, "commit": commit,
             "subject": git(worktree, "log", "-1", "--format=%s", commit).stdout.strip(), "result": result,
-            "flaky": result == "pass" and len(attempts) > 1, "command": spec["command"], "attempts": attempts,
+            "flaky": cause == "load_or_flake", "command": spec["command"], "attempts": attempts,
+            **({"failed_tests": tests} if tests or cause == "load_or_flake" else {}),
             **({"cause": cause} if cause else {}),
             "started": datetime.fromtimestamp(started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "started_s": round(started, 1), "finished": now(), "finished_s": round(time.time(), 3), "version": VERSION}
@@ -18350,13 +18426,15 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
         return {"bisect": "none", "bisect_why": f"{bad[:12]} isn't on the main branch after {good[:12]}"}
     lo, hi, tried = -1, len(commits) - 1, 0
     while hi - lo > 1:
+        if _STOP:
+            return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": "the runner was stopped"}
         mid = (lo + hi) // 2
         started = time.time()
         current = {"state": "bisecting", "commit": commits[mid], "good": commits[lo] if lo >= 0 else good,
                    "bad": commits[hi], "started": now(), "started_s": round(started, 1)}
         write_atomic(folder / "current.json", {**current, "pid": os.getpid()})
-        row = main_check_row(tree, name, "bisect", commits[mid], spec,
-                             main_check_try(tree, commits[mid], spec, folder, current), started)
+        attempts = main_check_try(tree, commits[mid], spec, folder, current)
+        row = main_check_row(tree, name, "bisect", commits[mid], spec, attempts, started)
         write_atomic(folder / "runs" / f"{int(started * 1000)}-{commits[mid][:12]}.json", row)
         tried += 1
         if row["result"] == "unjudged" or row.get("cause") == "checkout":
@@ -18367,12 +18445,10 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
     culprit = commits[hi]
     modules, files = commit_modules(tree, prof, culprit)
     if files and not changes_code(prof, files):
-        # Plans, reviews, STATUS.md and the settings don't change what a check runs, so the same code failed and
-        # passed: the check is flaky or the machine was loaded, and no commit is to blame.
-        return {"bisect": "no_culprit", "bisect_runs": tried, "flaky_commit": culprit, "bisect_why": (
+        return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
             f"the first failing commit, {culprit[:12]} ({git(tree, 'log', '-1', '--format=%s', culprit).stdout.strip()}), "
-            f"changed only the plans folder or the settings, so the same code failed and passed: the check is flaky or the machine was "
-            f"loaded, not broken by a commit. The failure is kept as unjudged, and the check runs again")}
+            "changed only the plans folder or the settings")}
+
     return {"bisect": "done", "bisect_runs": tried, "culprit": {
         "commit": culprit, "subject": git(tree, "log", "-1", "--format=%s", culprit).stdout.strip(),
         "modules": modules, "files": files[:20],
@@ -18399,7 +18475,8 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         handle.truncate()
         handle.write(str(os.getpid()))
         handle.flush()
-        tips = [r for r in main_check_runs(folder, unjudged=True) if r.get("kind") == "tip"]
+        rows = [r for r in main_check_runs(folder, unjudged=True) if r.get("command") == spec["command"]]
+        tips = [r for r in rows if r.get("kind") == "tip"]
         last = max((r.get("started_s") or 0 for r in tips), default=0.0)
         start_at = 0.0 if force or not tips else last + spec["every_s"]
         while not _STOP and time.time() < start_at:
@@ -18419,9 +18496,11 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         if _STOP:
             return {"result": "NOTHING", "check": name, "why": "stopped while waiting for a quiet window"}
         ref = tip(worktree, prof)
+        passes = {r["commit"] for r in rows if main_check_passed(r)}
         if not force and tips:
             latest = max(tips, key=lambda r: r.get("started_s") or 0)
-            if latest["commit"] == ref and latest["result"] != "unjudged" and latest.get("cause") != "checkout":
+            if latest["commit"] == ref and latest["result"] != "unjudged" and latest.get("cause") != "checkout" \
+                    and not older_check_verdict(latest):
                 return {"result": "NOTHING", "check": name, "commit": ref, "why": "the tip already has a run"}
         used_checkout = True
         started = time.time()
@@ -18437,8 +18516,8 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         else:
             attempts = main_check_try(tree, ref, spec, folder, current)
         row = main_check_row(worktree, name, "tip", ref, spec, attempts, started)
-        last_pass = next((r for r in reversed(main_check_runs(folder)) if r["result"] == "pass" and r["commit"] != ref
-                          and r.get("command") == spec["command"] and is_ancestor(worktree, r["commit"], ref)), None)
+        last_pass = next((r for r in reversed(rows) if r["commit"] in passes and r["commit"] != ref
+                          and is_ancestor(worktree, r["commit"], ref)), None)
         code_failed = row["result"] == "fail" and row.get("cause") != "checkout"
         if code_failed:
             row.update(last_pass=last_pass["commit"] if last_pass else None,
@@ -18448,17 +18527,9 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         write_atomic(path, row)  # requests waiting on this run read it now; the bisect follows
         if code_failed and last_pass and not _STOP:
             row.update(main_check_bisect(tree, prof, name, spec, folder, last_pass["commit"], ref))
-            if row["bisect"] == "no_culprit":
-                row["cause"] = "load_or_flake"
-                row["result"] = "unjudged"  # covers nothing and fails nothing; the check runs again after `every`
-                for other in main_check_runs(folder):  # the bisect's failures were the same flake
-                    if other.get("kind") == "bisect" and other["result"] == "fail" and \
-                            (other.get("started_s") or 0) >= row["started_s"]:
-                        write_atomic(Path(other.pop("file")), {**other, "result": "unjudged"})
             write_atomic(path, row)
-        return {**{k: row[k] for k in ("check", "commit", "result", "flaky")},
-                **({"cause": row["cause"]} if row.get("cause") else {}),
-                **({"culprit": row["culprit"]} if row.get("culprit") else {})}
+        return {k: row[k] for k in ("check", "commit", "result", "flaky", "cause", "culprit", "failed_tests")
+                if k in row}
     finally:
         try:
             if used_checkout:
@@ -18482,12 +18553,59 @@ def older_judge(row: dict) -> str:
             f"differently; `main-check {row.get('check') or '<name>'} --start` runs it again on the tip.")
 
 
+def main_check_passed(row: dict) -> bool:
+    return row["result"] == "pass" or any(a.get("exit") == 0 for a in row.get("attempts", []))
+
+
+def older_check_verdict(row: dict) -> bool:
+    return row["result"] == "fail" and (version_tuple(row.get("version") or "0") or ()) < (3, 5, 1)
+
+
+@lru_cache(maxsize=32)
+def saved_check_diagnostics(stdout: str | None, stderr: str | None) -> str | None:
+    """Attempt logs are immutable, so the supervisor needs to read each old log only once."""
+    streams = []
+    for path in (stdout, stderr):
+        if path:
+            try:
+                streams.append(Path(path).read_text(errors="replace"))
+            except OSError:
+                pass
+    return check_failure_diagnostics("\n".join(streams)) if streams else None
+
+
+def main_check_latest(row: dict) -> dict:
+    """Read an old runner's verdict without trusting its bisect or rewriting its logs."""
+    if not older_check_verdict(row):
+        return row
+    row = {k: v for k, v in row.items() if k != "culprit"}
+    attempts = []
+    for saved in row.get("attempts") or []:
+        if not isinstance(saved.get("exit"), int):
+            continue
+        attempt = dict(saved)
+        if attempt["exit"] and attempt.get("diagnostics") is None:
+            attempt["diagnostics"] = saved_check_diagnostics(attempt.get("stdout"), attempt.get("stderr"))
+        attempt["cause"] = attempt.get("cause") or check_infrastructure(attempt["exit"], attempt.get("tail", ""))
+        attempts.append(attempt)
+    if attempts:
+        result, cause = main_check_verdict(attempts)
+        if cause == "load_or_flake":
+            return {**row, "result": result, "cause": cause, "flaky": True, "bisect": "no_culprit",
+                    "failed_tests": failed_tests(attempts), "attempts": attempts}
+        row.update(attempts=attempts, failed_tests=failed_tests(attempts), flaky=False)
+    if row.get("cause") != "checkout":
+        row.update(cause="unconfirmed", bisect="none",
+                   bisect_why="run this check again to confirm the verdict from an older script")
+    return row
+
+
 def main_check_view(row: dict | None) -> dict | None:
     """A run as a result shows it: no saved output, which the run's file holds."""
     if not row:
         return None
     keep = ("kind", "commit", "subject", "result", "flaky", "started", "finished", "last_pass", "bisect", "bisect_why",
-            "culprit", "file", "version", "cause")
+            "culprit", "file", "version", "cause", "failed_tests")
     out = {k: row[k] for k in keep if row.get(k) not in (None, "")}
     out["attempts"] = len(row.get("attempts") or [])
     out["minutes"] = round(sum(a.get("seconds") or 0 for a in row.get("attempts") or []) / 60, 1)
@@ -18504,8 +18622,10 @@ def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False
     out = []
     for name, spec in (prof.get("main_checks") or {}).items():
         folder = main_check_dir(worktree, name)
-        rows = main_check_runs(folder, unjudged=True)
+        rows = [r for r in main_check_runs(folder, unjudged=True) if r.get("command") == spec["command"]]
         tips = [r for r in rows if r.get("kind") == "tip"]
+        if tips:
+            tips[-1] = main_check_latest(tips[-1])
         flight = main_check_flight(folder)
         last_pass = next((r for r in reversed(rows) if r["result"] == "pass"), None)
         behind = int(git(worktree, "rev-list", "--count", f"{tips[-1]['commit']}..{ref}").stdout.strip() or 0) \
@@ -18519,13 +18639,17 @@ def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False
                 latest["cause"] = ("regression" if latest.get("culprit") else "unconfirmed") \
                     if latest["result"] == "fail" else next((cause for cause in causes if cause), "unconfirmed")
         extra = {}
+        if failure_details and latest and latest.get("flaky") and len(tips) > 1:
+            previous = main_check_latest(tips[-2])
+            if previous.get("flaky"):
+                names = {failure_test_name(test) for test in previous.get("failed_tests") or []}
+                extra["repeated_flakes"] = sorted({failure_test_name(test) for test in latest.get("failed_tests") or []}
+                                                  & names)
         if failure_details and latest and latest["result"] == "fail":
-            latest["failure_attempts"] = [a for a in tips[-1].get("attempts", [])
-                                          if a.get("exit") not in (None, 0, MAIN_CHECK_UNJUDGED_EXIT)]
             extra["last_tip_pass"] = next((r for r in reversed(tips) if r["result"] == "pass"), None)
         out.append({"name": name, **spec, **extra, "latest": latest,
                     "last_pass": main_check_view(last_pass), "in_flight": flight,
-                    "commits_since_latest": behind, "due": main_check_due(spec, rows, flight, ref)})
+                    "commits_since_latest": behind, "due": main_check_due(spec, tips, flight, ref)})
     return out
 
 
@@ -18545,7 +18669,7 @@ def main_check_report_lines(worktree: Path) -> list[str]:
             said = {"pass": "passed on", "fail": "failed on"}.get(latest["result"], "couldn't judge")
             text = (f"{said} {latest['commit'][:12]} "
                     f"({hours_since(latest.get('finished')):.1f} h ago, {latest['minutes']} min" +
-                    (", passing on its retry" if latest.get("flaky") else "") + ")")
+                    (", flaky" if latest.get("flaky") else "") + ")")
             if latest["result"] == "fail" and (culprit := latest.get("culprit")):
                 text += (f"; first failing commit {culprit['commit'][:12]} ({culprit['subject']})" +
                          (f", module {', '.join(culprit['modules'])}" if culprit.get("modules") else ""))
@@ -18913,28 +19037,56 @@ def step_entry(words: list[str], line: dict, seconds: float) -> dict:
 
 
 def check_failure_diagnostics(output: str) -> str:
-    """Keep pytest's failing test summaries even when progress and end-of-run output push them out of the tail."""
-    return "\n".join(sorted(set(re.findall(r"^(?:FAILED|ERROR) \S+::[^\n]+", output, re.M))))
+    """Keep failures outside the log tail, using each test's last reported outcome."""
+    diagnostics = set(re.findall(r"^(?:FAIL|ERROR): \S+ \([^\n]+\)$", output, re.M))
+    nextest = {}
+    for kind, test in re.findall(r"^[ \t]*(?:TRY \d+ )?(PASS|FAIL|TIMEOUT) +\[[^\]\n]+\] +"
+                                 r"(?:\([\d /]+\) +)?(\S+ +\S+)[ \t]*$", output, re.M):
+        nextest[" ".join(test.split())] = kind
+    diagnostics.update(f"{kind} {test}" for test, kind in nextest.items() if kind != "PASS")
+    rust = dict(re.findall(r"^test (\S+) \.\.\. (ok|FAILED)$", output, re.M))
+    diagnostics.update(f"test {test} ... FAILED" for test, kind in rust.items() if kind == "FAILED")
+    pytest = {}
+    for match in re.finditer(r"^(?:(?:FAILED|ERROR) (\S+::.+?)(?: - .*)?|(\S+::.+?) PASSED(?:[ \t].*)?)$",
+                             output, re.M):
+        failed, passed = match.groups()
+        if passed:
+            pytest.pop(passed, None)
+        else:
+            pytest[failed] = match[0]
+    diagnostics.update(pytest.values())
+    return "\n".join(sorted(diagnostics))
+
+
+def failed_tests(attempts: list[dict]) -> list[str]:
+    return sorted({test for a in attempts if a["exit"] for test in failed_test_labels(a)})
+
+
+def failed_test_labels(attempt: dict) -> set[str]:
+    diagnostics = attempt.get("diagnostics")
+    if diagnostics is None:
+        diagnostics = check_failure_diagnostics(attempt.get("tail") or "")
+    labels = set()
+    for line in diagnostics.splitlines():
+        if line.startswith(("FAIL: ", "ERROR: ")):
+            # unittest appends subtest values after the test's qualified name.
+            name, _, _ = line.partition(")")
+            labels.add(name + ")")
+        else:
+            labels.add(line.split(" - ", 1)[0])
+    return labels
+
+
+def failure_test_name(label: str) -> str:
+    """The same test can fail, error or time out on different attempts."""
+    return re.sub(r"^(?:FAILED|ERROR|FAIL|TIMEOUT):? |^test | \.\.\. FAILED$", "", label)
 
 
 def check_failure_id(check: dict) -> str:
-    """Identify a failing episode by the check, its last tip pass, and the failing attempts' diagnostics."""
+    """Identify a failing episode by the check, its last tip pass, and the attributed commit."""
     latest = check["latest"]
-    failures = set()
-    for attempt in latest.get("failure_attempts") or []:
-        tail = attempt.get("tail") or ""
-        diagnostic = attempt.get("diagnostics") or check_failure_diagnostics(tail) or tail
-        diagnostic = re.sub(r"\b[0-9a-f]{12,40}\b|\b0x[0-9a-f]+\b|\b\d+(?:\.\d+)?\s*"
-                            r"(?:ms|seconds?|secs?|s)\b|\(\d+:\d\d(?::\d\d)?(?:\.\d+)?\)", "#",
-                            diagnostic, flags=re.I)
-        diagnostic = re.sub(r"(?<![\w/])/(?:(?:private/)?tmp|(?:private/)?var/folders/[^/\s]+/[^/\s]+/T)"
-                            r"/[^\s'\":,)\]]+", "<temp>", diagnostic)
-        host = r"(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|\[?::1\]?)"
-        diagnostic = re.sub(rf"({host}:|{host}['\"],\s*|\bport(?:\s*[:=]\s*|\s+))\d{{1,5}}\b",
-                            r"\1#", diagnostic, flags=re.I)
-        failures.add((attempt["exit"], " ".join(diagnostic.split())))
     return text_hash(json.dumps([check["name"], check["command"], (check.get("last_tip_pass") or {}).get("started"),
-                                 sorted(failures), None if failures else (latest.get("culprit") or {}).get("commit")]))[:16]
+                                 (latest.get("culprit") or {}).get("commit")]))[:16]
 
 
 def planned_check_fix(worktree: Path, prof: dict, ref: str | None, failure: dict, proj: dict,
@@ -18945,7 +19097,10 @@ def planned_check_fix(worktree: Path, prof: dict, ref: str | None, failure: dict
     name = re.escape(failure["check"])
     legacy = re.compile(rf"^The main-branch check `?{name}`? fails (?:on |since commit )([0-9a-f]{{12}})", re.I)
     def matching(task: str) -> bool:
-        return task.startswith(tag) or bool((m := legacy.match(task)) and m[1] in commits)
+        if task.startswith(tag):
+            return True
+        text = re.sub(r"^\[check-failure:[0-9a-f]+\] ", "", task)
+        return bool((m := legacy.match(text)) and m[1] in commits)
 
     pending = any(matching(r.get("task") or "") for r in loops if r.get("role") in ("plan", "steps"))
     completed: set[tuple[str, ...]] = set()
@@ -18995,7 +19150,7 @@ def planned_check_fix(worktree: Path, prof: dict, ref: str | None, failure: dict
     return pending, sorted(completed)
 
 
-def main_broken(worktree: Path, prof: dict | None = None) -> list[dict]:
+def main_broken(worktree: Path, prof: dict | None = None, *, include_flakes: bool = False) -> list[dict]:
     """What fails on the main branch on its own: the test command, when the last merge that found it failing hasn't
     been followed by one that landed, and the main-branch checks whose latest run on the tip failed, each with the
     commit it failed on and, once a bisect has found it, the first failing commit."""
@@ -19023,6 +19178,7 @@ def main_broken(worktree: Path, prof: dict | None = None) -> list[dict]:
                     "modules": who.get("modules") or [],
                     "text": (f"the test command could not judge the main branch: {check_cause_text(cause)}" if cause else
                             f"the test command fails on the main branch at {(b.get('commit') or '?')[:12]} on its own"
+                            + (f" ({', '.join(b['failed_tests'][:5])})" if b.get("failed_tests") else "")
                             + (f", since {who['commit'][:12]} ({who.get('subject')})" if who.get("commit") else "")
                             + "; no builder can merge until a fix lands")})
     except (OSError, ValueError, KeyError, TypeError, SystemExit):
@@ -19032,6 +19188,15 @@ def main_broken(worktree: Path, prof: dict | None = None) -> list[dict]:
             return out
         for c in main_check_list(worktree, prof, failure_details=True):
             latest = c.get("latest") or {}
+            if latest.get("cause") == "load_or_flake":
+                if include_flakes:
+                    tests = ", ".join((latest.get("failed_tests") or [])[:5])
+                    status = "passed on retry" if latest["result"] == "pass" else "flaked"
+                    out.append({"check": c["name"], "commit": latest.get("commit"), "cause": "load_or_flake",
+                                "repeated_flakes": c.get("repeated_flakes") or [],
+                                "text": f"main-branch check `{c['name']}` {status} on "
+                                        f"{(latest.get('commit') or '?')[:12]}" + (f" ({tests})" if tests else "")})
+                continue
             if latest.get("result") != "fail" and not (
                     latest.get("result") == "unjudged" and latest.get("cause") != "unconfirmed"):
                 continue
@@ -19041,15 +19206,17 @@ def main_broken(worktree: Path, prof: dict | None = None) -> list[dict]:
             current = latest.get("on_current_tip")
             if current is None and latest.get("commit"):
                 current = git(worktree, "rev-parse", base_ref(prof)).stdout.strip() == latest["commit"]
+            tests = (latest.get("failed_tests") or [])[:5]
             text = (f"main-branch check `{c['name']}` {latest['result']} on {(latest.get('commit') or '?')[:12]}"
                     f". {check_cause_text(cause)}"
+                    + (f" ({', '.join(tests)})" if tests else "")
                     + (f" at {culprit['commit'][:12]} ({culprit.get('subject')})" if culprit.get("commit") else "")
                     + (". This was the current tip" if current else ". The current tip still needs a verdict"))
             then = None
             if cause == "regression" and current and culprit.get("commit"):
                 then = main_check_fix_next(worktree, c["name"], culprit, f"the main-branch check {c['name']} fails")
-                then = tag_check_fix(then, failure)
-            elif not current or cause == "checkout":
+                then = tag_check_fix(then, failure, latest.get("failed_tests") or [])
+            elif not current or cause == "checkout" or older_check_verdict(latest):
                 why = ("inspect the check's logs and resolve the checkout, setup or disk problem before retrying"
                        if cause == "checkout" else "run the check on the current tip in a fresh checkout")
                 then = next_cmd(loop_cmd("main-check", c["name"], "--start", "--worktree", str(worktree)),
@@ -19132,7 +19299,13 @@ WATCH_FETCH_S = 300.0  # how often it fetches the main branch while it reads the
 DISK_TREND_S = 6 * 3600.0
 DISK_SAMPLE_S = 5 * 60.0
 DISK_MIN_TREND_S = 15 * 60.0
-DISK_WARN_H = 24
+DISK_WARN_H = 4
+DISK_RECOVERY_H = 6
+DISK_BUILD_FLOOR_BYTES = 16 * 1024 ** 3
+DISK_RECOVERY_BYTES = 20 * 1024 ** 3
+MERGE_QUEUE_WARN_S = 45 * 60
+MERGE_QUEUE_WARN_MAX_S = 90 * 60
+MERGE_QUEUE_IDLE_S = 20 * 60  # a gap between requests can be builders running merge again after a lock wait
 NO_PROGRESS_WARN_H = 2.0  # half the hours a run gives a builder by default before it stops it (--no-progress-hours)
 READY_IDLE_WARN_S = 5 * 60.0  # how long ready work may wait with a builder slot free: longer than the gap between
 # a run's steps, so a run carrying on to its next work package doesn't wake the lead, and short enough that work a
@@ -19243,8 +19416,8 @@ def repeated_findings(before: dict, after: dict) -> list[str]:
                    and " ".join(f["name"].casefold().split()) in earlier})
 
 
-def merge_waiters(folder: Path, builds: list[dict]) -> list[dict]:
-    """Builders with a live merge request or a live background merge in their own worktree."""
+def pending_merges(folder: Path) -> dict[str, float]:
+    """The oldest live merge request in each worktree, including requests from older scripts."""
     merging: dict[str, float] = {}
     for path in (folder / MERGE_QUEUE).glob("*.json"):
         req = read_json_file(path)
@@ -19255,14 +19428,97 @@ def merge_waiters(folder: Path, builds: list[dict]) -> list[dict]:
                 continue
             tree = req["worktree"]
             merging[tree] = min(merging.get(tree, joined), joined)
+    return merging
+
+
+def merge_waiters(merging: dict[str, float], builds: list[dict]) -> list[dict]:
+    """Builders with a live merge request or a live background merge in their own worktree."""
     return [{**r, "merge_waiting_since": merging.get(r.get("worktree")) or r.get("merge_waiting_since")}
             for r in builds if r.get("worktree") in merging or
             (r.get("step") or "").startswith("waiting for the builder's merge")]
 
 
+def merge_queue_progress(folder: Path, stamp: float) -> float:
+    """A landing or the first durable rejection of a branch's commit moves the queue forward."""
+    progress = 0.0
+    rejections = set()
+    try:
+        with (folder / MERGES_FILE).open() as ledger:
+            for line in ledger:
+                try:
+                    row = json.loads(line)
+                    finished = float(row["done_s"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if finished > stamp:
+                    continue
+                rejection = row.get("rejection")
+                if row.get("ok") or (rejection and rejection not in rejections):
+                    progress = max(progress, finished)
+                if rejection:
+                    rejections.add(rejection)
+    except OSError:
+        pass
+    return progress
+
+
+def merge_queue_threshold(folder: Path, command: str | None) -> float:
+    """Allow time for a failing batch, its retry, the comparison and several split steps."""
+    if not command:
+        return MERGE_QUEUE_WARN_S
+    path = folder / CHECK_RUNS_FILE
+    try:
+        return merge_queue_threshold_from_runs(path, command, path.stat().st_mtime_ns)
+    except OSError:
+        return MERGE_QUEUE_WARN_S
+
+
+@lru_cache(maxsize=32)
+def merge_queue_threshold_from_runs(path: Path, command: str, modified: int) -> float:
+    times = deque(maxlen=CHECK_BASELINE_RUNS)
+    with path.open() as ledger:
+        for line in ledger:
+            try:
+                row = json.loads(line)
+                if row["command"] == command and row["exit"] >= 0 and \
+                        row["exit"] not in (MAIN_CHECK_UNJUDGED_EXIT, 124, 130, 137, 143) and row["seconds"] > 0:
+                    times.append(row["seconds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+    if not times:
+        return MERGE_QUEUE_WARN_S
+    return min(MERGE_QUEUE_WARN_MAX_S, max(MERGE_QUEUE_WARN_S, 6 * median(times)))
+
+
+def merge_delay(folder: Path, pending: dict[str, float], stamp: float, since: dict,
+                command: str | None = None) -> dict | None:
+    previous = since.get("merge_queue") or {}
+    if not pending:
+        # Keep the stall clock through a brief gap while failed requests are being retried.
+        if previous and stamp - previous.setdefault("empty_since", stamp) >= MERGE_QUEUE_IDLE_S:
+            since.pop("merge_queue", None)
+        return None
+    oldest = min(pending.values())
+    if "empty_since" in previous and oldest - previous["empty_since"] >= MERGE_QUEUE_IDLE_S:
+        previous = {}
+    progress = max(previous.get("progress", oldest), merge_queue_progress(folder, stamp))
+    since["merge_queue"] = {"progress": progress}
+    if stamp - progress < merge_queue_threshold(folder, command):
+        return None
+    holder = next((t for t in lock_tickets(folder / "locks" / "merge") if t["state"] == "hold"), None) or {}
+    owner = ""
+    if holder.get("pid"):
+        owner = f". The merge lock is held by PID {holder['pid']} in {holder.get('worktree') or 'its worktree'}"
+        if holder.get("got_s"):
+            owner += f" for {ago(stamp - holder['got_s'])}"
+    return {"seen": str(progress),
+            "text": f"{plural(len(pending), 'merge')} in the queue, oldest waiting {ago(stamp - oldest)}" + owner}
+
+
 def disk_reading(free: int | None, stamp: float, since: dict) -> dict:
     reading = {"free_gb": round(free / 1e9, 1) if free is not None else None,
-               "low": free is not None and free < LOW_DISK_BYTES}
+               "low": free is not None and free < DISK_BUILD_FLOOR_BYTES,
+               "recoverable": free is not None and free >= DISK_RECOVERY_BYTES}
     if free is None:
         return reading
     samples = [s for s in since.get("disk_samples", []) if stamp - DISK_TREND_S <= s[0] <= stamp]
@@ -19338,10 +19594,10 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
                               if key not in running and s["status"] == s.get("stored_status") == "ready_for_review"
                               and routine_start(latest_result(folder, s["module"]), s["module"], prof)]
         for name, spec in (prof.get("main_checks") or {}).items():
-            folder = main_check_dir(worktree, name)
-            flight = main_check_flight(folder)
+            check_folder = main_check_dir(worktree, name)
+            flight = main_check_flight(check_folder)
             if (flight or {}).get("state") == "waiting_for_quiet" or (
-                    not flight and main_check_due(spec, main_check_runs(folder, unjudged=True), None, ref)):
+                    not flight and main_check_due(spec, main_check_runs(check_folder, unjudged=True), None, ref)):
                 held_by_quiet.append(f"main-branch check {name}")
         free = 0
     if held_by_quiet:
@@ -19350,7 +19606,7 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
             since["quiet_wait"] = {"id": episode, "at": stamp}
     else:
         since.pop("quiet_wait", None)
-    broken = main_broken(worktree, prof)
+    broken = main_broken(worktree, prof, include_flakes=True)
     for b in broken:
         if not b.get("failure"):
             continue
@@ -19379,7 +19635,8 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
         disk = shutil.disk_usage(folder if folder.is_dir() else common).free
     except OSError:
         disk = None
-    merge_waiting = merge_waiters(folder, builds)
+    pending = pending_merges(folder)
+    merge_waiting = merge_waiters(pending, builds)
     merging = {r["pid"] for r in merge_waiting}
     progress = {}
     for r in builds:
@@ -19394,7 +19651,8 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
     views = hosts_quota()
     warnings = quota_warnings([v for v in views if v["host"] in hosts])
     return {"stamp": stamp, "tip": ref, "loops": loops, "builds": builds, "proj": proj, "steps": steps,
-            "merge_waiting": merge_waiting, "disk_reading": disk_reading(disk, stamp, since),
+            "merge_waiting": merge_waiting, "merge_delay": merge_delay(folder, pending, stamp, since, prof.get("test_command")),
+            "disk_reading": disk_reading(disk, stamp, since),
             "running": running, "waiting": waiting, "limit": limit, "free": max(free, 0), "disk": disk,
             "broken": broken, "ahead": ahead, "since": since, "quiet": quiet, "held_by_quiet": held_by_quiet,
             "progress": progress, "reset_plans": look_reset_plans(views), "quota_warnings": warnings}
@@ -19473,12 +19731,21 @@ def watch_signs(look: dict) -> dict:
     disk = look.get("disk_reading") or {}
     left = disk.get("hours_left")
     if disk.get("low") or left is not None and left <= DISK_WARN_H:
-        urgency = next((h for h in (1, 4, DISK_WARN_H) if left is not None and left <= h), "low")
+        urgency = next((h for h in (1, DISK_WARN_H) if left is not None and left <= h), "low")
         text = f"the disk holding the repository has {disk['free_gb']:.1f} GB free"
         if left is not None:
             text += f", about {left:g} h left at the current rate"
         signs["low_disk"] = {"seen": str(urgency), "text": text + ". Builds stall when it fills"}
+    if look.get("merge_delay"):
+        signs["merge_queue"] = look["merge_delay"]
     for b in look["broken"]:
+        if b.get("cause") == "load_or_flake":
+            tests = b["repeated_flakes"]
+            if tests:
+                signs[f"main_check_flake {b['check']}"] = {
+                    "seen": "repeated", "text": f"main-branch check `{b['check']}` repeatedly flaked on "
+                                                + ", ".join(tests)}
+            continue
         then = b.get("next") or {}
         seen = b.get("failure") or str(b["commit"])
         if b.get("cause"):
@@ -19884,11 +20151,21 @@ def watch_wake(worktree: Path, prof: dict, runs: bool = False, tick=None) -> tup
             fetched = stamp if fetch else fetched
             look, looked, fresh = watch_look(worktree, prof, since, fetch), stamp, True
             signs = watch_signs(look)
-            disk = signs.get("low_disk")
-            if disk is not None and (previous := told.get("low_disk")) is not None:
-                levels = {"low": 0, str(DISK_WARN_H): 1, "4": 2, "1": 3}
-                if levels[disk["seen"]] <= levels.get(previous, -1):
-                    disk["wake"] = False  # keep the highest urgency already reported during this episode
+            if "merge_queue" in told and (since.get("merge_queue") or {}).get("empty_since") is not None:
+                signs["merge_queue"] = {"seen": told["merge_queue"], "wake": False}
+            for b in look.get("broken", []):
+                if b.get("cause") == "load_or_flake":
+                    key = f"main_check_flake {b['check']}"
+                    if key in told and key not in signs:
+                        signs[key] = {"seen": told[key], "wake": False}
+            levels = {"low": 0, str(DISK_WARN_H): 1, "1": 2}
+            if (previous := told.get("low_disk")) in levels:
+                reading = look.get("disk_reading") or {}
+                left = reading.get("hours_left")
+                if disk := signs.get("low_disk"):
+                    disk["wake"] = levels[disk["seen"]] > levels[previous]
+                elif not reading.get("recoverable") or (left is not None and left < DISK_RECOVERY_H):
+                    signs["low_disk"] = {"seen": previous, "wake": False}
             told, new = watch_new_signs(told, signs, stamp)
             write_atomically(path, {**state, "signs": told, "since": since})
         if tick and (ending := tick(look, fresh)):
@@ -20828,15 +21105,21 @@ merge --worktree PATH [--no-check]
       Merges the worktree's commits: rebases them onto the main branch's tip, runs the test command, then pushes
       (Merge: push) or fast-forwards the local branch (Merge: local). Builders use this. Start each commit's
       subject with `<MODULE> <work package>:` (for example `ENGINE WP3: ...`), because the script reads it to find
-      whose commit broke the main branch. Branches waiting at the same time merge as one batch, tested once; one
-      that breaks it is found and failed, and the rest merge.
+      whose commit broke the main branch during a scheduled check. Branches waiting at the same time can merge
+      as one batch. A passing batch lands, and a batch that fails twice is split to find what can land.
       MERGED, with `batch` (the branches merged, in order, and this one's place); the worktree moves to the merged
       tip, and a MERGED outside a run names `run --checks-only` in `next`.
+      With `flaky`, the test command passed on retry. `failed_tests` lists the test names the command reported.
       FAILED, with `detail` saying what to fix (and `conflicts` naming files that conflicted). It refuses commits
       that set a work package's status to ready_for_review or done, which only the script sets, and a branch whose
       work package's definitions a planner has changed since it started. When the main branch fails the test command
-      on its own, the result carries `main_broken` (the commit, and under `culprit` the commit that broke it, with
-      its modules) and a `next` that gives the fix to a planner for those modules, or to the lead.
+      on its own, the result carries `main_broken` with the commit tested and a `next` for the lead.
+      Scheduled main-branch checks can identify the first failing commit.
+      The command must fail twice with a branch and pass without it to blame the branch. Each test command can
+      run for up to one hour, and a timeout counts as a failure. Waiting one hour for the test command's lock
+      ends verification for that request without blaming the branch. The queue finishes each group before starting
+      the next. `watch` warns when the queue has gone too long without a landing or a durable rejection.
+      The queue also accepts requests left by a running older version.
       The items' checks don't run here. `merge` refuses to run in a plan or review session.
 """,
     "ready": """\
@@ -21229,19 +21512,21 @@ runs [--worktree PATH] [--json]
 main-check [NAME] [--worktree PATH] [--start] [--due]
       Main-branch checks: slow checks declared by `Main-branch check <name>:` lines in the project settings, run on
       the main branch's tip after merges, one run covering every commit merged since the last. One run at a time per
-      check, for the whole repository. A code failure, including a timeout, is retried and bisected if it holds, over
-      the main branch's commits since the last pass, naming the first failing commit, its subject and the modules
-      whose plans it changed. A command exits {MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit (such as a
-      capture that dropped frames): it is tried up to {MAIN_CHECK_TRIES} times, and a run it still can't judge fails
-      nothing. A bisect names no culprit (`bisect` no_culprit) if its first failing commit changed only the plans
-      or settings. The same code failed and passed, so the failure is kept as unjudged. A main-branch check gates
+      check, for the whole repository. A failing command is retried. A pass after failure is a flake. Two failures
+      start a bisect from the last pass to find the first failing commit. At each step a pass is good and two
+      failures are bad. A command exits {MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
+      when a capture dropped frames. The runner tries up to {MAIN_CHECK_TRIES} times. An unjudged step stops
+      attribution. A bisect that ends at a plans or settings commit leaves the failure without a culprit.
+      `failed_tests` lists the test names seen in the output.
+      A main-branch check gates
       no work package: a work package is done on its own items, and an item's check that asks `main-check` is REFUSED
       (exit 1), since only a planner can rewrite that item. --start starts a run on the tip now; --due starts each
       check whose `every` has passed since its last run, if the main branch has moved (STARTED, ALREADY_RUNNING or
       NOTHING). Otherwise it lists each check, or the one NAME names, with its latest run, its latest pass and any
       run in flight (MAIN_CHECKS). The latest run says whether it was on_current_tip. For failures, cause explains
       whether there is a regression, an unconfirmed failure, a checkout or disk problem, or a temporary
-      failure or flake. Repeated disk failures are reported without a bisect. Attempts record any timeout.
+      failure or flake. Repeated disk failures are reported without a bisect. A command timeout (exit 124) counts
+      as a failure and is recorded on the attempt.
       A planner is suggested only when the bisect found a regression that fails on the current
       tip. Each flight uses a disposable checkout and keeps its attempt logs. A quiet window holds new flights.
       The runner's log records the check verdict as pass, fail or unjudged.
@@ -21265,8 +21550,14 @@ watch --worktree PATH [--runs]
       builder slot for {limit_text(READY_IDLE_WARN_S)} (except work stopped by `pause`), a planner queued for
       {limit_text(PLANNER_QUEUE_WARN_S)}, work held by a quiet window for {limit_text(QUIET_WARN_S)} with the
       holder named, a module
-      with one planned work package left, a low or soon-to-fill disk, and a main-branch check failing on the tip.
-      The disk forecast uses recent free-space readings. A main-branch failure with a fix underway remains
+      with one planned work package left, a stalled merge queue, a low or soon-to-fill disk, and a main-branch
+      check failing or showing the same flaky test in consecutive runs. The merge queue warns after six times
+      the median recent test command duration without a landing or a new confirmed rejection. The warning takes
+      at least {limit_text(MERGE_QUEUE_WARN_S)} and at most {limit_text(MERGE_QUEUE_WARN_MAX_S)}.
+      A repeated flake wakes once per check until it has a run without a flake.
+      The disk wakes below 16 GiB free or with four hours left at the
+      current rate. After a disk warning, 20 GiB free and six hours of headroom rearm it.
+      A main-branch failure with a fix underway remains
       visible in `flow` and wakes the lead again if a check after the fix still fails. An unchanged warning
       causes no repeat wake while it remains active.
       Results: WARNING_SIGNS, RUN_ENDED, CHECK_IN, BUILD_FINISHED (every module is finished), WAITING_FOR_USER
@@ -21639,10 +21930,10 @@ def build_parser() -> argparse.ArgumentParser:
     human.add_argument("--kind", help="consent: the action covered, such as cleanup")
     human.add_argument("--scope", help="consent: the exact scope, such as done-captures")
     human.add_argument("--text", dest="text",
-                       help="the user's words for this decision, as they gave them (for feedback, --said)")
+                       help="accept, rereview, reopen, scope and release: the user's words, as given; dismiss, hold and unhold: the reason (feedback, answer, consent and withdraw take --said)")
     human.add_argument("--reason", dest="text", help=argparse.SUPPRESS)  # its name before --text
-    human.add_argument("--said", help="feedback: the user's words, as they gave them")
-    human.add_argument("--asked", help="feedback: the question the lead asked the user")
+    human.add_argument("--said", help="feedback, answer, consent and withdraw: the user's words, as they gave them")
+    human.add_argument("--asked", help="feedback and ask: the question the lead put to the user")
     human.add_argument("--item", action="append", help="feedback: an item the user's words cover (repeatable)")
     human.set_defaults(func=cmd_human)
     defect = sub.add_parser("defect", help="record a fault in the orchestration script")

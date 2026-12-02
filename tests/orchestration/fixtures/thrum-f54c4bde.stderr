@@ -1,0 +1,7 @@
+error: use of `eprintln!`
+error: use of `eprintln!`
+error: use of `eprintln!`
+error: could not compile `v1-game` (test "cooked_assets_gpu") due to 3 previous errors
+FAIL: test_scheduled_exact_verdict (test_exact_baselines.CaptureTiers.test_scheduled_exact_verdict) (mode='first-incomplete')
+FAILED (failures=1)
+Error: "Clippy, workspace: /Users/ryannel/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo clippy --locked --offline --workspace --all-targets -- -D warnings failed (exit status: 101)\nscript suites: python3 -m unittest discover -s scripts -p test_exact_baselines.py failed (exit status: 1)"

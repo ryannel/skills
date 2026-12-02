@@ -1,0 +1,18 @@
+FAIL: test_quiet_process_loss (test_exact_baselines.CaptureTiers.test_quiet_process_loss) (victim='scheduler', signal='SIGKILL')
+ Nextest run ID 8c2ad49d-9142-4bc4-8575-de99d0294926 with nextest profile: merge-first
+    Starting 2040 tests across 270 binaries (27 tests and 23 binaries skipped)
+        FAIL [  10.042s] ( 457/2040) thrum-clouds::capabilities_gpu metal_creates_and_runs_only_declared_cloud_capabilities
+        FAIL [  10.035s] ( 458/2040) thrum-clouds::ground_band_gpu metal_surface_visibility_changes_under_a_ridge_without_shading_surfaces
+     Summary [ 264.627s] 2040 tests run: 1921 passed, 119 failed, 27 skipped
+        FAIL [  10.042s] ( 457/2040) thrum-clouds::capabilities_gpu metal_creates_and_runs_only_declared_cloud_capabilities
+        FAIL [  10.035s] ( 458/2040) thrum-clouds::ground_band_gpu metal_surface_visibility_changes_under_a_ridge_without_shading_surfaces
+error: test run failed
+ Nextest run ID 506299c0-0481-4794-88c2-7ab71935a105 with nextest profile: merge-first
+    Starting 119 tests across 57 binaries (663 tests and 236 binaries skipped)
+        PASS [   4.045s] (  1/119) thrum-clouds::capabilities_gpu metal_creates_and_runs_only_declared_cloud_capabilities
+        PASS [   3.963s] (  2/119) thrum-clouds::ground_band_gpu metal_surface_visibility_changes_under_a_ridge_without_shading_surfaces
+     Summary [ 456.626s] 119 tests run: 119 passed, 663 skipped
+ Nextest run ID 9c4f6525-48ab-41bb-9763-1d6e22a4fdc8 with nextest profile: merge-first
+    Starting 4 tests across 1 binary (10 tests skipped)
+     Summary [   3.874s] 4 tests run: 4 passed, 10 skipped
+Error: "script suites: python3 -m unittest discover -s scripts -p test_exact_baselines.py failed (exit status: 1)"

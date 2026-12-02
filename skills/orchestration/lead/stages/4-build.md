@@ -58,6 +58,9 @@ attention: look at what moved, what is waiting and where time went before acting
 The `machine` section shows what is using the Mac and whether checks are taking longer than usual. A simulator
 left running can slow every builder's tests. When something else is using the machine, stop it if it is yours to
 stop, or ask the user.
+A test that keeps flaking costs every merge and main-branch check a retry, and on a loaded machine it can hold the
+whole queue. When `flow` shows the same tests flaking, find out whether the tests or the load is the cause, and have
+a planner fix the tests or reduce the load, since the script only stops a flake from blaming anyone.
 
 ## You own delivery
 

@@ -462,21 +462,28 @@ class MainCheckDiagnosis(Repo):
                 self.assertNotIn(" plan ", (broken["next"] or {}).get("command", ""))
                 self.assertTrue(agent_loop.main_check_list(self.wt, prof)[0]["due"])
 
-    def test_a_repeatable_timeout_or_argument_list_failure_is_bisected(self):
-        for marker, failure in (("args", "echo 'Argument list too long' >&2; exit 1"),
-                                ("hang", "exit 124")):
-            with self.subTest(marker=marker):
-                command = f"if test -f {marker}; then {failure}; fi"
-                self.run_check(command)
-                put(self.wt / marker, "the regression")
-                self.commit_all()
-                regression = agent_loop.head_commit(self.wt)
-                prof = self.run_check(command)
-                row = agent_loop.main_check_list(self.wt, prof)[0]["latest"]
-                self.assertEqual((row["result"], row["cause"], row["culprit"]["commit"]),
-                                 ("fail", "regression", regression))
-                broken, = agent_loop.main_broken(self.wt, prof)
-                self.assertIn(" plan ", broken["next"]["command"])
+    def test_a_repeatable_timeout_is_bisected(self):
+        command = "if test -f hangs; then exit 124; fi"
+        self.run_check(command)
+        put(self.wt / "hangs", "the regression")
+        self.commit_all()
+        prof = self.run_check(command)
+        latest = agent_loop.main_check_list(self.wt, prof)[0]["latest"]
+        self.assertEqual((latest["result"], latest["cause"], latest["attempts"]), ("fail", "regression", 2))
+        self.assertEqual(latest["culprit"]["commit"], agent_loop.head_commit(self.wt))
+
+    def test_a_repeatable_argument_list_failure_is_bisected(self):
+        command = "if test -f args; then echo 'Argument list too long' >&2; exit 1; fi"
+        self.run_check(command)
+        put(self.wt / "args", "the regression")
+        self.commit_all()
+        regression = agent_loop.head_commit(self.wt)
+        prof = self.run_check(command)
+        row = agent_loop.main_check_list(self.wt, prof)[0]["latest"]
+        self.assertEqual((row["result"], row["cause"], row["culprit"]["commit"]),
+                         ("fail", "regression", regression))
+        broken, = agent_loop.main_broken(self.wt, prof)
+        self.assertIn(" plan ", broken["next"]["command"])
 
     def test_a_reproducible_failure_on_the_merge_base_is_never_reported_as_a_pass(self):
         tree = agent_loop.verify_tree(self.wt, "merge-test", agent_loop.head_commit(self.wt))
@@ -512,3 +519,11 @@ class MainCheckDiagnosis(Repo):
         self.assertIn(" main-check ", stale["next"]["command"])
         self.run_check(command)
         self.assertEqual(agent_loop.main_broken(self.wt, prof), [])
+
+
+class RunRecordsFromProjectTests(Repo):
+    def test_a_run_record_without_its_start_time_counts_as_work_and_does_not_crash(self):
+        # Thrum's own tests drive the script with a faked run record that has no started_at.
+        record = {"pid": os.getpid() + 1, "role": "review", "module": "WATER", "work_package": "WP2"}
+        with mock.patch.object(agent_loop, "live_loops", return_value=([record], [])):
+            self.assertEqual(agent_loop.agents_working(self.wt), ["review WATER WP2"])

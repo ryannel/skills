@@ -1,0 +1,6 @@
+     Summary [1277.507s] 143 tests run: 140 passed, 3 timed out, 790 skipped
+     TIMEOUT [  30.009s] ( 40/143) v1-game::clouds_knobs_gpu sky_knob_endpoints_only_change_presentation
+     TIMEOUT [  30.021s] ( 83/143) water-scene::foam_scene_gpu wind_sweep_raises_the_mean_foam_cover
+     TIMEOUT [  30.021s] ( 92/143) water-scene::lens_gpu lens_review::metal_lens_cuts_the_solved_river_depth_near_x286
+error: test run failed
+repository guards: python3 scripts/repo_check.py failed (exit status: 1)

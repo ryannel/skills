@@ -1979,13 +1979,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -4892,7 +4892,7 @@ class FirstRuns(Repo):
         self.assertEqual(len(self.calls()), calls, "no planner turn")
         self.assertIn("acceptance/test_pay.py", self.git("ls-tree", "-r", "--name-only", "origin/main").stdout)
 
-    def test_the_main_branch_fails_on_its_own_only_when_a_retry_fails_too_and_never_by_a_settings_commit(self):
+    def test_the_merge_baseline_fails_only_when_its_retry_fails_too(self):
         flag = self.root / "flaked"
         prof = {**agent_loop.profile(self.wt), "test_command": f"test -f {flag} || {{ touch {flag}; exit 1; }}"}
         base = agent_loop.head_commit(self.wt)
@@ -4900,15 +4900,13 @@ class FirstRuns(Repo):
                                                  base), "a failure that passes on its retry is a flake")
         put(self.wt / "broken", "x\n")
         self.commit_all()
-        breaking = agent_loop.head_commit(self.wt)
-        (self.wt / "ORCHESTRATE.md").write_text((self.wt / "ORCHESTRATE.md").read_text() + "\n")
-        self.commit_all()
         base = agent_loop.head_commit(self.wt)
         prof = {**agent_loop.profile(self.wt), "test_command": "test ! -f broken"}
-        broken = agent_loop.broken_base(agent_loop.verify_tree(self.wt, agent_loop.BATCH_TREE, base), prof, base)
-        self.assertEqual(broken["culprit"]["commit"], breaking, broken)
-        self.assertFalse(agent_loop.changes_code(prof, ["ORCHESTRATE.md", "docs/plans/STATUS.md"]))
-        self.assertTrue(agent_loop.changes_code(prof, ["ORCHESTRATE.md", "src/a.txt"]))
+        runs = []
+        broken = agent_loop.broken_base(agent_loop.verify_tree(self.wt, agent_loop.BATCH_TREE, base), prof, base, runs)
+        self.assertEqual(broken["commit"], base)
+        self.assertEqual([run["exit"] for run in runs], [1, 1])
+        self.assertNotIn("culprit", broken)
 
     def test_a_planner_limited_to_a_module_merges_only_that_modules_files(self):
         planned = self.plan(module="PAY")
@@ -6160,6 +6158,24 @@ class OnlyTheScriptSetsReadyForReview(Repo):
 class OnlyTheScriptSetsReadyForReviewAlone(ProfileOnly):
     """Tests from OnlyTheScriptSetsReadyForReview that need no repository, only the project settings."""
 
+    def test_the_run_keeps_waiting_for_a_long_merge_split(self):
+        job = {"id": "test", "command": "python3 agent_loop.py merge", "started_s": 1}
+        elapsed = 0
+
+        def wait(_seconds):
+            nonlocal elapsed
+            elapsed += 2 * 3600
+
+        def state(_job):
+            return ("running", None) if elapsed < 6 * 3600 else ("exited", 0)
+
+        with mock.patch.object(agent_loop, "worktree_jobs", return_value=[job]), \
+                mock.patch.object(agent_loop, "job_state", side_effect=state), \
+                mock.patch.object(agent_loop, "time", wraps=time) as clock:
+            clock.time.side_effect = lambda: elapsed
+            clock.sleep.side_effect = wait
+            self.assertEqual(agent_loop.wait_for_merges(Path(".")), ["test: exited 0"])
+
     def test_a_record_older_than_a_failed_review_is_not_current(self):
         ready = {"commit": "abc", "at": "2026-11-12T10:00:00Z"}
         self.assertTrue(agent_loop.ready_current({"ready_for_review": ready}))
@@ -6339,6 +6355,87 @@ class MergeUpstream(Clean):
             self.assertEqual(result["upstream_files"], ["camera.rs"])
 
 
+class MergeFailureNames(Clean):
+    def test_nextest_reruns_leave_only_the_failure_that_kept_the_check_red(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        script = fixtures / "thrum-7aec98c4.stderr"
+        guards = fixtures / "thrum-20261201-165017.stderr"
+        named = agent_loop.saved_check_diagnostics(None, str(script))
+        unnamed = agent_loop.saved_check_diagnostics(None, str(guards))
+        name = "test_quiet_process_loss (test_exact_baselines.CaptureTiers.test_quiet_process_loss)"
+        self.assertEqual(agent_loop.failed_test_labels({"diagnostics": named}), {"FAIL: " + name})
+        self.assertEqual(unnamed, "")
+
+        # A guard failure stays unnamed even if two attempts stop different GPU tests.
+        original = guards.read_text()
+        retry = original.replace("thrum-clouds::capabilities_gpu", "another-crate::capabilities_gpu")
+        for outputs, names in (((original, retry), []), ((script.read_text(),) * 2, ["FAIL: " + name])):
+            reports = [{"exit": 1, "out": "", "err": output, "reused": False} for output in outputs]
+            prof = {"test_command": "check", "setup_command": None}
+            with mock.patch.object(agent_loop, "run_setup", return_value=None), \
+                    mock.patch.object(agent_loop, "run_check", side_effect=reports):
+                verdict, failure = agent_loop.merge_candidate(Path("."), prof, [])
+            self.assertEqual((verdict, failure["failed_tests"]), ("fail", names))
+
+    def test_rerun_outcomes_are_ordered_per_test(self):
+        output = ("PASS [1s] crate a\nFAIL [1s] crate a\n"
+                  "TIMEOUT [1s] crate b\nPASS [1s] crate b\n"
+                  "FAIL [1s] crate c\nTRY 2 PASS [1s] crate c\n"
+                  "test rust_a ... FAILED\ntest rust_a ... ok\n"
+                  "FAILED suite.py::test_case[two words] - assertion\n"
+                  "suite.py::test_case[two words] PASSED [100%]\n")
+        self.assertEqual(agent_loop.check_failure_diagnostics(output), "FAIL crate a")
+        self.assertEqual(agent_loop.failed_test_labels({"diagnostics": "", "tail": "FAIL [1s] crate a"}), set())
+        missing = agent_loop.saved_check_diagnostics(None, None)
+        self.assertEqual(agent_loop.failed_test_labels({"diagnostics": missing, "tail": "FAIL [1s] crate a"}),
+                         {"FAIL crate a"})
+
+    def test_mixed_timeout_or_unnamed_failure_counts_as_a_failure(self):
+        prof = {"test_command": "check", "setup_command": None}
+        for exit_code in (1, 124):
+            reports = [{"exit": exit_code, "out": "", "err": "(timed out)" if exit_code == 124 else "guard failed",
+                        "reused": False},
+                       {"exit": 1, "out": "", "err": "FAIL [ 1s] crate a", "reused": False}]
+            with self.subTest(exit=exit_code), mock.patch.object(agent_loop, "run_setup", return_value=None), \
+                    mock.patch.object(agent_loop, "run_check", side_effect=reports):
+                verdict, failure = agent_loop.merge_candidate(Path("."), prof, [])
+                self.assertEqual(verdict, "fail")
+                self.assertEqual(failure["failed_tests"], ["FAIL crate a"])
+        self.assertEqual(agent_loop.check_infrastructure(124, "Disk quota exceeded"), "timeout")
+
+    def test_repeatable_failure_survives_flaky_neighbours_and_changing_output(self):
+        for first, retry in (
+                ("FAILED tests/x.py::test_a - assert 1 == 2\nFAILED tests/x.py::test_b - Timeout",
+                 "FAILED tests/x.py::test_a - assert 1 == 2"),
+                ("FAILED tests/x.py::test_a - assert len(items) == 3, got [<Item id=4411>]",
+                 "FAILED tests/x.py::test_a - assert len(items) == 3, got [<Item id=4412>]"),
+                ("thread 'main' panicked at src/a.rs:10: boom\nRunning pid 4411",
+                 "thread 'main' panicked at src/a.rs:10: boom\nRunning pid 4412")):
+            with self.subTest(first=first):
+                attempts = [{"exit": 1, "out": output, "err": "", "stdout": None, "stderr": None, "reused": False}
+                            for output in (first, retry)]
+                prof = {"test_command": "test", "setup_command": None}
+                with mock.patch.object(agent_loop, "run_setup", return_value=None), \
+                        mock.patch.object(agent_loop, "run_check", side_effect=attempts):
+                    verdict, failure = agent_loop.merge_candidate(Path("."), prof, [])
+                self.assertEqual(verdict, "fail")
+                self.assertEqual(failure["failed_tests"], agent_loop.failed_tests([
+                    {"exit": 1, "tail": output} for output in (first, retry)]))
+                baseline = {"base": None}
+                result = agent_loop.compare_merge_base(Path("."), prof, "base", [], failure, baseline)
+                self.assertFalse(result["ok"])
+                self.assertIn("passed without it", result["detail"])
+
+    def test_baseline_that_never_passes_cannot_reject_a_branch(self):
+        prof = {"test_command": "test", "setup_command": None}
+        failure = {"exit": 1, "out": "", "err": "", "stdout": None, "failed_tests": ["FAIL suite a"]}
+        broken = {"commit": "base", "exit": 1, "failed_tests": ["FAIL suite b", "FAIL suite c"]}
+        result = agent_loop.compare_merge_base(Path("."), prof, "base", [], failure, {"base": broken})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["main_broken"], broken)
+        self.assertNotIn("rejected", result)
+
+
 class MergeQueue(Repo):
     """`merge` as a queue: branches waiting together land as one batch with one run of the test command. The merges
     run as builders run them, each in its own process; the test holds the queue's lock until every request is in, so
@@ -6455,9 +6552,287 @@ class MergeQueue(Repo):
         self.assertIn("thread main panicked", b["detail"])
         self.assertNotIn("conflicts", b)
         self.assertEqual(a["batch"]["landed"], ["build/a", "build/c"])
-        self.assertEqual(a["batch"]["test_runs"], 4)  # all three, a alone, b on a, c on a
+        self.assertEqual(a["batch"]["test_runs"], 7)  # all three twice, main alone, a alone, b on a twice, c on a
         self.assertTrue(self.landed("a.txt") and self.landed("c.txt"))
         self.assertFalse(self.landed("broken"))
+
+    def test_a_passing_retry_lands_the_whole_batch_as_a_flake(self):
+        flag = self.root / "tested"
+        self.use_test_command(f"if ! test -f {flag}; then touch {flag}; "
+                              "echo 'FAIL [ 0.1s] (1/2) suite first'; exit 1; fi")
+        a = self.builder("a", {"a.txt": "a"})
+        b = self.builder("b", {"b.txt": "b"})
+        for result in self.batch_of(a, b):
+            self.assertEqual(result["result"], "MERGED", result)
+            self.assertTrue(result["flaky"])
+            self.assertEqual(result["failed_tests"], ["FAIL suite first"])
+            self.assertEqual(result["batch"]["test_runs"], 2)
+        self.assertTrue(self.landed("a.txt") and self.landed("b.txt"))
+
+    def test_a_passing_baseline_rejects_even_when_the_same_test_failed_once_without_the_branch(self):
+        flag = self.root / "baseline-tested"
+        self.use_test_command(f"if test -f a.txt || ! test -f {flag}; then "
+                              f"if ! test -f a.txt; then touch {flag}; fi; "
+                              "echo 'FAIL: test_slow (test_timing.Timing)'; exit 1; fi")
+        a = self.builder("a", {"a.txt": "a"})
+        out, err = self.start(a).communicate(timeout=120)
+        result = json.loads(out.splitlines()[-1])
+        self.assertEqual(result["result"], "FAILED", (result, err))
+        self.assertIn("passed without it", result["detail"])
+        self.assertEqual(result["failed_tests"], ["FAIL: test_slow (test_timing.Timing)"])
+        self.assertFalse(self.landed("a.txt"))
+
+    def test_two_different_baseline_failures_hold_the_merge_without_blaming_the_branch(self):
+        flag = self.root / "baseline-tested"
+        self.use_test_command(f"if test -f a.txt; then name=first; "
+                              f"elif ! test -f {flag}; then touch {flag}; name=first; else name=second; fi; "
+                              'echo "FAIL [0.1s] suite $name"; exit 1')
+        a = self.builder("a", {"a.txt": "a"})
+        out, err = self.start(a).communicate(timeout=120)
+        result = json.loads(out.splitlines()[-1])
+        self.assertEqual(result["result"], "FAILED", (result, err))
+        self.assertEqual(result["main_broken"]["failed_tests"], ["FAIL suite first", "FAIL suite second"])
+        self.assertFalse(self.landed("a.txt"))
+
+    def test_the_same_broken_main_wakes_the_lead_once_despite_varying_failed_tests(self):
+        counter = self.root / "count"
+        self.use_test_command(f'echo x >> {counter}; n=$(wc -l < {counter}); '
+                              'echo "FAIL [0.1s] suite test_$((n))"; exit 1')
+        prof = {**agent_loop.profile(self.wt), "check_in_s": 0}
+        diagnostics = []
+        wakes = []
+        for name in ("a", "b"):
+            branch = self.builder(name, {name: "x"})
+            stdout, stderr = self.start(branch).communicate(timeout=120)
+            result = json.loads(stdout.splitlines()[-1])
+            self.assertEqual(result["result"], "FAILED", (result, stderr))
+            self.assertEqual(result["main_broken"]["commit"], agent_loop.head_commit(self.wt))
+            self.assertNotIn("culprit", result["main_broken"])
+            diagnostics.append(result["main_broken"]["failed_tests"])
+            wake, _ = agent_loop.watch_wake(self.wt, prof)
+            wakes.append(wake)
+        self.assertEqual(len(counter.read_text().splitlines()), 8)  # two candidate runs and two baseline runs per merge
+        self.assertTrue(all(diagnostics))
+        self.assertNotEqual(*diagnostics)
+        self.assertEqual(wakes, ["WARNING_SIGNS", "CHECK_IN"])
+
+    def enqueue(self, name, file):
+        tree = self.builder(name, {file: "x"})
+        folder = agent_loop.queue_folder(self.wt)
+        agent_loop.write_atomically(folder / f"{name}.json", {
+            "id": name, "worktree": str(tree), "pid": os.getpid(), "commit": agent_loop.head_commit(tree),
+            "check": True, "setup": agent_loop.merge_setup(agent_loop.profile(tree))})
+        return folder
+
+    def test_a_split_finishes_when_main_moves_during_verification(self):
+        self.use_test_command("test ! -f bad")
+        self.enqueue("bad", "bad")
+        folder = self.enqueue("good", "good")
+        attempt = agent_loop.merge_test_attempt
+        tested = []
+
+        def advance_main(tree, prof, runs, *args):
+            result = attempt(tree, prof, runs, *args)
+            tested.append(((tree / "upstream").exists(), result["exit"]))
+            if len(tested) == 3:
+                # A code commit can land outside the queue while the group tests its original base.
+                put(self.wt / "upstream", "x")
+                self.commit_all()
+                self.enqueue("later", "later")
+            return result
+
+        with mock.patch.object(agent_loop, "merge_test_attempt", side_effect=advance_main), \
+                mock.patch.object(agent_loop, "time", wraps=time) as clock:
+            clock.monotonic.side_effect = lambda: time.monotonic() + 21 * 60 * len(tested)
+            agent_loop.run_queue(self.wt, until="good")
+        bad = agent_loop.read_json_file(folder / "bad.result")
+        good = agent_loop.read_json_file(folder / "good.result")
+        self.assertTrue(bad and bad.get("rejected"), bad)
+        self.assertIn("passed without it", bad["detail"])
+        self.assertTrue(good and good["ok"], good)
+        self.assertEqual(tested, [(False, 1)] * 2 + [(False, 0)] + [(False, 1)] * 2 + [(False, 0), (True, 0)])
+        self.assertTrue(self.landed("good") and self.landed("upstream"))
+        self.assertFalse(self.landed("bad") or self.landed("later"))
+        self.assertFalse((folder / "later.result").exists())
+        agent_loop.run_queue(self.wt, until="later")
+        self.assertTrue(self.landed("later"))
+
+    def test_only_verified_work_lands_when_a_split_hits_the_lock_wait_limit(self):
+        self.use_test_command("test ! -f bad")
+        self.enqueue("a", "a.txt")
+        self.enqueue("b", "bad")
+        folder = self.enqueue("c", "c.txt")
+        attempt = agent_loop.merge_test_attempt
+
+        def lock_expires(tree, prof, runs):
+            if len(runs) == 4:  # the batch twice, main alone, then a alone
+                raise agent_loop.LockWaitExpired("gpu")
+            return attempt(tree, prof, runs)
+
+        with mock.patch.object(agent_loop, "merge_test_attempt", side_effect=lock_expires):
+            agent_loop.run_queue(self.wt, until="c")
+        self.assertTrue(self.landed("a.txt"))
+        self.assertFalse(self.landed("bad") or self.landed("c.txt"))
+        self.assertTrue(agent_loop.read_json_file(folder / "a.result")["ok"])
+        for name in ("b", "c"):
+            result = agent_loop.read_json_file(folder / f"{name}.result")
+            self.assertFalse(result["ok"])
+            self.assertNotIn("rejected", result)
+            self.assertIn("lock `gpu`", result["detail"])
+        self.assertFalse(agent_loop.lock_tickets(folder.parent / "locks" / "merge"))
+
+    def test_batch_with_a_consistent_regression_and_varying_failures_splits(self):
+        flag = self.root / "retried"
+        self.use_test_command(f"if test -f bad; then echo 'FAILED t.py::test_a - regression'; "
+                              f"if ! test -f {flag}; then touch {flag}; echo 'FAILED t.py::test_b - flaky'; fi; "
+                              "exit 1; fi")
+        a = self.builder("a", {"a.txt": "a"})
+        b = self.builder("b", {"bad": "x"})
+        good, bad = self.batch_of(a, b)
+        self.assertEqual((good["result"], bad["result"]), ("MERGED", "FAILED"))
+        self.assertTrue(self.landed("a.txt"))
+        self.assertFalse(self.landed("bad"))
+
+    def test_clippy_failures_with_unrelated_thrum_script_failures_split_the_batch(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        flag = self.root / "retried"
+        self.use_test_command(f"if test -f clippy; then if test -f {flag}; then "
+                              f"cat {fixtures / 'thrum-f54c4bde.stderr'} >&2; else touch {flag}; "
+                              f"cat {fixtures / 'thrum-0ac6e953.stderr'} >&2; fi; exit 1; fi")
+        a = self.builder("a", {"a.txt": "a"})
+        b = self.builder("b", {"clippy": "x"})
+        good, bad = self.batch_of(a, b)
+        self.assertEqual((good["result"], bad["result"]), ("MERGED", "FAILED"))
+        self.assertTrue(self.landed("a.txt"))
+        self.assertFalse(self.landed("clippy"))
+        self.assertIn("passed without it", bad["detail"])
+        self.assertEqual(len(bad["failed_tests"]), 2)
+
+    def test_a_hanging_test_is_pinned_and_other_branches_land(self):
+        fixture = Path(__file__).parent / "fixtures" / "thrum-64f2fc93-timeout.stderr"
+        self.use_test_command(f"if test -f hangs; then cat {fixture} >&2; exec sleep 30; fi")
+        self.enqueue("a", "a.txt")
+        self.enqueue("b", "hangs")
+        folder = self.enqueue("c", "c.txt")
+
+        with mock.patch.object(agent_loop, "MERGE_TEST_TIMEOUT_S", 0.5), \
+                mock.patch.object(agent_loop, "RUN_POLL_S", 0.01):
+            agent_loop.run_queue(self.wt, until="b")
+        bad = agent_loop.read_json_file(folder / "b.result")
+        self.assertTrue(bad and bad.get("rejected"), bad)
+        self.assertIn("passed without it", bad["detail"])
+        for name in ("a", "c"):
+            self.assertTrue(agent_loop.read_json_file(folder / f"{name}.result")["ok"])
+            self.assertTrue(self.landed(f"{name}.txt"))
+        self.assertFalse(self.landed("hangs"))
+        self.assertFalse(agent_loop.lock_tickets(folder.parent / "locks" / "merge"))
+        ledger = folder.parent / agent_loop.CHECK_RUNS_FILE
+        failures = [r for r in map(json.loads, ledger.read_text().splitlines()) if r["exit"]]
+        self.assertEqual([r["exit"] for r in failures], [124] * 3)  # the batch once, then the branch alone twice
+        for run in failures:
+            err = Path(run["stderr"]).read_text()
+            self.assertIn("(timed out)", err)
+            self.assertIn("under_frame_gpu", err)
+
+    def test_a_broken_main_is_found_before_the_batch_is_split(self):
+        counter = self.root / "count"
+        self.use_test_command(f"echo x >> {counter}; exit 1")
+        self.enqueue("a", "a.txt")
+        self.enqueue("b", "b.txt")
+        folder = self.enqueue("c", "c.txt")
+        agent_loop.run_queue(self.wt, until="c")
+        for name in ("a", "b", "c"):
+            result = agent_loop.read_json_file(folder / f"{name}.result")
+            self.assertIn("main_broken", result, result)
+        # two runs for the batch and two for the main branch alone, with no split
+        self.assertEqual(len(counter.read_text().splitlines()), 4)
+
+    def test_a_timeout_in_a_batch_splits_without_waiting_for_a_second(self):
+        prof = agent_loop.profile(self.wt)
+        calls = []
+
+        def timed_out(tree, prof, runs):
+            calls.append(True)
+            return {"exit": 124, "cause": "timeout", "out": "", "err": "", "reused": False}
+
+        with mock.patch.object(agent_loop, "merge_test_attempt", side_effect=timed_out):
+            self.assertEqual(agent_loop.merge_candidate(self.wt, prof, [], several=True)[0], "fail")
+            self.assertEqual(len(calls), 1)
+            agent_loop.merge_candidate(self.wt, prof, [], several=False)
+            self.assertEqual(len(calls), 3)
+
+    def test_record_commits_on_a_broken_main_keep_its_failure_id(self):
+        self.use_test_command("exit 1")
+        prof = agent_loop.profile(self.wt)
+        first = agent_loop.broken_base(self.wt, prof, agent_loop.head_commit(self.wt))
+        put(self.wt / prof["plans"] / "notes.md", "a record")
+        self.commit_all()
+        second = agent_loop.broken_base(self.wt, prof, agent_loop.head_commit(self.wt))
+        self.assertNotEqual(first["commit"], second["commit"])
+        self.assertEqual(agent_loop.test_command_failure_id(prof, first),
+                         agent_loop.test_command_failure_id(prof, second))
+        put(self.wt / "code.txt", "a code change")
+        self.commit_all()
+        third = agent_loop.broken_base(self.wt, prof, agent_loop.head_commit(self.wt))
+        self.assertNotEqual(agent_loop.test_command_failure_id(prof, first),
+                            agent_loop.test_command_failure_id(prof, third))
+
+    def test_a_branch_merged_without_the_check_never_shares_a_batch_with_checked_ones(self):
+        self.use_test_command("test ! -f bad")
+        self.enqueue("checked", "a.txt")
+        folder = agent_loop.queue_folder(self.wt)
+        tree = self.builder("unchecked", {"bad": "x"})
+        agent_loop.write_atomically(folder / "unchecked.json", {
+            "id": "unchecked", "worktree": str(tree), "pid": os.getpid(), "commit": agent_loop.head_commit(tree),
+            "check": False, "setup": agent_loop.merge_setup(agent_loop.profile(tree))})
+        agent_loop.run_queue(self.wt, until="checked")
+        self.assertTrue(agent_loop.read_json_file(folder / "checked.result")["ok"])
+        self.assertFalse((folder / "unchecked.result").exists())
+        self.assertTrue(self.landed("a.txt"))
+
+    def test_batch_push_retry_publishes_only_the_final_attempts_verdict(self):
+        self.use_test_command("true")
+        a = self.builder("a", {"a.txt": "a"})
+        batch = [{"id": "a", "worktree": str(a), "check": True, "commit": agent_loop.head_commit(a)}]
+        prof = agent_loop.profile(self.wt)
+        publish = agent_loop.publish_batch
+        settle = agent_loop.settle_batch
+
+        def first_settle(tree, prof, start, group, results, runs, **kwargs):
+            final, landed = settle(tree, prof, start, group, results, runs, **kwargs)
+            if not tried:
+                results["a"] = {"ok": True, "flaky": True, "failed_tests": ["old"], "main_broken": True}
+            else:
+                results["a"] = {"ok": False, "main_broken": True, "flaky": True}
+            return final, landed
+
+        tried = []
+
+        def reject_once(*args):
+            tried.append(True)
+            return (False, "tip moved", True) if len(tried) == 1 else publish(*args)
+
+        with mock.patch.object(agent_loop, "settle_batch", side_effect=first_settle), \
+                mock.patch.object(agent_loop, "publish_batch", side_effect=reject_once):
+            result = agent_loop.land_batch(self.wt, prof, batch)["a"]
+        self.assertEqual(len(tried), 2)
+        self.assertTrue(result["ok"])
+        self.assertTrue(self.landed("a.txt"))
+        self.assertTrue({"main_broken", "flaky", "failed_tests"}.isdisjoint(result))
+
+    def test_waiting_for_the_test_command_lock_expires_without_judging_the_branch(self):
+        self.use_test_command("true")
+        with (self.wt / "ORCHESTRATE.md").open("a") as file:
+            file.write("- **Test command lock:** gpu\n")
+        self.commit_all()
+        tree = self.builder("a", {"a.txt": "a"})
+        prof = agent_loop.profile(tree)
+        with mock.patch.object(agent_loop, "MERGE_RESOURCE_WAIT_S", 0.1), agent_loop.held("gpu", tree):
+            held = agent_loop.queue_merge(tree, prof, True, agent_loop.tip(tree, prof))
+        self.assertIn("lock `gpu`", held["detail"], held)
+        self.assertFalse(self.landed("a.txt"))
+        self.assertTrue(agent_loop.queue_merge(tree, prof, True, agent_loop.tip(tree, prof))["ok"])
+        self.assertTrue(self.landed("a.txt"))
 
     def test_one_waiting_branch_lands_from_its_own_worktree_as_before(self):
         count = self.root / "count"
@@ -7199,6 +7574,77 @@ class MainBranchChecks(Repo):
         latest = self.go()["latest"]
         self.assertEqual((latest["result"], latest["flaky"], latest["attempts"]), ("pass", True, 2), latest)
 
+    def test_a_failure_retries_even_on_a_commit_that_already_passed(self):
+        flag = self.root / "fail"
+        self.declare(f"if test -f {flag}; then echo 'FAIL [ 0.781s] (2/5) suite gpu_test'; exit 1; fi")
+        self.assertEqual(self.go()["latest"]["result"], "pass")
+        flag.touch()
+        latest = self.go()["latest"]
+        self.assertEqual((latest["result"], latest["attempts"]), ("fail", 2))
+        self.assertEqual(latest["failed_tests"], ["FAIL suite gpu_test"])
+        self.assertFalse(latest["flaky"])
+
+    def test_named_and_unnamed_thrum_failures_bisect_and_wake_the_lead(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        flag = self.root / "retried"
+        self.declare(f"if test -f broken; then if test -f {flag}; then "
+                     f"cat {fixtures / 'thrum-20261201-171952.stderr'} >&2; else touch {flag}; "
+                     f"cat {fixtures / 'thrum-20261201-165017.stderr'} >&2; fi; exit 1; fi")
+        self.go()
+        broken = self.land("break the repository guard", broken="x")
+        latest = self.go()["latest"]
+        self.assertEqual((latest["result"], latest["cause"], latest["attempts"]), ("fail", "regression", 2))
+        self.assertEqual(latest["culprit"]["commit"], broken)
+        self.assertEqual(len(latest["failed_tests"]), 3)
+        [warning] = agent_loop.main_broken(self.wt)
+        self.assertIn("sky_knob_endpoints_only_change_presentation", warning["text"])
+        self.assertIn("sky_knob_endpoints_only_change_presentation", warning["next"]["command"])
+        prof = {**agent_loop.profile(self.wt), "check_in_s": 0}
+        wake, fields = agent_loop.watch_wake(self.wt, prof)
+        self.assertEqual(wake, "WARNING_SIGNS")
+        self.assertTrue(any("sky_knob_endpoints_only_change_presentation" in text for text in fields["woke_for"]))
+
+    def test_a_bisect_finds_the_first_regression_when_the_tip_fails_more_tests(self):
+        self.declare("if test -f first; then cat first; if test -f second; then cat second; fi; exit 1; fi")
+        self.go()
+        x = self.land("break a", first="FAILED t.py::test_a - old message\n")
+        self.land("break b", first="FAILED t.py::test_a - new message\n", second="FAILED t.py::test_b - another\n")
+        latest = self.go()["latest"]
+        self.assertEqual((latest["result"], latest["bisect"], latest["cause"]), ("fail", "done", "regression"))
+        self.assertEqual(latest["culprit"]["commit"], x)
+
+    def test_a_passing_bisect_retry_is_good_and_the_search_continues(self):
+        flag = self.root / "flaked"
+        self.declare(f"if test -f tip_fail; then echo 'FAILED t.py::test_a - broken'; exit 1; fi; "
+                     f"if test -f midpoint && ! test -f {flag}; then touch {flag}; "
+                     "echo 'FAILED t.py::test_b - flaky'; exit 1; fi")
+        self.go()
+        self.land("flaky midpoint", midpoint="x")
+        bad = self.land("failing tip", tip_fail="x")
+        latest = self.go()["latest"]
+        self.assertEqual((latest["result"], latest["bisect"], latest["cause"]), ("fail", "done", "regression"))
+        self.assertEqual(latest["culprit"]["commit"], bad)
+        self.assertEqual(latest["failed_tests"], ["FAILED t.py::test_a"])
+
+    def test_an_old_runner_cannot_leave_a_culprit_after_different_tests_fail(self):
+        command = "true"
+        self.declare(command)
+        commit = agent_loop.head_commit(self.wt)
+        first, retry = self.root / "first.stdout", self.root / "retry.stderr"
+        put(first, "test gpu_wait ... FAILED\n")
+        put(retry, "FAIL: test_timing (test_run.Timing)\n")
+        row = {"kind": "tip", "command": command, "commit": commit, "version": "3.5.0", "result": "fail",
+               "culprit": {"commit": commit}, "attempts": [{"exit": 1, "stdout": str(first)},
+                                                         {"exit": 1, "stderr": str(retry)}]}
+        path = self.folder() / "runs" / "old.json"
+        put(path, json.dumps(row))
+        latest = self.listed()["latest"]
+        self.assertEqual((latest["result"], latest["cause"]), ("fail", "unconfirmed"))
+        self.assertNotIn("culprit", latest)
+        self.assertEqual(len(latest["failed_tests"]), 2)
+        self.assertTrue(self.listed()["due"])
+        self.assertEqual(json.loads(path.read_text()), row)
+
     def test_a_failure_that_holds_is_bisected_to_the_commit_that_broke_it(self):
         self.declare("test ! -f broken")
         self.assertEqual(self.go()["latest"]["result"], "pass")
@@ -7235,8 +7681,7 @@ class MainBranchChecks(Repo):
         self.assertEqual((latest["result"], latest["commit"]), ("pass", head), latest)
         self.assertEqual(self.counted(), 4)
 
-    def test_a_bisect_that_blames_a_plans_only_commit_names_no_culprit_and_fails_nothing(self):
-        # The same code failed and passed, as when the machine was loaded: the check is flaky, not broken by a commit.
+    def test_a_plans_only_bisect_keeps_the_failure_without_a_culprit(self):
         calm = self.root / "calm"
         calm.touch()
         self.declare(f"test -f {calm}")
@@ -7246,10 +7691,11 @@ class MainBranchChecks(Repo):
         calm.unlink()
         self.go()
         [run] = [r for r in agent_loop.main_check_runs(self.folder(), unjudged=True) if r["commit"] == tip]
-        self.assertEqual((run["result"], run["bisect"]), ("unjudged", "no_culprit"), run)
+        self.assertEqual((run["result"], run["bisect"]), ("fail", "no_culprit"), run)
         self.assertNotIn("culprit", run)
         self.assertIn("changed only the plans folder", run["bisect_why"])
-        self.assertEqual([r["result"] for r in self.runs()], ["pass"])
+        self.assertEqual([r["result"] for r in self.runs()], ["pass", "fail", "fail"])
+        self.assertFalse(run["flaky"])
         calm.touch()
         latest = self.go()["latest"]
         self.assertEqual((latest["result"], latest["commit"]), ("pass", tip), latest)

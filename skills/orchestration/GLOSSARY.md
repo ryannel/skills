@@ -264,6 +264,11 @@ Avoid: trunk sentinel, sentinel
 Stored as: a `Main-branch check <name>:` line of the project settings; the `main-check` command
 Proposed: by Claude, 2026-11-15. Not yet agreed by the user.
 
+**Flake**
+A check that fails and then passes on retry on the same code.
+Stored as: `flaky` and `failed_tests` in check and merge results, and `cause: load_or_flake` for a main-branch check
+Proposed: 2026-12-01.
+
 **Evidence**
 Saved proof that an item passed, such as a test log or a screenshot, taken from the item's target. It is kept in
 the working folder, never in git.

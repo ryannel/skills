@@ -1,0 +1,5 @@
+FAIL: test_quiet_process_loss (test_exact_baselines.CaptureTiers.test_quiet_process_loss) (victim='scheduler', signal='SIGKILL')
+FAILED (failures=1)
+error: unnecessary qualification
+error: could not compile `thrum-render` (lib) due to 1 previous error
+Error: "Clippy, workspace: /Users/ryannel/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo clippy --locked --offline --workspace --all-targets -- -D warnings failed (exit status: 101)\nscript suites: python3 -m unittest discover -s scripts -p test_exact_baselines.py failed (exit status: 1)"

@@ -1,0 +1,12 @@
+warning: `v1-game` (example "cook_cloud_library") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "interface_status_switch") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "clouds_ground_controls") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "cooked_assets_gpu") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "clouds_knobs_gpu") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "rain_valley_gpu") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "sprite_sheets_gpu") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "clouds_placed_lease_gpu") generated 1 warning (1 duplicate)
+warning: `v1-game` (test "it") generated 1 warning (1 duplicate)
+warning: `water-scene` (test "under_frame_gpu") generated 1 warning (1 duplicate)
+
+(timed out)

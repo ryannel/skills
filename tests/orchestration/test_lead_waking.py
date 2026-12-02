@@ -249,8 +249,8 @@ class Watching(Repo):
 
     def setUp(self):
         super().setUp()
-        # LOW_DISK_BYTES: a machine short of disk would add a warning sign of its own to every test
-        for name, value in (("WATCH_POLL_S", 0.01), ("WATCH_SIGNS_S", 0.0), ("LOW_DISK_BYTES", 0)):
+        # A machine short of disk would add a warning sign of its own to every test.
+        for name, value in (("WATCH_POLL_S", 0.01), ("WATCH_SIGNS_S", 0.0), ("DISK_BUILD_FLOOR_BYTES", 0)):
             patch = mock.patch.object(agent_loop, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -284,7 +284,7 @@ class Watching(Repo):
     def test_each_warning_sign_wakes_the_lead_once(self):
         self.check_in()
         with mock.patch.object(agent_loop, "READY_IDLE_WARN_S", 0.0), \
-                mock.patch.object(agent_loop, "LOW_DISK_BYTES", 1 << 62):
+                mock.patch.object(agent_loop, "DISK_BUILD_FLOOR_BYTES", 1 << 62):
             first = self.watch()
             self.assertEqual(first["result"], "WARNING_SIGNS", first)
             self.assertEqual(len(first["woke_for"]), 2, first)
@@ -504,11 +504,127 @@ class Watching(Repo):
             self.assertFalse(any("no item has newly passed" in s for s in flow.get("warning_signs", [])))
             self.assertTrue(any("median 90 min" in s and "fewer builders" in s for s in flow["flow"]["signs"]))
 
+    def test_merge_warning_tracks_a_stall_instead_of_wait_time_or_records_holders(self):
+        now = time.time()
+        threshold = agent_loop.MERGE_QUEUE_WARN_S
+        pending = {"old": now - 2 * threshold, "other": now - 2 * threshold + 1}
+        holder = {"state": "hold", "key": "one", "got_s": now - threshold, "pid": 42}
+        since = {}
+        folder = agent_loop.loop_dir(self.wt)
+        with mock.patch.object(agent_loop, "lock_tickets",
+                               side_effect=lambda path, **kwargs: [holder] if holder and path.name == "merge" else []):
+            stalled = agent_loop.merge_delay(folder, pending, now, since)
+            self.assertIn("PID 42", stalled["text"])
+            holder.update(key="two", got_s=now)
+            still_stalled = agent_loop.merge_delay(folder, pending, now + 30, since)
+            self.assertEqual(stalled["seen"], still_stalled["seen"])
+            self.assertEqual(agent_loop.watch_new_signs({"merge_queue": stalled["seen"]},
+                                                        {"merge_queue": still_stalled}, now + 30)[1], {})
+            holder.clear()
+            del pending["other"]
+            (folder / agent_loop.MERGES_FILE).write_text(json.dumps({"done_s": now + 60, "ok": False}) + "\n")
+            with agent_loop.held("records", self.wt):
+                rejected = agent_loop.merge_delay(folder, pending, now + 60, since)
+            self.assertEqual(stalled["seen"], rejected["seen"])
+            self.assertNotIn("PID", rejected["text"])
+
+            ledger = folder / agent_loop.MERGES_FILE
+            with ledger.open("a") as out:
+                out.write(json.dumps({"done_s": now + 61, "ok": False, "rejection": "a"}) + "\n")
+            self.assertIsNone(agent_loop.merge_delay(folder, pending, now + 61, since))
+            with ledger.open("a") as out:
+                out.write(json.dumps({"done_s": now + 62, "ok": False, "rejection": "a"}) + "\n")
+            stalled_again = agent_loop.merge_delay(folder, pending, now + 61 + threshold, since)
+            self.assertEqual(stalled_again["seen"], str(now + 61))
+            with ledger.open("a") as out:
+                out.write(json.dumps({"done_s": now + 61 + threshold, "ok": True}) + "\n")
+            self.assertIsNone(agent_loop.merge_delay(folder, pending, now + 61 + threshold, since))
+
+    def test_merge_warning_survives_a_brief_gap_in_a_queue_that_rejects_work(self):
+        now = time.time()
+        threshold = agent_loop.MERGE_QUEUE_WARN_S
+        folder = agent_loop.loop_dir(self.wt)
+        since = {}
+        stalled = agent_loop.merge_delay(folder, {"a": now - threshold}, now, since)
+        self.assertIsNone(agent_loop.merge_delay(folder, {}, now + 1, since))
+        retried = agent_loop.merge_delay(folder, {"b": now + 2}, now + 2, since)
+        self.assertEqual(stalled["seen"], retried["seen"])
+        self.assertIsNone(agent_loop.merge_delay(folder, {}, now + 3, since))
+        later = now + 4 + agent_loop.MERGE_QUEUE_IDLE_S
+        self.assertIsNone(agent_loop.merge_delay(folder, {"c": later}, later, since))
+
+    def test_merge_warning_allows_the_projects_usual_split_time(self):
+        now = time.time()
+        folder = agent_loop.loop_dir(self.wt)
+        (folder / agent_loop.CHECK_RUNS_FILE).write_text("\n".join(json.dumps(row) for row in [
+            {"command": "./dev check", "exit": 0, "seconds": 11 * 60},
+            {"command": "./dev check", "exit": 1, "seconds": 11 * 60},
+            {"command": "./dev check", "exit": 124, "seconds": 3600},
+            {"command": "other", "exit": 0, "seconds": 1},
+        ]))
+        pending = {"a": now}
+        since = {}
+        self.assertIsNone(agent_loop.merge_delay(folder, pending, now + 55 * 60, since, "./dev check"))
+        self.assertIsNotNone(agent_loop.merge_delay(folder, pending, now + 66 * 60, since, "./dev check"))
+
+    def test_a_slow_test_command_cannot_keep_a_stalled_queue_quiet_for_hours(self):
+        now = time.time()
+        folder = agent_loop.loop_dir(self.wt)
+        (folder / agent_loop.CHECK_RUNS_FILE).write_text(json.dumps({
+            "command": "./dev check", "exit": 0, "seconds": 35 * 60}) + "\n")
+        pending = {"a": now, "b": now + 1}
+        since = {}
+        limit = agent_loop.MERGE_QUEUE_WARN_MAX_S
+        self.assertIsNone(agent_loop.merge_delay(folder, pending, now + limit - 1, since, "./dev check"))
+        with agent_loop.held("merge", self.wt):
+            stalled = agent_loop.merge_delay(folder, pending, now + limit, since, "./dev check")
+        self.assertIn("2 merges in the queue", stalled["text"])
+        self.assertIn(f"PID {os.getpid()}", stalled["text"])
+
+    def test_only_repeated_flaky_tests_wake_and_flow_describes_a_pass_on_retry(self):
+        path = self.wt / "ORCHESTRATE.md"
+        path.write_text(path.read_text() + "- **Main-branch check e2e:** `test e2e`\n")
+        self.commit_all()
+        prof = {**agent_loop.profile(self.wt), "check_in_s": 0}
+        folder = agent_loop.main_check_dir(self.wt, "e2e") / "runs"
+        head = agent_loop.head_commit(self.wt)
+
+        def save(index, tests):
+            agent_loop.write_atomically(folder / f"{index}.json", {
+                "kind": "tip", "command": "test e2e", "commit": head, "result": "pass", "started_s": index,
+                "finished_s": index, "flaky": True, "cause": "load_or_flake", "failed_tests": tests})
+
+        save(1, ["FAIL suite a", "TIMEOUT suite noise_1"])
+        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
+        self.assertEqual(agent_loop.main_broken(self.wt, prof), [])
+        [message] = self.flow()["main_branch"]
+        self.assertIn("passed on retry", message)
+        self.assertNotIn("failing for", message)
+        save(2, ["TIMEOUT suite a", "FAIL suite noise_2"])
+        word, fields = agent_loop.watch_wake(self.wt, prof)
+        self.assertEqual(word, "WARNING_SIGNS")
+        self.assertEqual(fields["woke_for"], ["main-branch check `e2e` repeatedly flaked on suite a"])
+        save(3, ["FAIL suite noise_2", "FAIL suite b"])
+        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
+        save(4, ["FAIL suite c", "FAIL suite d"])
+        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
+        save(5, ["FAIL suite c", "FAIL suite d"])
+        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
+        save(6, [])
+        row = folder / "6.json"
+        row.write_text(json.dumps({**json.loads(row.read_text()), "flaky": False, "cause": None}))
+        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
+        save(7, ["FAIL suite c", "FAIL suite d"])
+        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
+        save(8, ["FAIL suite c", "FAIL suite d"])
+        word, fields = agent_loop.watch_wake(self.wt, prof)
+        self.assertEqual(word, "WARNING_SIGNS")
+        self.assertEqual(fields["woke_for"], ["main-branch check `e2e` repeatedly flaked on suite c, suite d"])
+
     def test_disk_warns_above_low_space_when_the_trend_predicts_running_out(self):
         stamp = time.time()
         since = {"disk_samples": [[stamp - 3600, 100_000_000_000]]}
-        with mock.patch.object(agent_loop, "LOW_DISK_BYTES", 30_000_000_000):
-            disk = agent_loop.disk_reading(80_000_000_000, stamp, since)
+        disk = agent_loop.disk_reading(80_000_000_000, stamp, since)
         self.assertFalse(disk["low"])
         self.assertEqual(disk["hours_left"], 4)
         signs = agent_loop.watch_signs({"stamp": stamp, "builds": [], "proj": {}, "loops": [],
@@ -519,17 +635,42 @@ class Watching(Repo):
         prof = dict(agent_loop.profile(self.wt), check_in_s=0)
         look = {"stamp": time.time(), "builds": [], "proj": {}, "loops": [], "broken": [], "since": {}}
 
-        def wake(hours_left, low=True):
-            look["disk_reading"] = {"free_gb": 29, "hours_left": hours_left, "low": low}
+        def wake(hours_left, free_gib):
+            with mock.patch.object(agent_loop, "DISK_BUILD_FLOOR_BYTES", 16 * 1024 ** 3):
+                disk = agent_loop.disk_reading(int(free_gib * 1024 ** 3), look["stamp"], {})
+            look["disk_reading"] = {**disk, "hours_left": hours_left}
             with mock.patch.object(agent_loop, "watch_look", return_value=look):
                 return agent_loop.watch_wake(self.wt, prof)[0]
 
-        self.assertEqual(wake(20), "WARNING_SIGNS")
-        self.assertEqual(wake(3), "WARNING_SIGNS")
-        self.assertEqual(wake(5), "CHECK_IN")
-        self.assertEqual(wake(3), "CHECK_IN")
-        self.assertEqual(wake(40, low=False), "CHECK_IN")
-        self.assertEqual(wake(20), "WARNING_SIGNS")
+        self.assertEqual(wake(16.6, 48), "CHECK_IN")
+        self.assertEqual(wake(19.3, 47.6), "CHECK_IN")
+        self.assertEqual(wake(18.1, 45.5), "CHECK_IN")
+        self.assertEqual(wake(20, 15.9), "WARNING_SIGNS")
+        self.assertEqual(wake(20, 16.1), "CHECK_IN")
+        self.assertEqual(wake(20, 15.9), "CHECK_IN")
+        self.assertEqual(wake(3, 22), "WARNING_SIGNS")
+        self.assertEqual(wake(4.1, 22), "CHECK_IN")
+        self.assertEqual(wake(3.9, 22), "CHECK_IN")
+        self.assertEqual(wake(0.9, 22), "WARNING_SIGNS")
+        self.assertEqual(wake(8, 22), "CHECK_IN")
+        self.assertEqual(wake(20, 15.9), "WARNING_SIGNS")
+
+    def test_a_merge_held_by_an_older_process_wakes_the_lead_once(self):
+        self.check_in()
+        folder = agent_loop.loop_dir(self.wt)
+        request = agent_loop.queue_folder(self.wt) / "older.json"
+        requested = time.time() - 50 * 60
+        request.write_text(json.dumps({"worktree": str(self.wt), "pid": os.getpid()}))
+        os.utime(request, (requested, requested))
+        with agent_loop.held("merge", self.wt):
+            [ticket] = (folder / "locks" / "merge").glob("*.hold")
+            ticket.write_text(json.dumps({**json.loads(ticket.read_text()), "got_s": requested}))
+            first = self.watch()
+            self.assertEqual(first["result"], "WARNING_SIGNS")
+            self.assertTrue(any("in the queue" in text and f"PID {os.getpid()}" in text for text in first["woke_for"]))
+            self.assertEqual(self.watch()["result"], "CHECK_IN")
+        request.unlink()
+        self.assertEqual(self.watch()["result"], "CHECK_IN")
 
     def test_a_result_between_watch_calls_is_seen_on_the_next_watch(self):
         prof = dict(agent_loop.profile(self.wt), check_in_s=0)
@@ -542,21 +683,16 @@ class Watching(Repo):
 
     def test_main_check_reruns_of_the_same_failure_show_in_flow_without_repeated_wakes(self):
         self.check_in()
-        spec = {"name": "e2e", "command": "run e2e"}
-        row = {"result": "fail", "commit": "a" * 40,
-               "failure_attempts": [{"exit": 1, "tail": "failure: case A after 22.8s (0:01:15) "
-                                     "at /tmp/session-123/proof.txt on localhost:45311 from 0x7fae"}]}
-        with mock.patch.object(agent_loop, "main_check_list", return_value=[{**spec, "latest": row}]):
+        row = {"result": "fail", "commit": "a" * 40, "failed_tests": ["FAILED tests/test_example.py::test_a"]}
+        check = {"name": "e2e", "command": "run e2e", "latest": row}
+        with mock.patch.object(agent_loop, "main_check_list", return_value=[check]):
             prof = {**agent_loop.profile(self.wt), "main_checks": {"e2e": {"command": "run e2e"}}}
             with mock.patch.object(agent_loop, "profile", return_value=prof):
                 self.assertEqual(self.watch()["result"], "WARNING_SIGNS")
-                row["commit"] = "b" * 40
-                row["failure_attempts"][0]["tail"] = ("failure: case A after 41.5s (0:05:02) at "
-                                                       "/private/var/folders/ab/cd/T/session-901/proof.txt "
-                                                       "on localhost:57802 from 0x1bcf")
+                row.update(commit="b" * 40, failed_tests=["FAILED tests/test_example.py::test_b"])
                 self.assertEqual(self.watch()["result"], "CHECK_IN")
                 self.assertIn("bbbbbbbbbbbb", self.flow()["main_branch"][0])
-                row["failure_attempts"][0]["tail"] = row["failure_attempts"][0]["tail"].replace("case A", "case B")
+                check["last_tip_pass"] = {"started": "2026-11-30T00:00:00Z"}
                 self.assertEqual(self.watch()["result"], "WARNING_SIGNS")
 
     def test_main_check_signatures_keep_failed_test_ids_when_tail_output_changes(self):

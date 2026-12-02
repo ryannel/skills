@@ -273,38 +273,37 @@ class BrokenMainBranch(Repo):
             out.append(json.loads(stdout.splitlines()[-1]))
         return out
 
-    def assert_main_broken(self, result, culprit):
+    def assert_main_broken(self, result, base):
         self.assertEqual(result["result"], "FAILED", result)
         self.assertNotIn("passed without it", result["detail"])
         self.assertIn("fails on the main branch", result["detail"])
-        self.assertEqual(result["main_broken"]["culprit"]["commit"], culprit)
-        self.assertEqual(result["main_broken"]["culprit"]["modules"], ["PAY"])
-        self.assertIn(" plan ", command(result))
-        self.assertIn("PAY", command(result))
+        self.assertEqual(result["main_broken"]["commit"], base)
+        self.assertNotIn("culprit", result["main_broken"])
+        self.assertEqual(result["next"]["by"], "lead")
 
     def test_branches_in_a_batch_on_a_broken_main_branch_are_told_so(self):
         self.use_test_command("test ! -f broken")
-        culprit = self.break_main()
+        base = self.break_main()
         a, b = self.merge(self.builder("a"), self.builder("b"))
-        self.assert_main_broken(a, culprit)
-        self.assert_main_broken(b, culprit)
+        self.assert_main_broken(a, base)
+        self.assert_main_broken(b, base)
 
     def test_a_branch_merging_alone_on_a_broken_main_branch_is_told_so(self):
         self.use_test_command("test ! -f broken")
-        culprit = self.break_main()
+        base = self.break_main()
         [a] = self.merge(self.builder("a"))
-        self.assert_main_broken(a, culprit)
+        self.assert_main_broken(a, base)
 
-    def test_an_earlier_commit_that_broke_the_main_branch_is_found_by_halving(self):
+    def test_a_merge_reports_the_failing_tip_after_later_commits_land(self):
         self.use_test_command("test ! -f broken")
-        culprit = self.break_main()
+        self.break_main()
         for n in range(3):  # later changes outside the plans, each still failing
             put(self.wt / f"later{n}.txt", "x")
             self.git("add", "-A")
             self.git("commit", "-qm", f"tidy {n}")
         self.git("push", "-q", "origin", "main")
         [a] = self.merge(self.builder("a"))
-        self.assert_main_broken(a, culprit)
+        self.assert_main_broken(a, agent_loop.head_commit(self.wt))
 
     def test_a_branch_that_breaks_the_test_command_itself_still_is_blamed(self):
         self.use_test_command("test ! -f b.txt")

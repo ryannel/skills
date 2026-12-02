@@ -175,7 +175,7 @@ class MainCheckSetup(Repo):
         spec = {"setup": "exit 3", "command": "true", "locks": [], "timeout_s": 30}
         got = agent_loop.main_check_attempt(self.wt, agent_loop.head_commit(self.wt), spec, self.root / "check")
         self.assertEqual(got["exit"], agent_loop.MAIN_CHECK_UNJUDGED_EXIT)
-        self.assertEqual(agent_loop.main_check_result([got, got]), "unjudged")
+        self.assertEqual(agent_loop.main_check_verdict([got, got]), ("unjudged", "unconfirmed"))
 
 
 class MainCheckStartRunsNow(Repo):
