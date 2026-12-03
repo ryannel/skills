@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.7.3": [
+        "A `next` that starts a builder names a host only where the project's Agents table doesn't route builds. "
+        "The script now reads the project's own settings to decide, because a planner's result could be written "
+        "with none loaded, and its `next` named a host that `run` refused without --why.",
+    ],
     "3.7.2": [
         "The main branch's tip is fetched straight into its remote-tracking ref. Before, the script copied git's "
         "FETCH_HEAD after the fetch, and a claim or hold fetched in between could make another commit the tip for a "

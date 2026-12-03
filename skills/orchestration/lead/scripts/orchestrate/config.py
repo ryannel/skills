@@ -66,7 +66,7 @@ LOOPS_DIR = Path(os.environ.get("ORCHESTRATE_LOOPS_DIR") or
 ITEM_CHECK_ENV = "ORCHESTRATE_ITEM_CHECK"
 
 
-VERSION = "3.7.2"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
+VERSION = "3.7.3"  # the orchestrate plugin's version, as in .claude-plugin/marketplace.json
 
 
 AGENTS_HOME = Path.home() / ".agents"

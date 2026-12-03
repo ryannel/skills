@@ -33,6 +33,24 @@ def known_run(worktree: str, module: str) -> dict:
         return {}
 
 
+def project_profile(worktree: str) -> dict:
+    """The settings of the project `worktree` belongs to, read from its own ORCHESTRATE.md. The profile this
+    process loaded last can be another project's, or none, as when a planner's result is written by a later
+    command: then an Agents table that routes builds was missed, and the `next` named a host that `run` refuses
+    without --why. The last loaded profile is left as it was, and any warning is the command's own to give."""
+    saved, err = dict(runtime.LAST_PROFILE), sys.stderr
+    try:
+        sys.stderr = open(os.devnull, "w")
+        return settings.profile(Path(worktree), missing_ok=True, flat_ok=True, old_ok=True)
+    except BaseException:
+        return saved.get("prof") or {}
+    finally:
+        sys.stderr.close()
+        sys.stderr = err
+        runtime.LAST_PROFILE.clear()
+        runtime.LAST_PROFILE.update(saved)
+
+
 def fit_command(command: str | None) -> str | None:
     """A `run` or design `review` command given the hosts of the module's latest build run on this machine, where it
     names none: the host and review host on `run`, the review host on a design review. The worktree is left as the
@@ -54,15 +72,13 @@ def fit_command(command: str | None) -> str | None:
     known = known_run(argv[w], argv[m])
     if not known:
         return command
+    prof = project_profile(argv[w])
     if argv[2] == "run":
-        if "--host" not in argv and known.get("host") and not settings.route_role(runtime.LAST_PROFILE.get("prof")
-                                                                                  or {}, "build"):
+        if "--host" not in argv and known.get("host") and not settings.route_role(prof, "build"):
             argv += ["--host", known["host"]]
-        if "--review-host" not in argv and known.get("review_host") and not settings.route_role(
-                runtime.LAST_PROFILE.get("prof") or {}, "review"):
+        if "--review-host" not in argv and known.get("review_host") and not settings.route_role(prof, "review"):
             argv += ["--review-host", known["review_host"]]
-    elif "--host" not in argv and known.get("review_host") and not settings.route_role(runtime.LAST_PROFILE.get("prof")
-                                                                                       or {}, "design"):
+    elif "--host" not in argv and known.get("review_host") and not settings.route_role(prof, "design"):
         argv += ["--host", known["review_host"]]
     return shlex.join(argv)
 
