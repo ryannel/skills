@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.7.2": [
+        "The main branch's tip is fetched straight into its remote-tracking ref. Before, the script copied git's "
+        "FETCH_HEAD after the fetch, and a claim or hold fetched in between could make another commit the tip for a "
+        "moment, so a main-branch check could run on a claim's empty commit and report the main branch failing. "
+        "A failure recorded on a commit that isn't on the main branch can be ignored.",
+    ],
     "3.7.1": [
         "A planner limited to one module that stops because it needs another module's files now goes on by itself to "
         "a planner for the whole project, with the same task and the end of its report. Before, the result described "

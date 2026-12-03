@@ -90,16 +90,23 @@ def base_ref(prof: dict) -> str:
     return f"{prof['remote']}/{prof['branch']}" if prof["merge"] == "push" else prof["branch"]
 
 
+def fetch_base(worktree: Path, prof: dict):
+    """Fetches the main branch straight into its remote-tracking ref, in one step. Copying FETCH_HEAD after a plain
+    fetch raced with every other fetch in the repository, since FETCH_HEAD is one file for all of them: a claim or
+    hold fetched in between set the main branch's tip to that claim's commit."""
+    return git(worktree, "fetch", "--quiet", "--no-write-fetch-head", prof["remote"],
+               f"+refs/heads/{prof['branch']}:refs/remotes/{prof['remote']}/{prof['branch']}")
+
+
 def tip(worktree: Path, prof: dict, fetch: bool = True) -> str:
     """The main branch tip's commit: the remote branch after a fresh fetch, or the local branch. Raises TipError
     rather than falling back to something staler, because readiness judged on a stale tip is wrong."""
     if prof["merge"] == "push" and fetch:
-        f = git(worktree, "fetch", "--quiet", prof["remote"], prof["branch"])
+        f = fetch_base(worktree, prof)
         if f.returncode != 0:
             if empty := no_base(worktree, prof):
                 raise empty
             raise helpers.TipError(f"git fetch {prof['remote']} {prof['branch']} failed: {f.stderr.strip()[-300:]}")
-        git(worktree, "update-ref", f"refs/remotes/{prof['remote']}/{prof['branch']}", "FETCH_HEAD")
     r = git(worktree, "rev-parse", "--verify", "--quiet", base_ref(prof) + "^{commit}")
     if r.returncode != 0:
         if empty := no_base(worktree, prof):

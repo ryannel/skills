@@ -55,10 +55,9 @@ def land_checked(tree: Path, prof: dict, check: bool, building: dict | None,
     with locks.held("merge" if check and prof["test_command"] else "records", tree):
         for _ in range(LAND_TRIES):
             if prof["merge"] == "push":
-                f = repository.git(tree, "fetch", "--quiet", prof["remote"], prof["branch"])
+                f = repository.fetch_base(tree, prof)
                 if f.returncode != 0:
                     return False, f"git fetch failed: {f.stderr.strip()[-300:]}"
-                repository.git(tree, "update-ref", f"refs/remotes/{prof['remote']}/{prof['branch']}", "FETCH_HEAD")
             base = repository.base_ref(prof)
             if building or landed_from is not None or (check and prof["test_command"]):
                 base = repository.git(tree, "rev-parse", base).stdout.strip() or base
