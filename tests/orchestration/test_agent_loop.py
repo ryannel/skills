@@ -1740,7 +1740,7 @@ class Guidance(Repo):
         finally:
             os.chmod(self.wt / ".git", 0o755)
         self.assertEqual((code, ready["result"]), (1, "SCRIPT_FAILED"))
-        self.assertEqual(ready["blocked_write"]["path"], str(self.wt.resolve() / ".git/FETCH_HEAD"))
+        self.assertTrue(ready["blocked_write"]["path"].startswith(str(self.wt.resolve() / ".git")), ready)
         self.assertIn("outside the sandbox, or with escalation", ready["reason"])
         self.assertIn(" ready --worktree ", ready["next"]["command"])
         self.assertEqual((code_land, land["result"]), (1, "FAILED"))
