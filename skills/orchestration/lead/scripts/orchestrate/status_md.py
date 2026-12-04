@@ -186,8 +186,12 @@ def status_page(worktree: Path, prof: dict, ref: str, proj: dict | None = None, 
         if status == "blocked" and reason == "too_many_failed_reviews":
             why = ((rec.get("work_packages") or {}).get(mid) or {}).get("too_many_failed_reviews", {}).get("why") or \
                 "it failed review too many times"
-            waiting.append(f"- {stem} {mid} {name}: Blocked: Too Many Failed Reviews, because {why}. You decide: "
-                           "accept it, change its scope or give it another try")
+            if step.get("decides") == "lead":
+                now_next.append(f"- {stem} {mid} {name}: Blocked after repeated reviews. The lead chooses a changed "
+                                f"approach within existing authority. {why}")
+            else:
+                waiting.append(f"- {stem} {mid} {name}: Blocked: Too Many Failed Reviews, because {why}. You decide: "
+                               "accept it, change its scope or give it another try")
         elif status == "blocked" and reason in ("needs_human_feedback", "needs_access", "needs_hardware"):
             listed = (step.get("blocked") or {}).get("items") or building.open_needs(m)
             who = {"needs_human_feedback": "You judge it from the evidence the lead shows you",

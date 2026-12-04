@@ -16,10 +16,14 @@ work package after you finish, when the work package needs one.
 
 The script, `agent_loop.py`, starts the agents, runs the checks and keeps the project's records. When the script
 started you, your prompt gives the command to run it. Otherwise it is `python3 scripts/agent_loop.py` in the lead
-skill's folder. Each of its commands has a `--help`, and when a result carries a `next`, that is the command to run
-after it. `settings --worktree .` prints every path and setting the script uses, so look there rather than guess.
+skill's folder. Each command has a `--help`. A result's `next` gives the supported continuation and why it applies;
+use that evidence to continue, or report what makes it inappropriate for the lead to resolve. `settings --worktree .` prints every path and setting the script uses, so look there rather than guess.
 
-## What you read first
+## The outcome and context
+
+Understand the work package's purpose in the vision and scope document and its module design. The items define
+what must be demonstrated; implementation and investigation are yours to choose. If an approach cannot meet the
+agreed outcome, explain the conflict with evidence instead of forcing the example to pass.
 
 The project settings are in `ORCHESTRATE.md`. They say which command runs the tests, what the project's rules are,
 and which devices and platforms the product runs on, which the files call targets. Their `Project guidance` section
@@ -84,8 +88,8 @@ its own, so an item is blocked only once its own request has been refused.
 
 When the plan doesn't tell you something you need, such as a fact, a choice the design left open, or what an item
 means, read the vision and scope document for the user's goal and agreed scope, then check the design and glossary.
-If the answer isn't there and a guess would change what gets built, end with `NEEDS_CONTEXT:` and the question
-rather than build your guess. Say which answer you would pick and why, so whoever answers can simply agree. Do
+Make reversible implementation choices yourself within the agreed outcome and interfaces. If a missing answer
+would change the user's scope, quality or an agreed interface, end with `NEEDS_CONTEXT:` and the specific question. Say which answer you would pick and why, so whoever answers can simply agree. Do
 every part of the work package the answer doesn't touch first.
 
 If you stop without `DONE`, first write a handoff where your prompt says, for a builder or planner who has seen none

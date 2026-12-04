@@ -33,7 +33,8 @@ work package that lays down the project, so they can be built, and chosen from, 
 Each module is judged on its own, so every part can pass and the whole can still miss what the user asked for. The
 acceptance items guard against that. Turn the vision and scope document's "First release" into items about what an end user
 can do with the whole product, proved on a real target, meaning a device or platform the product runs on. Write them
-now, though they run last, because they define done for the whole build. When the look matters, one of them
+now, because they define done for the whole build. Use representative integrated work early where feedback can
+change the design; the final acceptance confirms the finished result rather than discovering the first integration. When the look matters, one of them
 inspects the product as end users meet it, such as a scene in play, since modules that each match their reference
 can still add up to something that doesn't.
 

@@ -16,5 +16,5 @@ Keep the vision and scope document's decisions, because the user made them. If a
 going against one, leave that part as it is and end with `NEEDS_CONTEXT:`, naming the decision and the finding, so
 the lead can take it to the user.
 
-When your task says this is the last round, no reviewer reads your fixes before building starts, so check each one
-against its finding yourself before you end.
+A revision still needs independent approval. If the findings conflict with the agreed outcome, explain that conflict
+and the evidence in your report so the lead can arrange the appropriate review or reserved user decision.

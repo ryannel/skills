@@ -118,11 +118,11 @@ class RoutineSteps(Clean):
         words, _ = self.follows(result("PLANNED", run_cmd("ready", "--worktree", WT), merged=True,
                                        design_review_owed=["WATER"]), state)
         self.assertEqual(words, state["last_run"])
-        words, _ = self.follows(changes, state)  # the second round: the script approves this revision
+        words, _ = self.follows(changes, state)  # the second revision still needs independent approval
         self.assertEqual(words[0], "plan")
         words, why = self.follows(changes, state)
         self.assertIsNone(words)
-        self.assertIn("at the limit", why)
+        self.assertIn("lead chooses", why)
 
     def test_a_plan_goes_on_to_each_design_review_it_left_owed(self):
         state = steps("plan")

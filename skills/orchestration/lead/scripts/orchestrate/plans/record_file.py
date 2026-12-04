@@ -67,6 +67,14 @@ def diagnosis_cause(counts: dict) -> str:
             else "reviews keep finding something new")
 
 
+def lead_retry_allowed(m: dict, entry: dict) -> bool:
+    """A mechanical review-count stop, not a planner's reserved decision or a defective acceptance item."""
+    if planner_findings(m) or escalation_of(m) != "too_many_failed_reviews":
+        return False
+    return not any(d.get("who") == "human" and (d.get("at") or "") >= (entry.get("counted_from") or "")
+                   for d in entry.get("diagnoses") or [])
+
+
 def blocked_after_diagnosis(counts: dict) -> str:
     """Why the script blocked a work package that reached the same counts again after its diagnosis."""
     if planner_findings(counts):
@@ -177,13 +185,10 @@ def authorised(m: dict, rec: dict) -> bool:
 
 def design_ok(rec: dict, design: str) -> bool:
     d = rec.get("design") or {}
-    return d.get("verdict") == "ok" and d.get("hash") == design
+    return d.get("verdict") == "ok" and d.get("by") != "review_limit" and d.get("hash") == design
 
 
-# How many design reviews in a row may ask for changes. The planner's revision after the last of them is approved
-# without another review. In Thrum each later round mostly found holes in the planner's newest fix, at the price of
-# a planner session and hours with the module unbuilt, and a work package's own review still catches a proof too weak to
-# catch a fake.
+# After this many failed design reviews, automatic continuation returns the decision to the lead.
 DESIGN_REVIEW_ROUNDS = 2
 
 
@@ -219,7 +224,7 @@ def active_asks(records: dict, proj: dict) -> list[dict]:
 
 def round_limit_approval(rec: dict, design: str) -> dict | None:
     approval = rec.get("design") or {}
-    if approval.get("by") == "review_limit" and design_ok(rec, design):
+    if approval.get("by") == "review_limit" and approval.get("hash") == design:
         return {"by": "review_limit", "unreviewed_revision": approval.get("unreviewed_revision") or approval["hash"],
                 "why": "approved by the round limit. This revision did not receive another design review"}
     return None
@@ -316,6 +321,29 @@ def blocked_of(m: dict) -> dict:
     return {"reason": "needs_context", "what": b if isinstance(b, str) else ""}
 
 
+def dependency_state(m: dict, key: str, proj: dict) -> tuple[list[str], list[str]]:
+    """The current prerequisites, independent of an older execution block."""
+    waiting, problems = [], []
+    for mod, mid in done_when.needs_of(m, key):
+        other = proj.get(mod)
+        if other is None:
+            waiting.append(f"{mod}:{mid} (not planned)")
+            continue
+        if other["problems"]:
+            problems.append(f"depends on {mod}:{mid}, but {mod}'s done-when file is invalid")
+            continue
+        target = next((x for x in other["doc"]["work_packages"] if x.get("id") == mid), None)
+        if target is None and any(x["id"] == mid for x in other.get("later") or []):
+            waiting.append(f"{mod}:{mid} (not planned)")
+        elif target is None:
+            problems.append(f"depends on {mod}:{mid}, which isn't in {mod}'s done-when file or its plan")
+        elif target.get("status") == "blocked" and blocked_of(target)["reason"] == "too_many_failed_reviews":
+            problems.append(f"depends on {mod}:{mid}, which is Blocked: Too Many Failed Reviews")
+        elif not recorded_done(target, other["record"]):
+            waiting.append(f"{mod}:{mid}")
+    return waiting, problems
+
+
 def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "", *,
               include_design_package: bool = False) -> dict:
     """What the module's next work package is waiting for. The one predicate behind `ready`, `status` and `run`."""
@@ -340,9 +368,15 @@ def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "", *,
         if m.get("status") == "parked":
             parked = parked or {**out, "status": "parked", "reason": m["park_reason"]}
             continue
-        if m.get("status") == "blocked":
-            b = blocked_of(m)
-            return {**out, "status": "blocked", "reason": b["reason"], "blocked": b}
+        blocked = blocked_of(m) if m.get("status") == "blocked" else None
+        if blocked:
+            waiting, problems = dependency_state(m, key, proj)
+            if waiting and not problems and blocked["reason"] not in ("too_many_failed_reviews", "needs_human_feedback"):
+                return {**out, "status": "waiting", "reason": "on_dependency", "depends_on": waiting,
+                        "blocked": blocked}
+            return {**out, "status": "blocked", "reason": blocked["reason"], "blocked": blocked,
+                    **({"decides": "lead"} if blocked["reason"] == "too_many_failed_reviews" and
+                       lead_retry_allowed(m, (rec.get("work_packages") or {}).get(m["id"]) or {}) else {})}
         holding = [h for h in e.get("build_holds", []) if h.get("work_package") in (None, m["id"])]
         held_step = {**out, "status": "waiting", "reason": "held_on_purpose", "holds": holding} if holding else None
         if not design_ok(rec, e["design"]) or m["id"] in ((rec.get("design") or {}).get("items_owed") or []):
@@ -361,24 +395,7 @@ def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "", *,
             return {**out, "status": "ready_for_review", "commit": ready.get("commit")}
         if held_step:
             return held_step
-        waiting, problems = [], []
-        for mod, mid in done_when.needs_of(m, key):
-            other = proj.get(mod)
-            if other is None:
-                waiting.append(f"{mod}:{mid} (not planned)")
-                continue
-            if other["problems"]:
-                problems.append(f"depends on {mod}:{mid}, but {mod}'s done-when file is invalid")
-                continue
-            target = next((x for x in other["doc"]["work_packages"] if x.get("id") == mid), None)
-            if target is None and any(x["id"] == mid for x in other.get("later") or []):
-                waiting.append(f"{mod}:{mid} (not planned)")
-            elif target is None:
-                problems.append(f"depends on {mod}:{mid}, which isn't in {mod}'s done-when file or its plan")
-            elif target.get("status") == "blocked" and blocked_of(target)["reason"] == "too_many_failed_reviews":
-                problems.append(f"depends on {mod}:{mid}, which is Blocked: Too Many Failed Reviews")
-            elif not recorded_done(target, other["record"]):
-                waiting.append(f"{mod}:{mid}")
+        waiting, problems = dependency_state(m, key, proj)
         if problems:
             return {**out, "status": "invalid", "problems": [f"{m['id']}: {p}" for p in problems]}
         if waiting:

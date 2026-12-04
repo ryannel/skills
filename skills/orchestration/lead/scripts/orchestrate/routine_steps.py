@@ -154,11 +154,10 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
         return None, f"{ended}. The decision is the user's" if decision == "human" else ended
 
     def design_changes(module: str) -> tuple[list[str] | None, str]:
-        # the script approves the planner's answer to the last round the limit allows, so a revision per round
-        # ends either in another review or in building
+        # Bound unattended repetition without turning the bound into approval.
         if steps["changes"].get(module.upper(), 0) >= record_file.DESIGN_REVIEW_ROUNDS:
-            return None, (f"{module}'s design review asked for changes again after the script approved a revision "
-                          "at the limit; the findings need a look")
+            return None, (f"{module}'s design still needs approval; the lead chooses the next approach "
+                          "from the findings and planner's response")
         if verb != "plan":
             return None, ended
         steps["changes"][module.upper()] = steps["changes"].get(module.upper(), 0) + 1

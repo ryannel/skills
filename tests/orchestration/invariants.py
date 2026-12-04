@@ -246,18 +246,21 @@ def check_command(agent_loop, text: str, nxt: dict | None, decides, given, step:
     # 4. a placeholder is for the lead to fill with the user's answer. It is a whole word, '<their answer, in their
     # words>'; a `<stash>` inside a task's prose is text. `human` fields count as the user's decision (check_next).
     holes = [w for w in words if agent_loop.PLACEHOLDER.fullmatch(w)]
-    if holes and decides != "human" and not documented_placeholder(words, holes):
+    if holes and decides != "human" and not documented_placeholder(words, holes, decides):
         problems.append(f"has a placeholder {holes[0]!r} but no `decides: human`: {text}")
     return problems
 
 
-def documented_placeholder(words: list[str], holes: list[str]) -> bool:
+def documented_placeholder(words: list[str], holes: list[str], decides=None) -> bool:
     """A placeholder in a position the script's help (`agent_loop.py --help`, under Results) documents as the lead's
     to fill without the user: `run --message '<the missing fact>'`, the answer to a builder's Needs Context question,
     which the lead gives from what it knows, or takes to a planner or the user, and `builders --why '<...>'`, the
-    lead's own reason for raising its working number."""
+    lead's own reason for raising its working number, or `unblock --retry-reason` for a changed approach
+    within its existing authority."""
     return all((h == "<the missing fact>" and n > 0 and words[n - 1] == "--message" and "run" in words[:n]) or
-               (n > 0 and words[n - 1] == "--why" and "builders" in words[:n])
+               (n > 0 and words[n - 1] == "--why" and "builders" in words[:n]) or
+               (decides == "lead" and h == "<changed approach within existing authority>" and n > 0 and
+                words[n - 1] == "--retry-reason" and "unblock" in words[:n])
                for h in holes for n in [words.index(h)])
 
 

@@ -232,6 +232,7 @@ def build_prompt(host: str, headless: bool, prof: dict, stem: str, mid: str, wor
         goal=GOAL_LINE if host == "codex" else "", work_package=mid, module=stem, done=layout.done_rel(prof, stem),
         loop=config.LOOP, skill=launching.skill_note("builder", host), glossary=layout.project_file(prof, "glossary"),
         module_dir=str(Path(layout.done_rel(prof, stem)).parent),
+        purpose=(work_package or {}).get("name") or mid, vision=layout.project_file(prof, "vision"),
         lead=f"\nFrom the lead:\n{lead}\n" if lead else "",
         feedback=("\n" + feedback_note(feedback, mid, layout.record_rel(prof, stem)) + "\n") if feedback else "",
         handoff=layout.handoff_rel(prof, stem, mid), earlier=earlier, captures=f"{prof['evidence']}/{stem}/{mid}",

@@ -52,7 +52,8 @@ def cmd_flow(a: argparse.Namespace) -> None:
     worktree = Path(a.worktree).resolve()
     if a.since is not None and not (0 < a.since < float("inf")):
         emit.emit("INVALID", problems=["--since must be a positive number of hours"])
-    flow, _ = watch.flow_reading(worktree, settings.profile(worktree), a.since)
+    flow, _ = watch.flow_reading(worktree, settings.profile(worktree), a.since,
+                                check_details=getattr(a, "check_details", False))
     print(json.dumps(flow))
 
 

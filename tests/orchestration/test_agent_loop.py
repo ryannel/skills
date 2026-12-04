@@ -560,7 +560,7 @@ class Profiles(Clean):
             self.assertEqual(agent_loop.default_kind(tree, prof), "module")
 
     def test_holistic_5_no_prompt_template_names_a_model_or_effort(self):
-        values = dict(goal=agent_loop.GOAL_LINE, work_package="WP1", module="W", done="d", loop="l", skill="s", commit="c", glossary="g",
+        values = dict(goal=agent_loop.GOAL_LINE, purpose="Build the agreed outcome", work_package="WP1", module="W", done="d", loop="l", skill="s", commit="c", glossary="g",
                       review="r", task="t", evidence="e", captures="r-captures", answers="", changed="", criteria="", module_dir="m", graded="gr",
                       lead="", feedback="", needs="", rules="", resources="", session="", handoff="h", earlier="", checks="", kind="", kind_name="", scope="",
                       vision="b", architecture="a", plans="p", active="")
@@ -1218,8 +1218,10 @@ class Reviewing(Repo):
         stuck = self.review(commit=commit)
         self.assertEqual((stuck["failed_reviews_with_repeat"], stuck["repeated"]), (REPEATS, ["the water is flat (WP1.1)"]))
         self.assertEqual((stuck["escalation"], stuck["next"]["escalation"], stuck["next"]["decides"]),
-                         ("too_many_failed_reviews", "too_many_failed_reviews", "human"))
-        self.assertIn(" human reopen --module WATER --work-package WP1 ", stuck["next"]["command"])
+                         ("too_many_failed_reviews", "too_many_failed_reviews", "lead"))
+        self.assertIn(" unblock --module WATER --work-package WP1 ", stuck["next"]["command"])
+        self.assertIn("--retry-reason", stuck["next"]["command"])
+        self.assertIn(" human reopen ", stuck["next"]["human"])
         w1 = self.read_done()["work_packages"][0]
         self.assertEqual((w1["status"], w1["blocked"]["reason"]), ("blocked", "too_many_failed_reviews"))
 
@@ -1978,13 +1980,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -3645,7 +3647,7 @@ class FirstRuns(Repo):
         self.assertEqual(claim["result"], "READY_FOR_REVIEW", claim)
         prompt = self.calls()[-1]["argv"][-1]
         order = [prompt.find(part) for part in (
-            "Build work package WP1 of module WATER,", "\nFinish the work package by merging", "User Feedback on WP1", "\nAbout this session:\n",
+            "Build work package WP1 of module WATER,", "\nFinish the work package, WP1, so it delivers its agreed outcome", "User Feedback on WP1", "\nAbout this session:\n",
             "\nFrom the lead:\nShow the ink direction first.", "\nWhen the work is merged and proved, end with DONE")]
         self.assertTrue(all(i >= 0 for i in order) and order == sorted(order), (order, prompt))
         self.assertIn('on WP1.2, WP1.3: asked "Which direction do you want, A or B?"; '
@@ -4293,11 +4295,12 @@ class FirstRuns(Repo):
     @shares("six-rounds-1")
     def test_the_same_counts_after_a_diagnosis_block_it_with_each_reviews_failures(self):
         stuck = self.six_rounds(diagnoses=1)
-        self.assertEqual((stuck["escalation"], stuck["next"]["decides"]), ("too_many_failed_reviews", "human"), stuck)
+        self.assertEqual((stuck["escalation"], stuck["next"]["decides"]), ("too_many_failed_reviews", "lead"), stuck)
         self.assertEqual(self.read_done()["work_packages"][0]["blocked"]["reason"], "too_many_failed_reviews")
         self.assertTrue(any("the water is flat (WP1.1)" in h for h in stuck["next"]["history"]), stuck["next"])
-        for verb in ("Accept it", "change its scope", "reopen it"):
-            self.assertIn(verb, stuck["next"]["ask"])
+        self.assertNotIn("ask", stuck["next"])
+        self.assertIn("--retry-reason", stuck["next"]["command"])
+        self.assertIn(" human reopen ", stuck["next"]["human"])
         # the user reopens it: the counts start again, and the earlier rounds no longer count as repeats
         self.assertEqual(self.human("reopen", "WP1", "one more go")["result"], "DONE")
         self.git("pull", "-q", "--rebase", "origin", "main")
@@ -6333,7 +6336,7 @@ class DesignReReview(Repo):
         self.assertTrue(any("the work packages' plan (docs/plans/WATER/PLAN.md)" in call["argv"][-1]
                             for call in self.calls()), self.calls()[-1]["argv"][-1])
 
-    def test_the_planners_answer_to_the_second_design_changes_is_approved_without_another_review(self):
+    def test_design_limit_returns_judgment_to_lead_and_revision_still_needs_review(self):
         self.write_done([work_package("WP1", "not_started", ["open"], inspect="frames")], design_ok=False)
         self.commit_all()
         os.environ.update(FAKE_REVIEW="design_changes")
@@ -6343,21 +6346,18 @@ class DesignReReview(Repo):
         self.commit_all()
         second = self.review("design", commit=None)
         self.assertEqual(second["result"], "REVIEWED", second)
-        self.assertIn("without another review", second["next"]["command"])
-        self.assertIn("approves its revision", second["next"]["why"])
+        self.assertEqual(second["next"]["decides"], "lead")
+        self.assertNotIn("ask", second["next"])
         os.environ.update(FAKE_PLAN="replan")
         planned = self.plan(task="resolve the findings")
-        self.assertEqual(planned["design_approved_at_limit"], ["WATER"], planned)
-        self.assertNotIn("WATER", planned["design_review_owed"])
-        design = self.read_record()["design"]
-        self.assertEqual((design["verdict"], design["by"], len(design["after"])), ("ok", "review_limit", 2))
-        self.assertNotIn({"module": "WATER"}, self.ready()["design_not_approved"])
-        revision = design["unreviewed_revision"]
-        self.git("merge-base", "--is-ancestor", revision, planned["commit"])
-        revised_design = agent_loop.show(self.wt, revision, "docs/plans/WATER/DESIGN.md")
-        self.assertEqual(agent_loop.text_hash(revised_design), design["hash"])
-        approval = next(row["design_approval"] for row in self.ready()["can_start"] if row["module"] == "WATER")
-        self.assertEqual(approval["unreviewed_revision"], design["unreviewed_revision"])
+        self.assertNotIn("design_approved_at_limit", planned)
+        self.assertIn("WATER", planned["design_review_owed"])
+        self.assertNotEqual(self.read_record()["design"]["verdict"], "ok")
+        self.assertTrue(self.ready()["design_not_approved"])
+        os.environ["FAKE_REVIEW"] = "design"
+        approved = self.review("design", commit=None)
+        self.assertEqual(approved["verdict"], "DESIGN OK")
+        self.assertTrue(self.ready()["can_start"])
 
     def test_only_design_changes_since_the_last_approval_count_towards_the_limit(self):
         rec = {"design_history": [{"verdict": "changes", "at": "1"}, {"verdict": "ok", "at": "2"},

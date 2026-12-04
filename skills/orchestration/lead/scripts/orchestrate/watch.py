@@ -44,13 +44,15 @@ from orchestrate import delivery_flow
 from orchestrate import machine
 
 
-def flow_reading(worktree: Path, prof: dict, hours: float | None = None) -> tuple[dict, dict]:
+def flow_reading(worktree: Path, prof: dict, hours: float | None = None, *,
+                 check_details: bool = False) -> tuple[dict, dict]:
     state = helpers.read_json_file(repository.loop_dir(worktree) / WATCH_FILE) or {}
     look = watch_look(worktree, prof, dict(state.get("since") or {}), fetch=False)
     start = look["stamp"] - (delivery_flow.FLOW_HOURS if hours is None else hours) * 3600
     if hours is None:
         start = float(state.get("summary_since") or start)
-    return watch_summary(worktree, prof, look, start, delivery_flow.FLOW_HOURS if hours is None else hours), look
+    return watch_summary(worktree, prof, look, start, delivery_flow.FLOW_HOURS if hours is None else hours,
+                         check_details=check_details), look
 
 
 WATCH_FILE = "watch.json"  # under <git common dir>/orchestrate: when a watch last woke the lead, and the signs it named
@@ -530,7 +532,7 @@ def watch_new_signs(told: dict, signs: dict, stamp: float) -> tuple[dict, dict]:
 
 
 def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float,
-                  hours: float = delivery_flow.FLOW_HOURS) -> dict:
+                  hours: float = delivery_flow.FLOW_HOURS, *, check_details: bool = False) -> dict:
     """The overview carried by a wake and printed by `flow`."""
     since, stamp = helpers.iso(since_s) or "", look["stamp"]
     moved = {"done": [], "ready_for_review": [], "reviews_passed": [], "reviews_failed": []}
@@ -618,8 +620,8 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float,
     main_branch = []
     for broken in look["broken"]:
         at = broken.get("since")
-        main_branch.append(broken["text"] + (f", failing for "
-                                             f"{helpers.ago(helpers.hours_since(at) * 3600)}" if at else ""))
+        main_branch.append(broken["text"] + (f", recorded "
+                                             f"{helpers.ago(helpers.hours_since(at) * 3600)} ago" if at else ""))
         then = broken.get("next") or {}
         if then.get("command"):
             actions[broken["check"]] = {k: then[k] for k in ("command", "decides", "ask") if k in then}
@@ -660,8 +662,9 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float,
            **({"quiet_window": look["quiet"]} if look.get("quiet") else {}),
            "disk": look.get("disk_reading") or machine.disk_reading(look["disk"], stamp, {}),
            "main_branch": main_branch or "no main-branch check is failing",
-           "machine": machine.machine_summary(worktree, prof, look),
-           "details": {"ready": "what can start, and why the rest can't", "runs": "each live session: host, model, "
+           "machine": machine.machine_summary(worktree, prof, look, hours=hours, check_details=check_details),
+           "details": {"check_history": commandline.loop_cmd("flow", "--worktree", worktree, "--check-details"),
+                       "ready": "what can start, and why the rest can't", "runs": "each live session: host, model, "
                        "turns, last activity, tokens", "report": "per module, where each work package stands",
                        "builders": "the most, the working number and the limit", "locks": "who holds and waits for "
                        "each lock", "jobs": "builders' background jobs", "main-check": "each main-branch check's "

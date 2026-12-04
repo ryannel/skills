@@ -2,7 +2,8 @@ Call your create_goal tool with the paragraph that starts "Finish the work packa
 
 Build work package WP2 of module APPLE-TILE, using the builder skill ($builder in Codex; the file is /skills/orchestration/builder/SKILL.md).
 
-Finish the work package by merging the work with WP2's status left as in_progress. Every item of WP2 in docs/plans/APPLE-TILE/DONE.json must have builder_result pass with evidence from the item's target. When you end with DONE, the script runs the checks on the merged work and sets the status itself: Done, or Ready for Review when the work package needs a reviewer.
+Finish the work package, WP2, so it delivers its agreed outcome in docs/plans/VISION.md and the module design. Choose the
+implementation and investigation that achieve that outcome, and merge the work with WP2's status left as in_progress. Every item of WP2 in docs/plans/APPLE-TILE/DONE.json must have builder_result pass with evidence from the item's target. When you end with DONE, the script runs the checks on the merged work and sets the status itself: Done, or Ready for Review when the work package needs a reviewer.
 
 User Feedback on WP2, recorded by the script in docs/plans/APPLE-TILE/RECORD.json under work_packages.WP2.human_feedback, oldest first. These are the user's own words. Use their words as given, and cite that record rather than restating them as your own, because the reviewer checks your work against it.
 - 2026-11-10T08:37:00Z, on WP2.2: asked "Is the resize smooth enough to ship?"; the user said "Looks good to me, but the corners flicker once."

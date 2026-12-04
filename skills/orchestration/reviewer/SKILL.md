@@ -62,7 +62,9 @@ run it outside the sandbox and say what it is for before you decide you can't re
 
 Write the review as the `prompting-agents` skill describes, for an agent who saw none of your session: worst finding
 first, each marked Must Fix or Suggestion and verified or suspected, with what you tried and what you left untried,
-because the reader can't tell one from the other.
+because the reader can't tell one from the other. Explain the observed failure and the agreed requirement it
+violates. Describe the cause when the evidence establishes it; a valid finding does not require guessing a cause.
+Report all findings from this review, including Suggestions, so the next agent can address the work coherently.
 
 Link screenshots and recordings from the review rather than embedding them, because whoever reads the review loads
 everything embedded in it. Link files in the working folder or on the main branch, so the link opens from any

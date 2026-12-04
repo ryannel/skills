@@ -556,7 +556,8 @@ Stored as: `human hold`, `human unhold`, `held_on_purpose`
 Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
 
 **Design approval by the round limit**
-The script's approval of the planner's revision after the last design review the limit allows.
+A historical approval written by older scripts at a review limit, without independent review. It is retained as
+provenance and does not authorize pending work; a current approval requires a reviewer or explicit user acceptance.
 Stored as: `review_limit`, `unreviewed_revision`
 Proposed: by Claude, 2026-12-01. Not yet agreed by the user.
 
@@ -760,10 +761,8 @@ Proposed: `ERROR` and `RUNNING`, by Claude, 2026-11-15; `CHECK_IN`, `WARNING_SIG
 
 ## Open questions
 
-- "Design Approved": a design is approved by a DESIGN OK review of it as it now stands, or, after two design
-  reviews in a row asked for changes, by the script approving the planner's revision without another review
-  (`by: review_limit`). The Delivery Lead read Design Approved as DESIGN OK only. Should the two causes have one
-  status or two? The user is still working on the two-round limit.
+Design approval requires an independent review or explicit user acceptance. Historical `review_limit` records
+remain visible but do not authorize pending work.
 
 ## Retired
 

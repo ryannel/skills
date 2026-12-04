@@ -199,9 +199,13 @@ def report_text(worktree: Path, since=None) -> tuple[float, str]:
                 if b["reason"] == "too_many_failed_reviews":
                     why = (r.get("too_many_failed_reviews") or {}).get("why") or b.get("what") or \
                         "it failed review too many times"
-                    needs_you.append(f"- {stem} {m['id']}: Blocked: Too Many Failed Reviews, because {why}. You "
-                                     "decide: accept it as it is (`human accept`), change its scope (`human scope`) "
-                                     "or give it another try (`human reopen`)")
+                    if record_file.lead_retry_allowed(m, r):
+                        slowed.append(f"- {stem} {m['id']}: Blocked after repeated reviews. The lead chooses a "
+                                      f"changed approach within existing authority. {why}")
+                    else:
+                        needs_you.append(f"- {stem} {m['id']}: Blocked: Too Many Failed Reviews, because {why}. You "
+                                         "decide: accept it as it is (`human accept`), change its scope (`human scope`) "
+                                         "or give it another try (`human reopen`)")
                 elif b["reason"] not in ("needs_human_feedback", "needs_access", "needs_hardware"):
                     slowed.append(f"- {stem} {m['id']}: Blocked: {b['reason'].replace('_', ' ').replace('human', 'user').capitalize()}" +
                                   (f": {b['what']}" if b.get("what") else ""))

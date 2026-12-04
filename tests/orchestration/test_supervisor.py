@@ -569,10 +569,14 @@ class MachineOverview(Repo):
             {"app": "rustc", "cpu_pct": 200, "orchestrate_cpu_pct": 150},
             {"app": "Codex", "cpu_pct": 30, "orchestrate_cpu_pct": 0},
         ])
-        self.assertEqual(machine["checks"]["commands"]["make test"],
+        check = machine["checks"]["commands"]["make test"]
+        self.assertEqual(check.pop("at"), agent_loop.iso(check.pop("started_s")))
+        self.assertEqual(check,
                          {"seconds": 20, "usual_seconds": 10, "exit": 0, "timed_out": False,
                           "slow": True, "stdout": "/logs/test.stdout"})
-        self.assertEqual(machine["checks"]["main_branch"]["images"],
+        check = machine["checks"]["main_branch"]["images"]
+        self.assertEqual(check.pop("at"), agent_loop.iso(check.pop("started_s")))
+        self.assertEqual(check,
                          {"command": "check-images", "seconds": 12, "usual_seconds": 6, "exit": 124,
                           "timed_out": True, "slow": True, "stderr": "/logs/images.stderr"})
 
@@ -583,6 +587,7 @@ class MachineOverview(Repo):
                 mock.patch.object(agent_loop.os, "getloadavg", side_effect=OSError), \
                 mock.patch.object(agent_loop.os, "cpu_count", return_value=None):
             machine = agent_loop.machine_summary(self.wt, {}, {"loops": []})
+        self.assertEqual(machine["checks"].pop("command_summary")["known"], 0)
         self.assertEqual(machine, {"checks": {"commands": {}, "main_branch": {}}})
 
 

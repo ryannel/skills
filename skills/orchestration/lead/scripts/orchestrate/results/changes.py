@@ -6,6 +6,20 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.8.0": [
+        "The lead, planner, builder and reviewer guidance now centers on the agreed outcome, relevant context and "
+        "agent judgment. Read the updated role skill on adoption. Product leads deliver their product; improving "
+        "orchestrate is separate maintenance work, not a duty of every project.",
+        "A design review count no longer approves a planner's revision. Repeated failures return the decision to "
+        "the lead. Historical round-limit approvals stay visible, but pending work needs independent approval "
+        "or an explicit user acceptance; completed work is not reopened.",
+        "After a work-package review-count stop, `next` offers lead recovery where eligible. `unblock --retry-reason` "
+        "records a changed approach within existing scope and spending authority and preserves prior reviews. "
+        "It cannot settle planner findings, approve defects, override user holds or invent user authorization.",
+        "`flow` shows dated recent check results in a bounded overview. Use --check-details for historical detail. "
+        "An unfinished prerequisite is shown before an old access block, which remains recorded. Main-check "
+        "observations say when they were recorded rather than claiming an interrupted run is still failing.",
+    ],
     "3.7.4": [
         "A design re-review counts a change to the work packages' plan, PLAN.md, as well as the items and the "
         "design. Before, a design finding fixed only in PLAN.md, such as a handoff between work packages, left the "

@@ -3,9 +3,15 @@
 A builder merged the work package and said it was finished, and the script's checks passed on it, so it is Ready for
 Review: nobody has judged it yet.
 
-Form your own view of each item from the item, the design, the changed code and the running product before you read
-the builder's `evidence` and its entries in `LOG.md`, because the builder's evidence shows what the builder wanted you
-to see.
+Form an independent judgment against the agreed outcome using the items, design, change and running product.
+The builder's evidence and earlier reviews are context, not a verdict to inherit. Choose the investigation that
+could establish whether the outcome is met, including interactions the change affects.
+
+Contents:
+- [What counts as a Must Fix](#what-counts-as-a-must-fix)
+- [Judging the items](#judging-the-items)
+- [Writing the review](#writing-the-review)
+- [A work package reviewed before](#a-work-package-reviewed-before)
 
 ## What counts as a Must Fix
 
@@ -57,8 +63,9 @@ screen, an operating-system permission or a device that isn't connected, judge n
 lead runs the review again while the user is there. A sandbox refusal isn't one of these, because you can ask to run
 the command outside the sandbox.
 
-Read every changed line of the work package, not only the files the items mention, and on a module's last work package the
-whole module, for signs of work that only looks finished. An item too weak to catch a fake is a Suggestion for its
+Consider the whole change, including tests and the interfaces it affects, rather than only files named by items.
+At a module's completion, assess whether its parts deliver the module's agreed behavior. Choose the inspection and
+execution needed to establish that; checking every possible combination is not the definition of completeness. An item too weak to catch a fake is a Suggestion for its
 planner, unless this work is that fake, because the work, not the item, is what you are judging.
 
 ## Writing the review
@@ -87,9 +94,10 @@ script keeps only the end of a long reply.
 
 ## A work package reviewed before
 
-When earlier reviews failed, your prompt says where they are. Judge the items as written before you read them, because a reviewer who reads an earlier review first ends up checking that its
-places are fixed, which is narrower than judging the items. Then read them, and say whether each Must Fix in the
-latest is still there.
+When earlier reviews failed, your prompt says where they are. Use them to understand the unresolved behavior and
+judge the current result against the agreed items and relevant regressions. Say whether each earlier Must Fix is
+resolved, with evidence for that judgment. A passing reproduction alone may not establish that the faulty behavior
+is repaired; choose the additional observations that could change your conclusion.
 
 Repeated failures send a work package to a planner sooner, so the names have to be truthful:
 

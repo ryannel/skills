@@ -38,9 +38,10 @@ result) and `stopped_because`. After `run`: the review of a work package that re
 again after a failed review that the counts send back to it, the module's next work package after a pass, and a
 planner revision each time the design review asks for changes, then the run again. After `plan`: the design review
 of each module the plan left owed one, and a planner revision each time a design review asks for changes. After
-{record_file.DESIGN_REVIEW_ROUNDS} design reviews in a row ask for changes, the script approves the planner's revision without
-another review, and PLANNED names the module under `design_approved_at_limit`. They stop at anything else: a `next`
-the user decides or with an `ask`, Blocked, a diagnosis or another escalation, HOST_FAILED, KEPT, PAUSED or a stop
+{record_file.DESIGN_REVIEW_ROUNDS} design reviews in a row ask for changes, continuation returns to the lead with the
+findings and `decides: lead`. The lead can choose a supported revision or review without asking the user unless a
+reserved decision is needed. A count never approves a design. They stop at anything else: a `next`
+the lead or user decides or with an `ask`, Blocked, a diagnosis or another escalation, HOST_FAILED, KEPT, PAUSED or a stop
 signal, a finished module, a next work package that can't start, a failing main-branch check, a newer copy of the
 script, or any `next` that isn't a plain command for the step. When the steps went on to another module, the result
 file of the module the command started on keeps that module's last step, with `continued_in` naming the file that
@@ -88,7 +89,8 @@ run   --module CORE --worktree PATH [--host H --why TEXT] [--model M] [--effort 
       when the next work package starts after a Parked one with unmerged work, including untracked files. The
       builder gets the locations for its work package, and `worktree.saved` lists the saved checkouts and heads.
       An explicit --message can answer a block and requeue the work package. The user's feedback and a block for
-      too many failed reviews still go through `human`.
+      too many failed reviews cannot be cleared with a message. `next` identifies whether a lead recovery via
+      `unblock --retry-reason` is available or a user decision through `human` is needed.
       INVALID       the done-when file is malformed, or something outside the builder's fields changed
       NEEDS_REVIEW  the module's next work package is Ready for Review and waiting for its review
       WAITING       Parked work is skipped. When the current plan, an owed design review or a rename changes what
@@ -273,7 +275,7 @@ ready [--worktree PATH]       READY: what each module's next work package is wai
       unblocks it: needs_human_feedback (the user's reply, through `human feedback`), needs_access (a visible run
       with the user at the machine), needs_hardware (a run with the device connected), needs_context (the lead
       supplies the fact, `run --message`), needs_dependency (a planner adds the missing piece) or
-      too_many_failed_reviews (the user decides); finished (every work package Done); and invalid (a done-when file
+      too_many_failed_reviews (a lead recovery when eligible, otherwise a user decision); finished (every work package Done); and invalid (a done-when file
       the script can't read, or one changed by an agent that may not change it).
       Work held on purpose is under waiting, with the reason. `design_approval` names a current approval made
       by the round limit and gives the unreviewed planning revision (the design hash for older records).
@@ -423,8 +425,9 @@ next  --module CORE --worktree PATH --work-package WP2   ESCALATION: what to do 
         diagnosis              a finding marked for the planner (an item its proof can't prove, items that
                                contradict each other), {terms.REPEATS_TO_DIAGNOSE} reviews with a repeat, or {terms.FAILED_REVIEWS_TO_DIAGNOSE} failed reviews.
                                A work package gets one diagnosis; the same counts after it block it with
-                               too_many_failed_reviews, for the user to decide (`human accept`, `human scope` or
-                               `human reopen`). A planner finding after a diagnosis of something else gets a
+                               too_many_failed_reviews. An eligible count stop returns `decides: lead`: the lead
+                               may choose `unblock --retry-reason` within existing authority. Reserved decisions
+                               and unresolved planner findings still need their owner (`human` or a plan change). A planner finding after a diagnosis of something else gets a
                                diagnosis of its own.
         new_builder_session    {terms.NEW_SESSION_AFTER_FAILED_REVIEWS} failed reviews, or {terms.REPEATS_TO_DIAGNOSE - 1} with a repeat: a builder in a new session.
         same_builder           otherwise: the same builder, told to read the review.
@@ -438,7 +441,12 @@ next  --module CORE --worktree PATH --work-package WP2   ESCALATION: what to do 
 unblock --module CORE [--work-package WP2] --worktree PATH   Puts a blocked work package back in the queue, in_progress,
       and prints UNBLOCKED with the `run` to start next. With no --work-package it takes the module's one blocked
       work package.
-      Refused for Needs User Feedback (`human feedback` unblocks it) and Too Many Failed Reviews (`human reopen`).
+      Needs User Feedback requires `human feedback`. A review-count stop requires a lead's --retry-reason TEXT:
+      explain the changed approach within the existing scope, quality and spending authority. It restarts the counts,
+      preserves reviews and definitions, and records the lead decision separately from user decisions. It does not
+      approve work or clear user holds. Planner findings, an unapproved design or a planner's reserved user decision
+      cannot be cleared this way; `human reopen` still records an actual user decision. Read the Human decides line
+      before using this option. An ordinary unblock without this option never resets review counts.
 """,
     "pause": """\
 pause [--module CORE] --worktree PATH   Stops the runs in this repository, and their agents, cleanly.
@@ -783,7 +791,7 @@ dashboard --worktree PATH [--out FILE] [--open] [--json] [--no-sweep] [--budget 
       Prints {written, bytes}; --json prints the records the page draws instead.
 """,
     "flow": """\
-flow --worktree PATH [--since HOURS]
+flow --worktree PATH [--since HOURS] [--check-details]
       The overview of delivery, as JSON, which a wake points to. Movement and results cover the window since the
       wake before the latest one, and any work since, or the last 24 hours when there has been no wake. The flow figures use the last 24 hours. --since sets both
       windows in hours. See what moved, what is waiting and how to act, delivery and review rates, and time
@@ -794,7 +802,11 @@ flow --worktree PATH [--since HOURS]
       desktop server appears under Codex. Readings the system can't supply are left out.
       Check times compare the latest completed attempt with the median of up to ten earlier passing attempts.
       A check is marked slow from 1.5 times its usual time and at least one second longer. Exit 124 marks a
-      timeout. Slow and failed attempts link to the stdout and stderr paths when the run recorded them.
+      timeout. Attempts include their recorded timestamp. The default shows up to ten commands attempted in the
+      flow window, prioritizing failures and slow attempts, with counts of omitted recent and historical commands.
+      --check-details includes the latest attempt for every recorded command, including old and undated entries.
+      This historical view is not a list of current failures. Configured main-branch checks remain visible.
+      Slow and failed attempts link to stdout and stderr paths when recorded.
       It has: what moved; the results of the commands that ended, each with its `next`, one line per result; every
       warning sign now showing, in full; what isn't moving, each with how long; work packages going back and forth
       through review; `actions`, the command for each thing waiting; the runs; builders (running, the user's most,
@@ -909,7 +921,8 @@ Results and exit status:
   appears only in a command with `decides: human`, in a `next`'s `human` (the `human` command that records the
   user's decision, if they make one), as `run --message '<the missing fact>'` for a builder's question, which
   the lead answers or takes to a planner or the user, and as `builders --why '<why the machine has room for one
-  more>'`, the lead's own reason for raising its working number.
+  more>'`, the lead's own reason for raising its working number. `unblock --retry-reason '<changed approach
+  within existing authority>'` is the lead's reason for an eligible review-count recovery, under `decides: lead`.
   The exit status says what kind of line it is: 0 for the command's own result, 2 for ERROR when the command line
   was refused (with `usage`, and the closest command or flag when one was misspelt), 1 for ERROR when a check
   stopped the command, or SCRIPT_FAILED when the script failed (with `traceback`). `adopt`, `migrate` and `human`

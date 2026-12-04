@@ -42,5 +42,6 @@ to act:
 - `human`, when only the user can decide. The script blocks the work package as Too Many Failed Reviews, with your
   reasons, for the lead to take to the user.
 
-A work package normally gets one diagnosis, and if it keeps failing review after that, the script blocks it for the user,
-so this is the last chance to change its plan before the user has to decide.
+A work package normally gets one automatic diagnosis. Further failures stop automatic repetition so the lead can
+choose a supported changed approach within existing authority. A missing user decision remains with the user;
+a count alone does not establish that one is needed.

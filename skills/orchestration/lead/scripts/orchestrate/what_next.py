@@ -410,6 +410,27 @@ def reopen_next(module: str, mid: str, wt: str, worktree: Path | None, prof: dic
                 pass
         how = held.get("why") or "it failed review too many times"
         after = held.get("after", after)
+    if worktree is not None:
+        try:
+            ref = repository.base_ref(prof)
+            doc = json.loads(repository.show(worktree, ref, layout.done_rel(prof, module)) or "{}")
+            rec = json.loads(repository.show(worktree, ref, layout.record_rel(prof, module)) or "{}")
+            target = done_when.find(doc, mid)
+            if record_file.lead_retry_allowed(target, (rec.get("work_packages") or {}).get(mid) or {}):
+                design = helpers.text_hash(repository.show(worktree, ref, layout.design_rel(prof, module)))
+                if not record_file.design_ok(rec, design) or mid in ((rec.get("design") or {}).get("items_owed") or []):
+                    return next_for({"module": module, "status": "design_not_approved"}, worktree, prof,
+                                    {module.upper(): {"record": rec}})
+                reserved = (prof.get("bounds") or {}).get("Human decides") or "none recorded"
+                return commandline.next_cmd(commandline.loop_cmd("unblock", "--module", module, "--work-package", mid,
+                    "--worktree", wt, "--retry-reason", "<changed approach within existing authority>"), "lead",
+                    f"{how}. Choose a different supported approach from the review history. A count stop is not "
+                    "a request to change scope, accept defects or exceed authorized spending. If the next action "
+                    f"requires one of those, ask the user. Human decides: {reserved}", decides="lead",
+                    escalation="too_many_failed_reviews", history=review_history(worktree, prof, module, mid, after),
+                    human=adoption.human_cmd("reopen", module, mid, wt))
+        except (ValueError, KeyError, SystemExit):
+            pass
     history = review_history(worktree, prof, module, mid, after)
     return human_next("reopen", module, mid, wt,
                       f"{module} {mid} is Blocked with too many failed reviews: {how}. Accept it as it is, change its "

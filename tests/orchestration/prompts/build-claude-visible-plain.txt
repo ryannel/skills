@@ -1,6 +1,7 @@
 Build work package WP2 of module APPLE-TILE, using the builder skill (the file is /skills/orchestration/builder/SKILL.md).
 
-Finish the work package by merging the work with WP2's status left as in_progress. Every item of WP2 in docs/plans/APPLE-TILE/DONE.json must have builder_result pass with evidence from the item's target. When you end with DONE, the script runs the checks on the merged work and sets the status itself: Done, or Ready for Review when the work package needs a reviewer.
+Finish the work package, WP2, so it delivers its agreed outcome in docs/plans/VISION.md and the module design. Choose the
+implementation and investigation that achieve that outcome, and merge the work with WP2's status left as in_progress. Every item of WP2 in docs/plans/APPLE-TILE/DONE.json must have builder_result pass with evidence from the item's target. When you end with DONE, the script runs the checks on the merged work and sets the status itself: Done, or Ready for Review when the work package needs a reviewer.
 
 About this session:
 - This worktree is yours for the work package. Other builders work in their own, so keep your changes inside this one.

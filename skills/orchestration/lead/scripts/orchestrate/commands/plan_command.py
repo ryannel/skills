@@ -734,7 +734,6 @@ def cmd_plan(a: argparse.Namespace) -> None:
 
     def change(t):
         written = []
-        at_limit.clear()  # loop_write can run this again on a fresh tip
         extra = [diagnosed[0]] if diagnosed and diagnosed[0] not in modules and \
             (t / layout.done_rel(prof, diagnosed[0])).exists() and (t / layout.record_rel(prof,
                                                                                           diagnosed[0])).exists() else []
@@ -798,24 +797,12 @@ def cmd_plan(a: argparse.Namespace) -> None:
             record.setdefault("tasks", []).append(task)
             if stem in modules:  # who wrote the plan, so its design review goes elsewhere
                 record["planner"] = {"host": host, "at": helpers.now()}
-            reviews = record_file.design_changes_in_a_row(record)
-            if stem in modules and len(reviews) >= record_file.DESIGN_REVIEW_ROUNDS:
-                # the planner's answer to the last design review the limit allows: approved as it stands
-                design = t / layout.design_rel(prof, stem)
-                record.setdefault("design_history", []).append(record["design"])
-                record["design"] = {"verdict": "ok", "by": "review_limit",
-                                    "hash": helpers.text_hash(design.read_text() if design.exists() else None),
-                                    "after": [d.get("review") for d in reviews], "at": helpers.now(),
-                                    "unreviewed_revision": landed,
-                                    "reason": "approved by the round limit without another design review"}
-                at_limit.append(stem)
             helpers.write_json(path, doc)
             helpers.write_json(rec_path, record)
             written += [layout.done_rel(prof, stem), layout.record_rel(prof, stem)]
         return written
 
     replanned: list[str] = []
-    at_limit: list[str] = []
     gained: dict[str, set] = {}
     waits: list[str] = []
 
@@ -898,7 +885,8 @@ def cmd_plan(a: argparse.Namespace) -> None:
                 if m.get("status") == "blocked" and record_file.blocked_of(m)["reason"] == "too_many_failed_reviews":
                     still.append({"work_package": f"{stem} {m['id']}", "reopen": adoption.human_cmd("reopen", stem,
                                                                                                     m["id"],
-                                                                                                    str(worktree))})
+                                                                                                    str(worktree)),
+                                  "next": what_next.reopen_next(stem, m["id"], str(worktree), worktree, prof)})
     emit.emit("PLANNED", **info, **out, merged=True, commit=detail, modules=modules, design_review_owed=owed,
               files=changed, **({"removed": removed} if removed else {}),
               **({"first_plan": True} if not prof.get("builders_set") else {}),
@@ -906,11 +894,8 @@ def cmd_plan(a: argparse.Namespace) -> None:
                   "still_blocked_why": "this change didn't touch these work packages' items, so they stay Blocked with "
                   "too "
                                   "many failed reviews. If the user's words this change carried out answered them, "
-                                  "run `reopen` with those words; otherwise ask the user"} if still else {}),
-              **({"design_approved_at_limit": at_limit,
-                  "design_approved_why": f"{record_file.DESIGN_REVIEW_ROUNDS} design reviews in a row asked for "
-                  f"changes, so the "
-                                    "script approved this revision without another review"} if at_limit else {}),
+                                  "run `reopen` with those words. Otherwise follow each entry's `next`: a count stop "
+                                  "may be the lead's recovery decision; a reserved choice remains the user's"} if still else {}),
               **({"assumptions": {k: n for k, n in found.items() if n},
                   "assumptions_where": "lines starting `Assumption:` in each module's PLAN.md; `report` lists them for "
                                   "the user to overturn"} if any(found.values()) else {}),

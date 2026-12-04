@@ -459,6 +459,9 @@ def cmd_unblock(a: argparse.Namespace) -> None:
     prof = settings.profile(worktree, strict=True)
     stem = layout.module_stem(worktree, prof, a.module)
     chosen = [a.work_package]
+    retry = getattr(a, "retry_reason", None)
+    if retry is not None and (not retry.strip() or os.environ.get("ORCHESTRATE_ROLE") not in (None, "", "lead")):
+        raise SystemExit("error: --retry-reason needs a lead's changed approach within existing authority")
 
     def change(t):
         path = t / layout.done_rel(prof, stem)
@@ -476,10 +479,29 @@ def cmd_unblock(a: argparse.Namespace) -> None:
         if m.get("status") != "blocked":
             raise SystemExit(f"error: {mid} is {m.get('status')}, not blocked")
         reason = record_file.blocked_of(m)["reason"]
+        written = [layout.done_rel(prof, stem)]
+        if retry is not None and reason != "too_many_failed_reviews":
+            raise SystemExit("error: --retry-reason applies only to a stop after repeated failed reviews")
         if reason == "too_many_failed_reviews":
-            raise SystemExit(f"error: {mid} is Blocked with too many failed reviews, which only the user "
-                             "decides: ask them, then run `human reopen`, `human accept` or `human scope` with their "
-                             "words")
+            record = landing.record_in(t, prof, stem, doc)
+            entry = record_file.entry(record, mid)
+            if not retry or not record_file.lead_retry_allowed(m, entry):
+                raise SystemExit(f"error: {mid} needs a supported recovery decision. A lead may use --retry-reason "
+                                 "for a changed approach after a review-count stop; planner findings and reserved "
+                                 "user decisions need their owner. `human reopen` remains available for the user's decision")
+            design = helpers.text_hash((t / layout.design_rel(prof, stem)).read_text()
+                                       if (t / layout.design_rel(prof, stem)).exists() else None)
+            if not record_file.authorised(m, record) or not record_file.design_ok(record, design) or \
+                    mid in ((record.get("design") or {}).get("items_owed") or []):
+                raise SystemExit("error: a lead retry needs authorised items and an approved current design")
+            stamp = helpers.now()
+            entry.setdefault("lead_recoveries", []).append({"at": stamp, "why": retry.strip(),
+                "counts": record_file.counts_of(m), "after": len(entry.get("reviews") or [])})
+            entry["counted_from"], entry["counted_after"] = stamp, len(entry.get("reviews") or [])
+            entry.pop("too_many_failed_reviews", None)
+            m.update(failed_reviews=0, failed_reviews_with_repeat=0, diagnoses=0)
+            helpers.write_json(t / layout.record_rel(prof, stem), record)
+            written.append(layout.record_rel(prof, stem))
         if reason == "needs_quiet":
             raise SystemExit(f"error: {mid} needs a quiet window. Use run --quiet --work-package {mid}")
         if reason == "needs_human_feedback":
@@ -488,7 +510,7 @@ def cmd_unblock(a: argparse.Namespace) -> None:
         m["status"] = "in_progress"
         m.pop("blocked", None)
         helpers.write_json(path, doc)
-        return [layout.done_rel(prof, stem)]
+        return written
     ok, detail = landing.loop_write(worktree, prof, stem, change,
                                     f"orchestrate: unblock {stem} {a.work_package or ''}".strip())
     mid = chosen[0]
@@ -497,9 +519,14 @@ def cmd_unblock(a: argparse.Namespace) -> None:
                   reason=f"the script couldn't unblock {mid or 'the work package'}: {detail}",
                   next=commandline.next_cmd(commandline.loop_cmd("unblock", "--module", stem, *(["--work-package",
                                                                                                  mid] if mid else []),
-                                                                 "--worktree", str(worktree)), "lead",
+                                                                 "--worktree", str(worktree),
+                                                                 *(["--retry-reason", retry] if retry else [])), "lead",
                                                                  "the record didn't merge; run it again"))
+    message = (prompts.FINDINGS_TEMPLATE.format(work_package=mid, module=stem, evidence=prof["evidence"])
+               + f"\nThe lead chose this changed approach within the existing scope and authority: {retry}"
+               if retry else None)
     emit.emit("UNBLOCKED", module=stem, work_package=mid, commit=detail, next=commandline.next_cmd(
-        commandline.loop_cmd("run", "--module", stem, "--worktree", str(worktree)), "lead",
+        commandline.loop_cmd("run", "--module", stem, "--worktree", str(worktree),
+                            *(["--message", message] if message else [])), "lead",
         f"{mid} is In Progress again at the main branch's tip; run the module to carry on, with --message for what "
         "the builder should know"))

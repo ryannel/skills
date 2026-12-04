@@ -454,7 +454,8 @@ def build_end(look: dict) -> tuple[str, list[str]] | None:
     if all(s.get("status") == "finished" for s in steps.values()):
         return "BUILD_FINISHED", ["every module is finished"]
     blocked = [s for s in steps.values() if s.get("status") in ("blocked", "parked")]
-    if blocked and all(s.get("status") in ("finished", "parked") or (s.get("status") == "blocked" and s.get("reason") in USER_BLOCKS)
+    if blocked and all(s.get("status") in ("finished", "parked") or (s.get("status") == "blocked" and s.get("reason") in USER_BLOCKS
+                                                                          and s.get("decides") != "lead")
                        or (s.get("status") == "waiting" and s.get("reason") == "on_dependency")
                        for s in steps.values()):
         names = ", ".join(f"{s['module']} {s.get('work_package') or ''} ({s.get('reason')})" for s in blocked)

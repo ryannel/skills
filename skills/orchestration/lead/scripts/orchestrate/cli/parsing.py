@@ -220,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("--module", "--worktree"):
         unblock.add_argument(flag, required=True)
     unblock.add_argument("--work-package", help="the blocked work package (default: the module's one blocked work package)")
+    unblock.add_argument("--retry-reason", help="lead decision: the changed approach within existing scope and spending authority")
     unblock.set_defaults(func=state_commands.cmd_unblock)
     adopt_p = sub.add_parser("adopt", help="commit and merge plan files, such as a changed vision and scope document or glossary")
     adopt_p.add_argument("--worktree", default=".")
@@ -357,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     flow = sub.add_parser("flow", help="show the wake overview of delivery, stalled work and resources")
     flow.add_argument("--worktree", default=".")
     flow.add_argument("--since", type=float, help="set the movement and flow windows in hours")
+    flow.add_argument("--check-details", action="store_true", help="include the latest attempt for every historical check command")
     flow.set_defaults(func=report_commands.cmd_flow)
     main_check = sub.add_parser("main-check", help="run a slow check on the main branch's tip, once for every commit "
                                                    "merged since its last run, or list the checks")

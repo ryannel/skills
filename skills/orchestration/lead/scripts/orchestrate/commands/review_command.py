@@ -202,6 +202,10 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
         if at_tip.get("status") != "ready_for_review":
             return _result("INVALID", **info, problems=[f"{mid} is {at_tip.get('status')} at the tip; only a "
                                                         "work package that is Ready for Review is reviewed"])
+        if not record_file.design_ok(rec, proj[key]["design"]) or mid in ((rec.get("design") or {}).get("items_owed") or []):
+            return _result("DESIGN_NOT_APPROVED", **info,
+                           next=what_next.next_for({"module": stem, "status": "design_not_approved"},
+                                                   worktree, prof, proj))
         if not record_file.ready_current(rec["work_packages"].get(mid)):
             # In Thrum a merge that outlived its turn left a work package Ready for Review with no record, and its
             # reviewer, told nothing about the checks, ran the test command itself for 35 minutes (P3).
@@ -295,11 +299,9 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
               "If a task disagrees with the vision and scope document, follow the document the user approved."
               if design and rec.get("tasks") else "")
     round_no = len(record_file.design_changes_in_a_row(rec)) + 1 if design else 0
-    rounds = (f"This is design review {round_no} of the {record_file.DESIGN_REVIEW_ROUNDS} in a row that may ask for "
-              f"changes. "
-              + ("If it asks for changes, the script approves the planner's revision without another review, so ask "
-                 "now for everything that has to change." if round_no >= record_file.DESIGN_REVIEW_ROUNDS else "")
-              if design else "")
+    rounds = (f"This is design review {round_no} since the last independent approval. "
+              "Judge whether the design meets the agreed outcome; the number of earlier reviews is not evidence "
+              "for approval or rejection." if design else "")
     if design and getattr(a, "brief", None) and a.brief != (rec.get("design") or {}).get("brief"):
         changed = "The lead supplied new criteria. Review the parts of the design they reach, including unchanged parts."
     context = " ".join(x.strip() for x in (changed, tasks, rounds) if x.strip())
@@ -471,6 +473,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     counts: dict = {}  # the work package's counts as the script left them, read back from `change`
 
     def change(t):
+        stale.clear()
+        counts.clear()
         write = []
         doc = json.loads((t / done_path).read_text())
         record = landing.record_in(t, prof, stem, doc)
@@ -506,6 +510,20 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
         else:
             reviewed, target = done_when.find(after, mid), done_when.find(doc, mid)
             e = record_file.entry(record, mid)
+            current_design = helpers.text_hash((t / layout.design_rel(prof, stem)).read_text()
+                                               if (t / layout.design_rel(prof, stem)).exists() else None)
+            if not record_file.design_ok(record, current_design) or mid in (
+                    (record.get("design") or {}).get("items_owed") or []):
+                why = "the current design needs approval; this package review cannot accept work under it"
+                stale["why"] = why
+                if kept:
+                    for old in [*(e.get("reviews") or []), *(e.get("uncounted_reviews") or [])]:
+                        if old.get("review") == review_path:
+                            old["review"] = kept
+                e.setdefault("uncounted_reviews", []).append({"verdict": "pass" if passed else "fail",
+                    "commit": start, "review": review_path, "not_counted": why, **launch, "at": helpers.now()})
+                helpers.write_json(t / layout.record_rel(prof, stem), record)
+                return [layout.record_rel(prof, stem)]
             # what failed in the reviews the counts cover; a review recorded before the record kept each one's items falls
             # back to the verdicts the previous review left in the file
             earlier = [r for r in prompts.counted_reviews(e) if r.get("verdict") == "fail"]
@@ -533,7 +551,7 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
                 target["failed_reviews_with_repeat"] = int(target.get("failed_reviews_with_repeat", 0) or 0) + (1 if again or again_items else 0)
                 record_file.reset_proof(target, only_failed=True)
                 if record_file.escalation_of(target) == "too_many_failed_reviews":
-                    # it has had its diagnosis; only the user reopens it
+                    # automatic retries stop here; the next action identifies who can decide
                     why = record_file.blocked_after_diagnosis(target)
                     target["status"] = "blocked"
                     target["blocked"] = {"reason": "too_many_failed_reviews", "what": why}
@@ -545,6 +563,9 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
             helpers.write_json(t / done_path, doc)
             write.append(done_path)
             if kept:  # the earlier review's file moved; its record entry follows it
+                for old in e.get("uncounted_reviews") or []:
+                    if old.get("review") == review_path:
+                        old["review"] = kept
                 same = [r for r in e.get("reviews") or [] if r.get("review") == review_path]
                 if same:
                     same[-1]["review"] = kept
@@ -568,6 +589,13 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
         return _result("INVALID", **info, merged=False,
                        problems=[f"the review was valid but couldn't be merged: {landed}"])
     history_copy.history_review(worktree, review_path, review_text)
+    if stale and not design:
+        return _result("REVIEWED", **info, verdict=verdict, counted=False, not_counted=stale["why"], commit=start,
+                       review=review_path, review_commit=landed, last_line=out["last_line"],
+                       session=out.get("session"), **({"usage": out["usage"]} if out.get("usage") else {}),
+                       next=commandline.next_cmd(commandline.loop_cmd("review", "--module", stem, "--work-package",
+                                                                     "design", "--worktree", str(worktree)),
+                                                "lead", stale["why"]))
     if passed and not design:
         holds.drop_hold(worktree, prof, key, mid)
     with_repeat = counts.get("failed_reviews_with_repeat") if counts else None
@@ -704,17 +732,12 @@ def design_review_next(out: dict, stem: str, worktree: Path, prof: dict) -> dict
         if across:
             task += f" Revise {stem} and {', '.join(across)} wherever those findings call for a plan change."
         if rounds >= record_file.DESIGN_REVIEW_ROUNDS:
-            task += (f" That makes {record_file.DESIGN_REVIEW_ROUNDS} design reviews in a row that asked for changes, "
-                     f"so the "
-                     "script approves the design you leave without another review, and building starts from it.")
             return commandline.next_cmd(commandline.loop_cmd("plan", "--worktree", wt, *scope, "--kind", "revise",
                                                              "--task", task), "lead",
-                                        f"{record_file.DESIGN_REVIEW_ROUNDS} design reviews in a row found Must Fix "
-                                        f"findings; send these to "
-                                        "the planner. The script approves its revision without another review, "
-                                        "and the module can be built after that. Report the module only if a finding "
-                                        "needs a "
-                                        "user decision", findings=out.get("review"), **fields)
+                                        f"{rounds} design reviews have asked for changes. Read the findings and "
+                                        "planner's response, then choose a revision or a review with the missing "
+                                        "context. The design remains unapproved; only a reserved user decision "
+                                        "needs the user.", decides="lead", findings=out.get("review"), **fields)
         return commandline.next_cmd(commandline.loop_cmd("plan", "--worktree", wt, *scope, "--kind", "revise", "--task",
                                                          task), "lead",
                                     "the design review found Must Fix findings; send them to the planner, then review "

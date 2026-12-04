@@ -87,8 +87,10 @@ The example is a small money-tracking tool. It reads a file of transactions and 
 10. Each module's design is reviewed by a new reviewer before anything is built. The script saves the review and
     sets the design to Design Approved or Design Changes Requested. After Design Changes Requested, a planner revises
     the design and it is reviewed again. After a set number of reviews in a row have asked for changes, the planner
-    revises once more and the script approves that revision without another review, so a design can't go round
-    forever on ever-smaller refinements. No builder starts on a module until its design is Design Approved.
+    continuation returns to the lead with the findings. The lead chooses a supported revision or review, using the
+    agreed outcome and the planner's response. Only a reserved decision goes to the user. The count never approves
+    a design. Pending work with an older round-limit approval needs review or explicit user acceptance; the old
+    attribution remains visible. No builder starts on a module until its design is Design Approved.
 
 ### Building
 
@@ -140,11 +142,12 @@ is the next step. `next --help` gives the counts at which each row applies.
 | A finding only a planner can settle, such as an item its proof can't prove; or either count reaching its higher limit | The work package is Waiting: For Diagnosis. A planner reads every review and decides why it keeps failing. It either changes the items, a Re-plan, or keeps the plan and names who has to act: the builder, the reviewer or you. |
 | Either count reaching its lower limit | A new builder session starts, with no memory of the first attempts, from the files and the review. |
 | Any other failed review | The same builder carries on in the same session, with the review. |
-| The same counts again, after the diagnosis | The work package is Blocked: Too Many Failed Reviews. The lead asks you, with what failed in each review, whether to accept it, change its scope or reopen it for another try. |
+| The same counts again, after the diagnosis | Automatic repetition stops. For a count stop, the lead can choose a supported changed approach with `unblock --retry-reason` within existing scope and spending authority. Unresolved planner findings and reserved user decisions still need their owner. |
 
-A work package gets one diagnosis, so one that keeps failing reaches you after one planner turn. The counts start again
-after a diagnosis, after a planner changes the work package's items, and after you change the work package's scope or
-reopen it. An item that fails again brings the diagnosis sooner than failures spread over different items do,
+A work package gets one automatic diagnosis before another continuation needs judgment. The counts start again
+after a diagnosis, after a planner changes the items, after you change scope or reopen it, or after a lead records a
+changed approach with `unblock --retry-reason`. Lead recoveries remain separately attributed in the record, with
+prior reviews and requirements intact; they approve no work and override no user hold. An item that fails again brings the diagnosis sooner than failures spread over different items do,
 because a work package can fail review on something new in each item while nothing is wrong with its plan, but an item
 that keeps failing on new defects usually asks for more than the vision and scope document does.
 
@@ -193,7 +196,8 @@ The [glossary](GLOSSARY.md#statuses) lists every status with its stored name. A 
 step is lined up and needs nobody to step in, and Blocked when it can't move until someone does. A Blocked work package
 moves again when its block is cleared: your reply lifts Needs User Feedback, a run with you at the machine or the
 device connected lifts Needs Access and Needs Hardware, the lead supplies the fact for Needs Context, a planner adds
-what Needs Dependency was missing, and Too Many Failed Reviews waits for your decision. A planner can also put a work package aside as Parked, with its reason, when the
+what Needs Dependency was missing, and Too Many Failed Reviews needs a recovery decision from the lead where
+existing authority suffices, or from you where it does not. A planner can also put a work package aside as Parked, with its reason, when the
 plan has moved on from it, and the queue skips it until a planner reopens it.
 
 The lead keeps a few records of its own beside the statuses: each question it puts to you, each consent you give for
@@ -207,7 +211,7 @@ Each field of the done-when file has one owner at any time, and the script refus
 | Planner | The work packages, their items, how each is proved, the `closes` milestone mark, and whether a work package is Parked. The script saves new items as the approved ones and clears the old proof. |
 | Builder | The work package's status from Not Started to In Progress, and each item's result and evidence. |
 | Reviewer | Each item's verdict, and the review's findings. |
-| The script | Every other status, the counts of failed reviews, the record file and the status page. |
+| The script | Every other status, the counts of failed reviews, the record file and the status page, including a lead-authorized retry through `unblock --retry-reason`. |
 | You, through the lead | The items, with `human scope`. A work package's status, with `human accept`, `rereview` or `reopen`. Your answers, with `human feedback`. |
 
 A builder leaves Ready for Review and Done to the script, because other builders rebase onto the main branch, and a
@@ -221,6 +225,8 @@ It is committed, so every worktree, copy of the repository and lead reads the sa
 hash of the approved items, the commit the script tested and the main-branch commit it ran the checks on, every
 review, your decisions in your words, the tokens each builder run and review used, and whether the work package is Done
 and what made it so: its checks, a reviewer or you. It also holds the module's design review and the tasks given to its planners.
+If the design loses approval while a package review runs, the review is retained separately as uncounted. It
+changes neither completion nor retry counts; the current design must be settled first.
 
 A work package is Done only when the record file says so, for the items as they are now. A `done` in the done-when file
 is not enough, which is what makes the done-when file safe for agents to edit.

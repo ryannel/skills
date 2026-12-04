@@ -6,11 +6,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections import deque
 from pathlib import Path
 from statistics import median
 
 from orchestrate import config
+from orchestrate import helpers
 from orchestrate import repository
 from orchestrate import item_checks
 from orchestrate import main_branch_checks
@@ -115,7 +117,8 @@ def check_health(folder: Path, main_checks: dict) -> dict:
         usual = median(history) if history else None
         slow = usual is not None and seconds >= max(usual * 1.5, usual + 1)
         latest[key] = {"seconds": seconds, "usual_seconds": round(usual, 2) if usual is not None else None,
-                       "exit": code, "timed_out": code == 124, "slow": slow}
+                       "exit": code, "timed_out": code == 124, "slow": slow,
+                       "started_s": run.get("started_s"), "at": helpers.iso(run.get("started_s"))}
         if slow or code != 0:
             latest[key].update({k: run[k] for k in ("stdout", "stderr") if run.get(k)})
         if code == 0:
@@ -139,13 +142,31 @@ def check_health(folder: Path, main_checks: dict) -> dict:
         for row in main_branch_checks.main_check_runs(folder / config.MAIN_CHECKS_DIR / name, unjudged=True):
             if row.get("command") == spec["command"]:
                 for attempt in row.get("attempts") or []:
-                    record(name, attempt)
+                    record(name, {**attempt, "started_s": attempt.get("started_s") or row.get("started_s")
+                                  or row.get("finished_s")})
     return {"commands": checks,
             "main_branch": {name: {"command": spec["command"], **latest.get(name, {})}
                             for name, spec in main_checks.items()}}
 
 
-def machine_summary(worktree: Path, prof: dict, look: dict) -> dict:
+def compact_check_health(health: dict, since: float, limit: int = 10) -> dict:
+    """Current check detail, bounded independently of the size of the historical command ledger."""
+    commands = health["commands"]
+    recent = {k: v for k, v in commands.items() if isinstance(v.get("started_s"), (int, float))
+              and v["started_s"] >= since}
+    ordered = sorted(recent, key=lambda k: (not (recent[k]["exit"] or recent[k]["slow"]),
+                                            -recent[k]["started_s"], k))
+    selected = ordered[:limit]
+    return {**health, "commands": {k: recent[k] for k in selected},
+            "command_summary": {"since": helpers.iso(since), "known": len(commands), "recent": len(recent),
+                                "shown": len(selected), "omitted_recent": len(recent) - len(selected),
+                                "historical_or_undated": len(commands) - len(recent),
+                                "historical_nonpassing": sum(v["exit"] != 0 for k, v in commands.items()
+                                                             if k not in recent)}}
+
+
+def machine_summary(worktree: Path, prof: dict, look: dict, *, hours: float = 24,
+                    check_details: bool = False) -> dict:
     out = {}
     try:
         one, _, fifteen = os.getloadavg()
@@ -158,5 +179,7 @@ def machine_summary(worktree: Path, prof: dict, look: dict) -> dict:
         out["memory_pressure"] = pressure
     if (processes := cpu_processes()) is not None:
         out["cpu_by_app"] = cpu_by_app(processes, {r["pid"] for r in look["loops"]})
-    out["checks"] = check_health(repository.loop_dir(worktree), prof.get("main_checks") or {})
+    health = check_health(repository.loop_dir(worktree), prof.get("main_checks") or {})
+    out["checks"] = health if check_details else compact_check_health(
+        health, look.get("stamp", time.time()) - hours * 3600)
     return out

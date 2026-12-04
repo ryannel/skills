@@ -74,9 +74,8 @@ nothing changed, unless building it would miss the vision and scope document out
 Write the review where your prompt says, and leave the done-when file as it is. Your last line is `DESIGN OK`, which
 approves the design and may come with Suggestions, or `DESIGN CHANGES: <n> must_fix findings`, which sends it back
 to the planner. The script saves the result against the design as it stands, and a later change to the design needs
-another review. Put every Must Fix you find in this review, because after a set number of reviews in a row that ask
-for changes, the script approves the planner's revision without another one, and your prompt says when this is the
-last.
+another review. Put every Must Fix you find in this review. Repeated failed rounds return the continuation to the
+lead for a decision; they never make an unreviewed revision approved.
 
 About this session:
 - This folder is a clean checkout of the main branch's tip.

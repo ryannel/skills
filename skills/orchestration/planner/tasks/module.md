@@ -32,8 +32,9 @@ your task says. Name the later ones in `PLAN.md` as headings with an ID and an o
 has one planned work package left, the lead starts a planner to write the next ones, and by then the built work has
 answered questions you would otherwise guess at.
 
-When the module has been building, read its reviews first. A finding that came up in two reviews becomes an item,
-because a builder fixing one review at a time won't stop it coming back. You may change the design, and rename,
+When the module has been building, use its reviews to understand what the plan leaves unclear or cannot deliver.
+A repeated finding may reveal a missing requirement, an implementation defect or a mistaken review. Change the items
+only when the agreed outcome needs a better definition; a repeated implementation defect does not create new scope. You may change the design, and rename,
 merge or drop a named work package the built work has made wrong. If another module's `depends_on` names it, change
 that module too.
 
