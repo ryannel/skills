@@ -275,14 +275,17 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     changed, any_change = done_when.design_changes(worktree, rec, done_path, proj[key]["doc"], layout.design_rel(prof,
                                                                                                                  stem),
                                                    repository.show(worktree, start, layout.design_rel(prof,
-                                                                                                      stem))) if design else ("", None)
+                                                                                                      stem)),
+                                                   layout.plan_rel(prof, stem),
+                                                   repository.show(worktree, start, layout.plan_rel(prof, stem))
+                                                   ) if design else ("", None)
     # A planner given the findings since that review may have judged the design right as it stands; then the review
     # goes ahead, and the reviewer reads the planner's task and log beside the unchanged design.
     planner_since = any((task.get("at") or "") > ((rec.get("design") or {}).get("at") or "~")
                         for task in rec.get("tasks") or [])
     if design and any_change is False and (rec.get("design") or {}).get("verdict") == "changes" and \
             not planner_since and not (getattr(a, "brief", None) and a.brief != rec["design"].get("brief")):
-        why = (f"nothing in {stem}'s items or design has changed since its design review asked for changes "
+        why = (f"nothing in {stem}'s items, design or plan has changed since its design review asked for changes "
                f"({rec['design'].get('review')}), so a new review would only repeat it; the planner hasn't acted yet")
         return _result("INVALID", **info, problems=[why], next=design_review_next(
             {"verdict": "DESIGN CHANGES", "review": rec["design"].get("review")}, stem, worktree, prof))

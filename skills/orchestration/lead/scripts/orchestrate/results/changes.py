@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.7.4": [
+        "A design re-review counts a change to the work packages' plan, PLAN.md, as well as the items and the "
+        "design. Before, a design finding fixed only in PLAN.md, such as a handoff between work packages, left the "
+        "re-review refused as unchanged, and `next` kept asking for another planner.",
+    ],
     "3.7.3": [
         "A `next` that starts a builder names a host only where the project's Agents table doesn't route builds. "
         "The script now reads the project's own settings to decide, because a planner's result could be written "

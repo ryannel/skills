@@ -204,10 +204,12 @@ def path_at(worktree: Path, commit: str, path: str) -> str | None:
 
 
 def design_changes(worktree: Path, rec: dict, done_path: str, now: dict, design_path: str | None = None,
-                   design_now: str | None = None) -> tuple[str, bool | None]:
+                   design_now: str | None = None, plan_path: str | None = None,
+                   plan_now: str | None = None) -> tuple[str, bool | None]:
     """(the sentence a design re-review's prompt carries, whether anything changed). It says what changed in the
     done-when file and the design since the last design review, so the reviewer reads those parts rather than
-    working the diff out. When the script can't compare, it says so and names the earlier review, rather than
+    working the diff out. The work packages' plan counts too, because a design review can ask for a change there,
+    such as a handoff between work packages, and a planner's fix to it has to reach a reviewer. When the script can't compare, it says so and names the earlier review, rather than
     staying silent. ("", None) for a first review; None also when it couldn't compare."""
     last = rec.get("design") or {}
     if not last.get("commit"):
@@ -225,8 +227,12 @@ def design_changes(worktree: Path, rec: dict, done_path: str, now: dict, design_
     changed = changed_items(then, now)
     if design_path and last.get("hash") and design_now is not None and helpers.text_hash(design_now) != last["hash"]:
         changed.append(f"the design document ({design_path})")
+    old_plan = path_at(worktree, last["commit"], plan_path) if plan_path and plan_now is not None else None
+    if plan_path and plan_now is not None and (not old_plan or repository.show(worktree, last["commit"],
+                                                                               old_plan) != plan_now):
+        changed.append(f"the work packages' plan ({plan_path})")
     if not changed:
-        return f"Nothing in the items or the design has changed since the last design review ({where}). ", False
+        return f"Nothing in the items, the design or the plan has changed since the last design review ({where}). ", False
     return (f"Since the last design review ({where}), these changed: {', '.join(changed)}. Read each one against "
             "that review's findings. "), True
 
