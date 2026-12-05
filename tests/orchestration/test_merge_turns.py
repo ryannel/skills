@@ -55,6 +55,69 @@ class MergeTurns(Repo):
         self.assertIsNone(self.result("b"))
         self.assertTrue(self.finish("b")["rejected"])
 
+    def test_stale_failure_hints_reduce_ordered_diagnosis_without_becoming_proof(self):
+        count = self.root / "checks"
+        self.use_test_command(f"echo check >> {count}; test ! -f bad")
+        for name, file in (("a", "a.txt"), ("b", "bad"), ("c", "c.txt")):
+            self.enqueue(name, file)
+        self.turn()
+        self.enqueue("later", "later.txt")
+        self.turn()
+        self.assertTrue(self.result("later")["ok"])
+        for name in ("a", "b", "c"):
+            self.finish(name)
+        self.assertTrue(self.result("a")["ok"])
+        self.assertTrue(self.result("c")["ok"])
+        self.assertTrue(self.result("b")["rejected"])
+        self.assertLessEqual(len(count.read_text().splitlines()), 8)
+        self.assertFalse(self.landed("bad"))
+
+    def test_transient_group_keeps_its_retry_and_stale_hints_do_not_invent_a_flake(self):
+        flag = self.root / "first"
+        self.use_test_command(f"test -f {flag} || (touch {flag}; exit 1)")
+        self.enqueue("a", "a.txt")
+        self.enqueue("b", "b.txt")
+        self.assertTrue(self.finish("a")["flaky"])
+        self.assertTrue(self.result("b")["flaky"])
+        flag.unlink()
+        self.enqueue("c", "c.txt")
+        self.enqueue("d", "d.txt")
+        self.turn()
+        self.enqueue("later", "later.txt")
+        self.turn()
+        self.assertTrue(self.result("later")["ok"])
+        for name in ("c", "d"):
+            result = self.finish(name)
+            self.assertTrue(result["ok"])
+            self.assertFalse(result.get("flaky"))
+
+    def test_interaction_failure_is_tested_on_the_published_prefix(self):
+        self.use_test_command("test ! -f a.txt || test ! -f b.txt")
+        self.enqueue("a", "a.txt")
+        self.enqueue("b", "b.txt")
+        self.assertTrue(self.finish("a")["ok"])
+        self.assertTrue(self.finish("b")["rejected"])
+        self.assertTrue(self.landed("a.txt"))
+        self.assertFalse(self.landed("b.txt"))
+
+    def test_singleton_rejection_checks_proof_at_the_boundary(self):
+        self.use_test_command("false")
+        self.enqueue("a", "a.txt")
+        self.turn()
+        folder = agent_loop.queue_folder(self.wt)
+        state = agent_loop.read_json_file(folder / "turns/state.json")
+        task = state["tasks"][0]
+        tree = agent_loop.verify_tree(self.wt, agent_loop.BATCH_TREE, task["candidate"])
+        agent_loop.turn_split_or_reject(self.wt, folder, state, task, tree)
+        self.assertIsNone(self.result("a"))
+        self.assertEqual(task["phase"], "candidate")
+        task["attempts"] *= 2
+        for attempt in task["attempts"]:
+            attempt["verification_context"] = {"base": "a different selection"}
+        agent_loop.turn_split_or_reject(self.wt, folder, state, task, tree)
+        self.assertIsNone(self.result("a"))
+        self.assertEqual(task["attempts"], [])
+
     def test_record_lane_moves_during_check_without_repeating_the_check(self):
         self.use_test_command("true")
         self.enqueue("a", "a.txt")

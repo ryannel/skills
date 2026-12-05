@@ -552,25 +552,52 @@ def turn_passing_base(state: dict, tree: Path, prof: dict, base: str) -> bool:
     return turn_evidence_key(tree, prof, base, turn_context(tree, prof, base)) in state.get("passes", {})
 
 
-def turn_split_or_reject(worktree: Path, folder: Path, state: dict, task: dict, tree: Path) -> None:
+def turn_has_failure_hint(task: dict) -> bool:
+    attempts = task.get("attempts", [])
+    return bool(attempts and attempts[-1]["exit"] and not attempts[-1].get("problem")
+                and attempts[-1].get("cause") in (None, "timeout"))
+
+
+def turn_partition(worktree: Path, state: dict, task: dict, tree: Path) -> None:
+    """Choose smaller candidates; this operation establishes no verdict about any request."""
+    if len(task["requests"]) < 2:
+        raise helpers.TipError("a singleton cannot be partitioned")
     prof = task["requests"][0]["setup"]
-    if len(task["requests"]) == 1:
-        turn_result(folder, task["requests"], {**landing.merge_candidate_result(prof, "fail", turn_failure(task["attempts"])),
-                                              "rejected": True})
-    else:
-        half = len(task["requests"]) // 2
-        first, rest = task["requests"][:half], task["requests"][half:]
-        references = task.get("evidence_refs", []) + [turn_ref(task, name) for name in ("base", "candidate")]
-        left = turn_task(first, task["budget"])
-        left["evidence_refs"] = references
-        state["tasks"].append(left)
-        child = turn_task(rest, task["budget"], [r["id"] for r in first])
-        child["evidence_refs"] = references
-        # Keep diagnosis only where both its acceptance inputs and its selection context remain identical.
-        # Publishing a prefix can change a base-sensitive command, even when the candidate's files match.
-        child["prior_failure"] = {"key": turn_evidence_key(tree, prof, task["candidate"], turn_context(tree, prof, task["base"])),
-                                   "attempts": task["attempts"], "base": task["base"]}
-        state["tasks"].append(child)
+    half = len(task["requests"]) // 2
+    first, rest = task["requests"][:half], task["requests"][half:]
+    references = task.get("evidence_refs", []) + [turn_ref(task, name) for name in ("base", "candidate")]
+    left = turn_task(first, task["budget"])
+    left["evidence_refs"] = references
+    state["tasks"].append(left)
+    child = turn_task(rest, task["budget"], [r["id"] for r in first])
+    child["evidence_refs"] = references
+    # The remaining group may have the same contents after a prefix lands but a different
+    # comparison base. That history can choose a partition, never supply a failed attempt.
+    child["partition_hint"] = helpers.text_hash(turn_content(tree, task["candidate"], prof))
+    if turn_has_failure_hint(task):
+        child["prior_failure"] = {
+            "key": turn_evidence_key(tree, prof, task["candidate"], turn_context(tree, prof, task["base"])),
+            "attempts": task["attempts"], "base": task["base"]}
+    state["tasks"].append(child)
+    turn_finish(worktree, state, task)
+
+
+def turn_split_or_reject(worktree: Path, folder: Path, state: dict, task: dict, tree: Path) -> None:
+    if len(task["requests"]) > 1:
+        turn_partition(worktree, state, task, tree)
+        return
+    prof = task["requests"][0]["setup"]
+    context = turn_context(tree, prof, task["base"])
+    applicable = [a for a in task["attempts"] if a.get("verification_context") == context]
+    verdict, cause = main_branch_checks.main_check_verdict(applicable)
+    if verdict != "fail" or cause == "checkout":
+        task.update(phase="candidate", attempts=applicable, baseline=[])
+        return
+    if not turn_passing_base(state, tree, prof, task["base"]):
+        task["phase"] = "baseline"
+        return
+    turn_result(folder, task["requests"], {
+        **landing.merge_candidate_result(prof, "fail", turn_failure(applicable)), "rejected": True})
     turn_finish(worktree, state, task)
 
 
@@ -698,7 +725,11 @@ def turn_prepare(worktree: Path, state: dict, task: dict, folder: Path, tip: str
                 built=[[r, prior, head] for r, prior, head in built], phase="candidate", attempts=[], baseline=[])
     for name in ("base", "candidate"):
         repository.git(tree, "update-ref", turn_ref(task, name), task[name])
-    prior = task.get("prior_failure")
+    hint = task.pop("partition_hint", None)
+    if len(task["requests"]) > 1 and hint == helpers.text_hash(turn_content(tree, task["candidate"], prof)):
+        turn_partition(worktree, state, task, tree)
+        return None
+    prior = task.pop("prior_failure", None)
     if prior and prior["key"] == turn_evidence_key(tree, prof, task["candidate"], turn_context(tree, prof, task["base"])) and \
             turn_passing_base(state, tree, prof, tip):
         task["attempts"] = prior["attempts"]
@@ -727,6 +758,7 @@ def turn_failure(attempts: list[dict]) -> dict:
 def turn_advance(worktree: Path, folder: Path, path: Path, state: dict, task: dict, lease: Path) -> None:
     prof = task["requests"][0]["setup"]
     tip = repository.tip(worktree, prof)
+    partition_after_rebuild = False
     if task.get("inflight"):
         turn_result(folder, task["requests"], turn_unjudged(
             f"The previous merge driver stopped during a check. Retained evidence: {path.parent}"))
@@ -736,6 +768,7 @@ def turn_advance(worktree: Path, folder: Path, path: Path, state: dict, task: di
         changed = repository.git(worktree, "diff", "--name-only", task["base"], tip, "--", ".",
                                  f":(exclude){prof.get('plans') or 'docs/plans'}/").stdout.strip()
         if changed:
+            partition_after_rebuild = len(task["requests"]) > 1 and turn_has_failure_hint(task)
             task["budget"] -= 1
             task["phase"] = "prepare"
             if task["budget"] <= 0:
@@ -757,6 +790,9 @@ def turn_advance(worktree: Path, folder: Path, path: Path, state: dict, task: di
     else:
         tree = checkouts.verify_tree(worktree, checkouts.BATCH_TREE,
                                     task["base"] if task["phase"] == "baseline" else task["candidate"])
+    if partition_after_rebuild and len(task["requests"]) > 1:
+        turn_partition(worktree, state, task, tree)
+        return
     if not prof.get("test_command") or not any(r["check"] for r in task["requests"]):
         turn_publish(worktree, tree, folder, path, state, task, {})
         return
