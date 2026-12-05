@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from orchestrate import verification
 from orchestrate import runtime
 
 
@@ -53,7 +54,8 @@ def stop_leftovers(pgid: int) -> None:
 
 
 def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
-             env: dict | None = None, tick=None, watch=None, stop=None) -> tuple[int, str, str]:
+             env: dict | None = None, tick=None, watch=None, stop=None,
+             admission_wait_s: float | None = None, admission_metrics: dict | None = None) -> tuple[int, str, str]:
     """Runs a command in its own process group, so a timeout or a pause stops everything it started. 124 means it
     timed out, 130 that it was stopped, 127 that the command couldn't start. `tick` is called about once a second
     while it runs.
@@ -63,6 +65,9 @@ def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
     So the run ends when the command exits, and whatever of its group is left is stopped. `watch` gets each new
     piece of output, about once a second, and a non-empty answer ends the run as finished, with the answer noted
     in stderr: it is for a host whose turn is over while its process hasn't exited."""
+    if admission_wait_s is not None:
+        return verification.run_verification(args, cwd, timeout_s, admission_wait_s, shell, env,
+                                             lambda: runtime.STOP.is_set() or bool(stop and stop()), admission_metrics)
     with tempfile.TemporaryDirectory(prefix="orchestrate-") as tmp:
         out_path, err_path = Path(tmp) / "out", Path(tmp) / "err"
         with open(out_path, "ab") as out_w, open(err_path, "ab") as err_w:

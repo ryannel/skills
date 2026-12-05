@@ -120,7 +120,15 @@ stretch is read once before the next is built on it. Your pick between options i
 always ends its stretch at the pick. Any other work package is Done as soon as its checks pass.
 
 Merges take turns. Branches that ask to merge while one is running merge together as a batch, with one run of the
-test command, and a failing batch is split to find the branch that broke it.
+test command, and a failing batch is split to find the branch that broke it. Diagnosis yields between check
+attempts, and a passing group lands without waiting for the rest of the split. The queue keeps its progress and
+publication evidence on disk, so a replacement driver can recover without guessing whether a push succeeded.
+Checks and their surviving test processes retain ownership of the checkout until they finish. Admission waiting
+is measured separately from executing a check; it cannot establish a test failure.
+
+Version 3.9 changes the queue driver format. Let older drivers and their requests finish before upgrading, then
+start the new driver. A rollback likewise finishes or resolves new-format requests first. Product agents keep
+using the same merge command; no additional build or review procedure is needed.
 
 ### Reviewing a work package
 

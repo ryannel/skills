@@ -22,6 +22,21 @@ TREE_IDLE_LOW_DISK_S = 1800.0
 LOW_DISK_BYTES = 30 * 1024 ** 3
 
 
+def attempt_lease_path(worktree: Path, name: str) -> Path:
+    return repository.loop_dir(worktree) / "verify" / f".{name.upper()}.attempt"
+
+
+def attempt_tree_idle(path: Path) -> bool:
+    candidate = path.parent / f".{path.name}.attempt"
+    if not candidate.exists():
+        return True
+    handle = locks.take_file_lock(candidate)
+    if handle is None:
+        return False
+    handle.close()
+    return True
+
+
 def tree_marks(path: Path) -> tuple[Path, Path]:
     """The use lock and the last-used mark of the script's checkout at `path`, beside it, not in it."""
     return path.parent / f".{path.name}.inuse", path.parent / f".{path.name}.used"
@@ -65,7 +80,7 @@ def prune_idle_trees(worktree: Path, keep: Path | None = None, now: float | None
         try:
             with open(inuse, "a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if disposable_verify(path) and drop_tree(worktree, path.name):
+                if attempt_tree_idle(path) and disposable_verify(path) and drop_tree(worktree, path.name):
                     removed.append(path.name)
                     used.unlink(missing_ok=True)
         except (OSError, repository.WriteBlocked):
@@ -98,13 +113,31 @@ def release_verify_tree(worktree: Path, path: Path) -> None:
         lock, used = tree_marks(path)
         if (exclusive := locks.take_file_lock(lock)) is not None:
             with exclusive:
-                if path.exists() and disposable_verify(path) and drop_tree(worktree, path.name):
+                if path.exists() and attempt_tree_idle(path) and disposable_verify(path) and drop_tree(worktree, path.name):
                     used.unlink(missing_ok=True)
     except (OSError, repository.WriteBlocked):
         pass
 
 
 def verify_tree(worktree: Path, name: str, ref: str) -> Path:
+    """Reset a verification checkout only when no surviving attempt owns it."""
+    lease = attempt_lease_path(worktree, name)
+    lease.parent.mkdir(parents=True, exist_ok=True)
+    guard = locks.take_file_lock(lease)
+    if guard is None:
+        raise helpers.TipError("a surviving check still owns this verification checkout; it cannot be reset")
+    with guard:
+        return prepare_verify_tree(worktree, name, ref)
+
+
+def verification_tree_env(tree: Path) -> dict:
+    root = repository.loop_dir(tree)
+    if tree.resolve().is_relative_to(root.resolve()):
+        return {"ORCHESTRATE_ATTEMPT_LEASE": str(tree.parent / f".{tree.name}.attempt")}
+    return {}
+
+
+def prepare_verify_tree(worktree: Path, name: str, ref: str) -> Path:
     """A script-owned checkout at `ref`, reused within the command and removed when its last user exits.
     Making or reusing one also prunes disposable copies that sat idle (see TREE_IDLE_S)."""
     path = repository.loop_dir(worktree) / "verify" / name.upper()
@@ -138,6 +171,16 @@ def drop_tree(worktree: Path, name: str) -> bool:
 
 
 def remove_detached_checkout(worktree: Path, path: Path) -> bool:
+    if path.is_symlink() or not path.is_dir():
+        return False
+    guard = locks.take_file_lock(path.parent / f".{path.name}.attempt")
+    if guard is None:
+        return False
+    with guard:
+        return remove_idle_checkout(worktree, path)
+
+
+def remove_idle_checkout(worktree: Path, path: Path) -> bool:
     """Remove a script-owned checkout, leaving its shared evidence and caches in place."""
     if path.is_symlink() or not path.is_dir():
         return False

@@ -251,9 +251,13 @@ merge --worktree PATH [--no-check]
       Scheduled main-branch checks can identify the first failing commit.
       The command must fail twice with a branch and pass without it to blame the branch. Each test command can
       run for up to one hour, and a timeout counts as a failure. Waiting one hour for the test command's lock
-      ends verification for that request without blaming the branch. The queue finishes each group before starting
-      the next. `watch` warns when the queue has gone too long without a landing or a durable rejection.
-      The queue also accepts requests left by a running older version.
+      ends verification for that request without blaming the branch. A check command that reports admission
+      waiting gets a separate bounded wait allowance; waiting is unjudged if exhausted, never a test failure.
+      Failure diagnosis yields after each check attempt so other waiting work can progress. Passing groups land
+      promptly, and their durable results survive a driver restart. Repeated changes to main can exhaust the
+      freshness budget and return FAILED with an unjudged explanation; no branch is blamed without its evidence.
+      `watch` warns when the queue has gone too long without a landing or a durable rejection.
+      Before upgrading from a pre-3.9 queue driver, drain its requests. Do not mix drivers across queue formats.
       The items' checks don't run here. `merge` refuses to run in a plan or review session.
 """,
     "ready": """\

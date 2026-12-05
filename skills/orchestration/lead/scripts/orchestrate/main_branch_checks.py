@@ -125,6 +125,16 @@ def main_check_spawn(worktree: Path, name: str, force: bool = False) -> subproce
 
 
 def main_check_tree(worktree: Path, name: str, ref: str) -> Path:
+    path = repository.loop_dir(worktree) / config.MAIN_CHECKS_DIR / name / "checkout"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    guard = locks.take_file_lock(path.parent / ".checkout.attempt")
+    if guard is None:
+        raise helpers.TipError("a surviving check owns the main-check checkout")
+    with guard:
+        return main_check_prepare_tree(worktree, name, ref)
+
+
+def main_check_prepare_tree(worktree: Path, name: str, ref: str) -> Path:
     """The check's own clean checkout at `ref`, held under its run lock."""
     path = repository.loop_dir(worktree) / config.MAIN_CHECKS_DIR / name / "checkout"
     if (path / ".git").exists():
@@ -144,10 +154,16 @@ def main_check_tree(worktree: Path, name: str, ref: str) -> Path:
 def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dict:
     """One run of the check's command at `commit` in its checkout, holding its locks, with the whole output saved."""
     from contextlib import ExitStack
-    checked = repository.git(tree, "checkout", "--quiet", "--force", "--detach", commit)
-    cleaned = repository.git(tree, "clean", "-ffdq") if checked.returncode == 0 else checked
+    guard = locks.take_file_lock(tree.parent / f".{tree.name}.attempt")
+    if guard is None:
+        return {"exit": MAIN_CHECK_UNJUDGED_EXIT, "cause": "checkout", "seconds": 0,
+                "tail": "a surviving check still owns this checkout"}
+    with guard:
+        checked = repository.git(tree, "checkout", "--quiet", "--force", "--detach", commit)
+        cleaned = repository.git(tree, "clean", "-ffdq") if checked.returncode == 0 else checked
     started = time.time()
     cause = None
+    metrics: dict = {}
     if cleaned.returncode:
         code, out, err = MAIN_CHECK_UNJUDGED_EXIT, cleaned.stdout, cleaned.stderr
         cause = "checkout"
@@ -161,7 +177,9 @@ def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dic
         with ExitStack() as stack:
             uses = [stack.enter_context(locks.held(lock, tree)) for lock in spec["locks"]]
             code, out, err = processes.run_proc(spec["command"], tree, spec["timeout_s"], shell=True,
-                                                env=worktrees.build_output_env(tree, spec, "main-check-" + folder.name))
+                                                env={**(worktrees.build_output_env(tree, spec, "main-check-" + folder.name) or os.environ),
+                                                     **checkouts.verification_tree_env(tree)},
+                                                admission_wait_s=spec["timeout_s"], admission_metrics=metrics)
             for use in uses:
                 use["exit"] = code
     stem = folder / "logs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{commit[:12]}-{os.getpid()}-{int(started * 1000) % 1000:03d}"
@@ -175,7 +193,7 @@ def main_check_attempt(tree: Path, commit: str, spec: dict, folder: Path) -> dic
     except OSError:
         pass
     cause = cause or check_infrastructure(code, out + "\n" + err)
-    return {"exit": code, "seconds": round(time.time() - started, 1), "at": helpers.now(), "load": machine_load(),
+    return {"exit": code, "seconds": round(time.time() - started, 1), "at": helpers.now(), "load": machine_load(), **metrics,
             **saved,
             **({"cause": cause} if cause else {}),
             **({"timed_out": True} if code == 124 else {}),

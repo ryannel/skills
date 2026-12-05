@@ -221,7 +221,9 @@ def merge_test_attempt(tree: Path, prof: dict, runs: list[dict]) -> dict:
         run = {**setup, "reused": False}
     else:
         run = item_checks.run_check(tree, prof["test_command"], prof.get("test_command_lock"), MERGE_TEST_TIMEOUT_S,
-                                    prof.get("plans"), hold_limit=False, lock_wait_s=MERGE_RESOURCE_WAIT_S)
+                                    prof.get("plans"), hold_limit=False, lock_wait_s=MERGE_RESOURCE_WAIT_S,
+                                    env=prof.get("verification_env"),
+                                    verification_context=prof.get("verification_context"))
     if not run["reused"]:
         runs.append(run)
     output = run["out"] + "\n" + run["err"]

@@ -15,6 +15,7 @@ MODULES = (
     "terms",
     "helpers",
     "runtime",
+    "verification",
     "processes",
     "commandline",
     "repository",

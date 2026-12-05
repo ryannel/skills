@@ -1,6 +1,7 @@
 """The merge queue: batching merge requests, testing them together and splitting a failure."""
 from __future__ import annotations
 
+import uuid
 import json
 import os
 import shlex
@@ -8,6 +9,9 @@ import sys
 import time
 from pathlib import Path
 
+from orchestrate import config
+from orchestrate import verification
+from orchestrate import item_checks
 from orchestrate import helpers
 from orchestrate import processes
 from orchestrate import commandline
@@ -21,13 +25,10 @@ from orchestrate import main_branch_checks
 from orchestrate.merge import landing
 
 
-# Each `merge` puts a request in a queue in the repository's loop folder and waits for its result. One waiting
-# `merge` at a time runs the queue: it takes every request waiting, rebases them in the order they arrived onto a
-# checkout of the main branch's tip, and verifies the group before taking more requests. One request waiting
-# alone lands as before, by `land` in its own worktree. In Thrum about eleven builders merged one at a time, each
-# running a test command of several minutes under the merge lock, so merges queued behind each other and the test
-# command ran once per builder rather than once per landing.
-# The script's own records don't queue: they land by `land` without the test command, as before.
+# Requests retain their pinned commits while one waiting caller drives durable FIFO turns. A turn performs at
+# most one check attempt; passing groups publish immediately and failed groups retain applicable diagnosis.
+# Record landings keep their separate lane. The queue lock chooses a driver; attempt leases protect checkouts
+# after that driver dies. Publication intents reconcile uncertain pushes before dead-request cleanup.
 MERGE_QUEUE = "merge-queue"
 QUEUE_POLL_S = 0.5  # how often a waiting `merge` looks for its result, or for the queue to run
 QUEUE_REPORT_S = 60  # how often a waiting `merge` looks at its place in the queue, printing it when it changes
@@ -37,7 +38,7 @@ def queue_position(folder: Path, rid: str) -> str:
     """Where request `rid` is: how many requests are ahead of it, and who is testing a group."""
     ahead = sum(1 for path in folder.glob("*.json")
                 if path.stem < rid and not path.with_suffix(".result").exists())
-    holder = next((t for t in locks.lock_tickets(folder / "locks" / "merge") if t["state"] == "hold"), None) or {}
+    holder = next((t for t in locks.lock_tickets(folder.parent / "locks" / "merge") if t["state"] == "hold"), None) or {}
     who = (f"; the merge lock is held by pid {holder['pid']} in {holder.get('worktree') or 'its worktree'}"
            if holder.get("pid") else "")
     return f"waiting in the merge queue with {helpers.plural(ahead, 'request')} ahead{who}"
@@ -113,7 +114,7 @@ def queue_merge(worktree: Path, prof: dict, check: bool, base: str) -> dict:
                 time.sleep(QUEUE_POLL_S)
                 continue
             try:
-                run_queue(worktree, until=rid)
+                run_queue(worktree, until=rid, once=True)
             finally:
                 handle.close()
             if not answer.exists():
@@ -139,25 +140,16 @@ def waiting_requests(folder: Path) -> list[dict]:
     return out
 
 
-def run_queue(worktree: Path, until: str) -> None:
-    """Runs the oldest group to a verdict under the queue lock."""
-    folder = queue_folder(worktree)
-    if (folder / f"{until}.result").exists():
-        return
-    waiting = waiting_requests(folder)
-    if not any(r["id"] == until for r in waiting):
-        return
-    setup = waiting[0]["setup"]
-    batch = [r for r in waiting if r.get("setup") == setup and bool(r.get("check")) == bool(waiting[0].get("check"))]
-    try:
-        results = land_requests(worktree, setup, batch)
-    except Exception as e:  # a result for each request beats waiters that loop on the same error
-        results = {r["id"]: {"ok": False, "detail": f"the merge queue failed with {type(e).__name__}: {e}. "
-                                                    "Nothing of yours landed; run merge again"} for r in batch}
-    for r in batch:
-        result = results.get(r["id"]) or {
-            "ok": False, "detail": "the merge queue gave no result for this request; run merge again"}
-        helpers.write_atomic(folder / f"{r['id']}.result", result)
+def run_queue(worktree: Path, until: str, once: bool = False) -> None:
+    """Advance durable FIFO turns. Queue callers yield their driver lock after one check."""
+    while True:
+        folder = queue_folder(worktree)
+        if (folder / f"{until}.result").exists():
+            return
+        if not turn_queue(worktree):
+            return
+        if once:
+            return
 
 
 def request_problem(req: dict) -> str | None:
@@ -454,7 +446,7 @@ def build_batch(tree: Path, base: str, group: list[dict], results: dict,
             repository.git(tree, "clean", "-ffdq")
             results[r["id"]] = {"ok": False, "conflicts": files, "detail": (
                 (f"Your branch conflicts in {', '.join(files)} with the main branch's tip and the branches ahead of "
-                 "it in the merge queue, which landed before this result was written. " if files else
+                 "it in this candidate. This comparison does not imply those branches landed. " if files else
                  f"Your branch couldn't be rebased onto the main branch's tip: {(rb.stdout + rb.stderr).strip()[-400:]} ")
                 + "Nothing of yours landed. Fetch, rebase onto the main branch, resolve the conflicts, commit, and "
                   "run merge again")}
@@ -512,3 +504,353 @@ def batch_upstream(tree: Path, req: dict, prior: str, head: str, final: str) -> 
                         "every check on the merged tip after your turn, so take again only the captures for "
                         "inspected items that these could change",
             "upstream_files": shown + ([f"... and {len(paths) - len(shown)} more"] if len(paths) > len(shown) else [])}
+
+
+TURN_VERSION = 1
+
+
+def turn_task(requests: list[dict], budget: int = landing.LAND_TRIES, after: list | None = None) -> dict:
+    return {"id": uuid.uuid4().hex, "requests": requests, "budget": budget, "after": after or [],
+            "ready_at": time.time_ns(), "phase": "prepare", "attempts": [], "baseline": [], "runs": 0}
+
+
+def turn_result(folder: Path, requests: list[dict], result: dict) -> None:
+    for request in requests:
+        verification.verification_write(folder / f"{request['id']}.result", result)
+
+
+def turn_unjudged(detail: str) -> dict:
+    return {"ok": False, "detail": detail + ". The merge is unjudged; no regression was attributed. Run merge again."}
+
+
+def turn_ref(task: dict, name: str) -> str:
+    return f"refs/orchestrate/merge-turns/{task['id']}/{name}"
+
+
+def turn_finish(worktree: Path, state: dict, task: dict) -> None:
+    state["tasks"] = [t for t in state["tasks"] if t["id"] != task["id"]]
+    # Keep objects until the completed state has reached disk. Refs are retired by the next turn.
+    state.setdefault("retired", []).extend([turn_ref(task, "base"), turn_ref(task, "candidate")])
+
+
+def turn_evidence_key(tree: Path, prof: dict, ref: str, context: dict) -> str:
+    return helpers.text_hash(json.dumps([turn_content(tree, ref, prof), merge_setup(prof), context], sort_keys=True))
+
+
+def turn_remember_pass(state: dict, tree: Path, prof: dict, commit: str, proof: dict) -> None:
+    passes = state.setdefault("passes", {})
+    if not proof.get("verification_context"):
+        return
+    key = turn_evidence_key(tree, prof, commit, proof["verification_context"])
+    passes.pop(key, None)
+    passes[key] = {"commit": commit, "proof": proof}
+    while len(passes) > 64:
+        passes.pop(next(iter(passes)))
+
+
+def turn_passing_base(state: dict, tree: Path, prof: dict, base: str) -> bool:
+    return turn_evidence_key(tree, prof, base, turn_context(tree, prof, base)) in state.get("passes", {})
+
+
+def turn_split_or_reject(worktree: Path, folder: Path, state: dict, task: dict, tree: Path) -> None:
+    prof = task["requests"][0]["setup"]
+    if len(task["requests"]) == 1:
+        turn_result(folder, task["requests"], {**landing.merge_candidate_result(prof, "fail", turn_failure(task["attempts"])),
+                                              "rejected": True})
+    else:
+        half = len(task["requests"]) // 2
+        first, rest = task["requests"][:half], task["requests"][half:]
+        references = task.get("evidence_refs", []) + [turn_ref(task, name) for name in ("base", "candidate")]
+        left = turn_task(first, task["budget"])
+        left["evidence_refs"] = references
+        state["tasks"].append(left)
+        child = turn_task(rest, task["budget"], [r["id"] for r in first])
+        child["evidence_refs"] = references
+        # Keep diagnosis only where both its acceptance inputs and its selection context remain identical.
+        # Publishing a prefix can change a base-sensitive command, even when the candidate's files match.
+        child["prior_failure"] = {"key": turn_evidence_key(tree, prof, task["candidate"], turn_context(tree, prof, task["base"])),
+                                   "attempts": task["attempts"], "base": task["base"]}
+        state["tasks"].append(child)
+    turn_finish(worktree, state, task)
+
+
+def turn_recover_publication(worktree: Path, folder: Path, state: dict) -> bool:
+    intent = state.get("publication")
+    if not intent:
+        return True
+    prof = intent["setup"]
+    try:
+        tip = repository.tip(worktree, prof)
+    except helpers.TipError:
+        return False  # an ambiguous remote outcome cannot become "nothing landed"
+    if repository.is_ancestor(worktree, intent["final"], tip):
+        if intent.get("proof"):
+            turn_remember_pass(state, worktree, prof, intent["final"], intent["proof"])
+        for row in intent["landed"]:
+            request = row["request"]
+            checkouts.note_landed(worktree, row["commits"], request.get("module"), request.get("building"))
+            verification.verification_write(folder / f"{request['id']}.result", row["result"])
+        state.setdefault("retired", []).extend([f"refs/orchestrate/merge-turns/{intent['task']}/{name}"
+                                                for name in ("base", "candidate")])
+        state["tasks"] = [task for task in state["tasks"] if task["id"] != intent["task"]]
+    else:
+        # A fresh authoritative tip proves this publication did not land. Retry from that tip.
+        for task in state["tasks"]:
+            if task["id"] == intent["task"]:
+                changed = repository.git(worktree, "diff", "--name-only", task["base"], tip, "--", ".",
+                                         f":(exclude){prof.get('plans') or 'docs/plans'}/").stdout.strip()
+                if tip != task["base"] and not changed:
+                    task["phase"] = "publish"
+                else:
+                    task["budget"] -= 1
+                    task["phase"] = "prepare"
+                    task["attempts"], task["baseline"] = [], []
+    state.pop("publication", None)
+    return True
+
+
+def turn_queue(worktree: Path) -> bool:
+    """One durable scheduling boundary, including at most one external check attempt."""
+    folder = queue_folder(worktree)
+    path = folder / "turns" / "state.json"
+    state = verification.verification_read(path) if path.exists() else {"version": TURN_VERSION, "tasks": []}
+    if state.get("version") != TURN_VERSION:
+        raise RuntimeError("unknown merge queue format; use the matching orchestrator before resuming the queue")
+    if not turn_recover_publication(worktree, folder, state):
+        return False
+    verification.verification_write(path, state)
+    for ref in state.pop("retired", []):
+        if any(ref in task.get("evidence_refs", []) for task in state["tasks"]):
+            state.setdefault("retired", []).append(ref)
+        else:
+            repository.git(worktree, "update-ref", "-d", ref)
+    waiting = waiting_requests(folder)
+    live = {r["id"]: r for r in waiting}
+    assigned = {r["id"] for task in state["tasks"] for r in task["requests"]}
+    fresh = [r for r in waiting if r["id"] not in assigned]
+    while fresh:
+        first = fresh[0]
+        group = [r for r in fresh if r["setup"] == first["setup"] and bool(r["check"]) == bool(first["check"])]
+        task = turn_task(group)
+        # Requests received during the previous attempt precede its continuation.
+        task["ready_at"] = int(first["id"].split("-")[0]) if first["id"].split("-")[0].isdigit() else 0
+        state["tasks"].append(task)
+        fresh = [r for r in fresh if r not in group]
+    for task in list(state["tasks"]):
+        valid = []
+        for request in task["requests"]:
+            if request["id"] not in live:
+                continue
+            if problem := request_problem(request):
+                turn_result(folder, [request], turn_unjudged(problem))
+            else:
+                valid.append(request)
+        if not valid:
+            turn_finish(worktree, state, task)
+        elif valid != task["requests"]:
+            task.update(requests=valid, phase="prepare", attempts=[], baseline=[])
+    runnable = [t for t in state["tasks"] if not any(rid in live for rid in t.get("after", []))]
+    if not runnable:
+        verification.verification_write(path, state)
+        return False
+    task = min(runnable, key=lambda t: t["ready_at"])
+    if task["budget"] <= 0:
+        turn_result(folder, task["requests"], turn_unjudged(
+            f"Main kept changing during verification; the freshness budget was exhausted. Evidence: {path.parent}"))
+        turn_finish(worktree, state, task)
+    else:
+        with locks.held("merge", worktree):
+            lease_path = checkouts.attempt_lease_path(worktree, checkouts.BATCH_TREE)
+            lease_path.parent.mkdir(parents=True, exist_ok=True)
+            guard = locks.take_file_lock(lease_path)
+            if guard is None:
+                return False  # a surviving attempt still owns the candidate
+            guard.close()  # the queue driver lock covers preparation until the child inherits its lease
+            try:
+                turn_advance(worktree, folder, path, state, task, lease_path)
+            except locks.LockWaitExpired as error:
+                turn_result(folder, task["requests"], landing.merge_lock_wait_result(error))
+                turn_finish(worktree, state, task)
+            except helpers.TipError as error:
+                turn_result(folder, task["requests"], turn_unjudged(str(error)))
+                turn_finish(worktree, state, task)
+    task["ready_at"] = time.time_ns()
+    verification.verification_write(path, state)
+    return True
+
+
+def turn_prepare(worktree: Path, state: dict, task: dict, folder: Path, tip: str) -> Path | None:
+    prof = task["requests"][0]["setup"]
+    tree = checkouts.verify_tree(worktree, checkouts.BATCH_TREE, tip)
+    results: dict = {}
+    built = build_batch(tree, tip, task["requests"], results, prof)
+    kept = {r["id"] for r, _, _ in built}
+    deferred = [r for r in task["requests"] if r["id"] not in kept]
+    if built and deferred:
+        state["tasks"].append(turn_task(deferred, task["budget"], list(kept)))
+    else:
+        for request in deferred:
+            turn_result(folder, [request], results[request["id"]])
+    if not built:
+        turn_finish(worktree, state, task)
+        return None
+    task.update(requests=[r for r, _, _ in built], base=tip, candidate=built[-1][2],
+                built=[[r, prior, head] for r, prior, head in built], phase="candidate", attempts=[], baseline=[])
+    for name in ("base", "candidate"):
+        repository.git(tree, "update-ref", turn_ref(task, name), task[name])
+    prior = task.get("prior_failure")
+    if prior and prior["key"] == turn_evidence_key(tree, prof, task["candidate"], turn_context(tree, prof, task["base"])) and \
+            turn_passing_base(state, tree, prof, tip):
+        task["attempts"] = prior["attempts"]
+        task["phase"] = "baseline" if main_branch_checks.main_check_verdict(task["attempts"])[0] == "fail" else "candidate"
+    return tree
+
+
+def turn_content(tree: Path, ref: str, prof: dict) -> str:
+    listing = repository.git(tree, "ls-tree", "-r", ref)
+    if listing.returncode:
+        raise helpers.TipError(f"could not identify verification inputs at {ref}: {listing.stderr}")
+    plans = (prof.get("plans") or "docs/plans").rstrip("/") + "/"
+    return "\n".join(line for line in listing.stdout.splitlines()
+                     if not line.partition("\t")[2].startswith(plans))
+
+
+def turn_context(tree: Path, prof: dict, base: str) -> dict:
+    return {"version": 1, "base": helpers.text_hash(turn_content(tree, base, prof)), "setup": merge_setup(prof)}
+
+
+def turn_failure(attempts: list[dict]) -> dict:
+    return {**attempts[-1], "failed_tests": item_checks.failed_tests(attempts),
+            "attempt_tests": [sorted(item_checks.failed_test_labels(a)) if a["exit"] else [] for a in attempts]}
+
+
+def turn_advance(worktree: Path, folder: Path, path: Path, state: dict, task: dict, lease: Path) -> None:
+    prof = task["requests"][0]["setup"]
+    tip = repository.tip(worktree, prof)
+    if task.get("inflight"):
+        turn_result(folder, task["requests"], turn_unjudged(
+            f"The previous merge driver stopped during a check. Retained evidence: {path.parent}"))
+        turn_finish(worktree, state, task)
+        return
+    if task["phase"] != "prepare" and tip != task["base"]:
+        changed = repository.git(worktree, "diff", "--name-only", task["base"], tip, "--", ".",
+                                 f":(exclude){prof.get('plans') or 'docs/plans'}/").stdout.strip()
+        if changed:
+            task["budget"] -= 1
+            task["phase"] = "prepare"
+            if task["budget"] <= 0:
+                return
+        else:
+            # Rebase records without reusing proof for changed acceptance inputs.
+            previous = task.copy()
+            tree = turn_prepare(worktree, state, task, folder, tip)
+            if tree is None:
+                return
+            old_key = turn_content(tree, previous["candidate"], prof)
+            new_key = turn_content(tree, task["candidate"], prof)
+            if old_key == new_key and task["requests"] == previous["requests"]:
+                task.update(phase=previous["phase"], attempts=previous["attempts"], baseline=previous["baseline"])
+    if task["phase"] == "prepare":
+        tree = turn_prepare(worktree, state, task, folder, tip)
+        if tree is None:
+            return
+    else:
+        tree = checkouts.verify_tree(worktree, checkouts.BATCH_TREE,
+                                    task["base"] if task["phase"] == "baseline" else task["candidate"])
+    if not prof.get("test_command") or not any(r["check"] for r in task["requests"]):
+        turn_publish(worktree, tree, folder, path, state, task, {})
+        return
+    phase = task["phase"]
+    if phase == "baseline" and turn_passing_base(state, tree, prof, task["base"]):
+        turn_split_or_reject(worktree, folder, state, task, tree)
+        return
+    if phase == "publish":
+        turn_publish(worktree, tree, folder, path, state, task, task.get("verdict", {}))
+        return
+    task["inflight"] = True
+    verification.verification_write(path, state)
+    attempts_folder = path.parent / "attempts"
+    attempts_folder.mkdir(exist_ok=True)
+    run_prof = {**prof, "verification_context": turn_context(tree, prof, task["base"]),
+                "verification_env": {"ORCHESTRATE_ATTEMPT_DIR": str(attempts_folder),
+                                     "ORCHESTRATE_ATTEMPT_LEASE": str(lease)}}
+    runs: list = []
+    attempt = landing.merge_test_attempt(tree, run_prof, runs)
+    attempt["verification_context"] = run_prof["verification_context"]
+    task.pop("inflight", None)
+    task["runs"] += len(runs)
+    # Full output is already saved with the check. Keep its diagnostics and a useful tail in the journal.
+    attempt = {**attempt, "out": attempt.get("out", "")[-2000:], "err": attempt.get("err", "")[-2000:]}
+    attempts = task["baseline" if phase == "baseline" else "attempts"]
+    if phase == "baseline" and attempt.get("problem"):
+        attempt["cause"] = "checkout"
+    attempts.append(attempt)
+    verdict, cause = main_branch_checks.main_check_verdict(attempts)
+    stopped = attempt.get("cause") == "stopped"
+    timed_group = phase == "candidate" and attempt.get("cause") == "timeout" and len(task["requests"]) > 1
+    if phase == "candidate":
+        if verdict == "pass":
+            task["verdict"] = landing.merge_candidate_result(prof, "flake" if cause == "load_or_flake" else "pass",
+                                                             turn_failure(attempts))
+            task["phase"] = "publish"
+            turn_publish(worktree, tree, folder, path, state, task, task["verdict"])
+        elif not stopped and len(attempts) < 2 and not timed_group:
+            return
+        elif (verdict == "fail" and cause != "checkout") or timed_group:
+            task["phase"] = "baseline"
+            if turn_passing_base(state, tree, prof, task["base"]):
+                turn_split_or_reject(worktree, folder, state, task, tree)
+        else:
+            turn_result(folder, task["requests"], landing.merge_candidate_result(prof, "unjudged", turn_failure(attempts)))
+            turn_finish(worktree, state, task)
+    elif verdict == "pass":
+        turn_remember_pass(state, tree, prof, task["base"], attempt)
+        turn_split_or_reject(worktree, folder, state, task, tree)
+    elif stopped or len(attempts) >= 2:
+        failure = turn_failure(attempts)
+        plans = (prof.get("plans") or "docs/plans").rstrip("/")
+        code_commit = repository.git(tree, "log", "-1", "--format=%H", task["base"], "--", ".",
+                                     f":(exclude){plans}/", f":(exclude){config.PROFILE_FILE}").stdout.strip()
+        broken = {"commit": task["base"], "code_commit": code_commit, "exit": failure["exit"],
+                  "err": failure["err"][-400:], "failed_tests": failure["failed_tests"],
+                  **({"cause": cause if cause != "unconfirmed" else failure.get("cause") or "unconfirmed"}
+                     if verdict != "fail" or cause else {})}
+        turn_result(folder, task["requests"], landing.main_broken_result(prof["test_command"], broken))
+        turn_finish(worktree, state, task)
+
+
+def turn_publish(worktree: Path, tree: Path, folder: Path, path: Path, state: dict, task: dict, verdict: dict) -> None:
+    prof = task["requests"][0]["setup"]
+    # A requester can disappear or edit its work while the external command runs.
+    if any(not (folder / f"{r['id']}.json").exists() or not processes.pid_alive(r.get("pid")) or request_problem(r)
+           for r in task["requests"]):
+        task["phase"] = "prepare"
+        return
+    if repository.git(tree, "status", "--porcelain").stdout.strip():
+        turn_result(folder, task["requests"], turn_unjudged("Verification changed the candidate checkout"))
+        turn_finish(worktree, state, task)
+        return
+    current = repository.tip(worktree, prof)
+    if current != task["base"]:
+        task["phase"] = "publish"
+        return  # the next turn revalidates/rebases it, including package order
+    for request in task["requests"]:
+        if request.get("building") and (problem := landing.merge_order_problem(tree, prof, current, request["building"])):
+            turn_result(folder, task["requests"], turn_unjudged(problem))
+            turn_finish(worktree, state, task)
+            return
+    names = [r.get("branch") or Path(r["worktree"]).name for r in task["requests"]]
+    landed = []
+    for place, (request, prior, head) in enumerate(task["built"], 1):
+        result = {**verdict, "ok": True, "detail": task["candidate"],
+                  "batch": {"id": task["id"], "landed": names, "your_place": place, "test_runs": task["runs"],
+                            "note": batch_note(task["id"], place, names, task["runs"], prof)},
+                  **batch_upstream(tree, request, prior, head, task["candidate"])}
+        landed.append({"request": request, "commits": repository.git(tree, "rev-list", f"{prior}..{head}").stdout.split(),
+                       "result": result})
+    state["publication"] = {"task": task["id"], "setup": prof, "final": task["candidate"], "landed": landed,
+                            "proof": next((a for a in reversed(task["attempts"]) if not a["exit"]), None)}
+    verification.verification_write(path, state)
+    publish_batch(worktree, tree, prof, task["base"], task["candidate"])
+    # Includes lost acknowledgements and advances after publication, not just a successful push exit.
+    turn_recover_publication(worktree, folder, state)

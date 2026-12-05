@@ -6,6 +6,16 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.9.0": [
+        "Merge diagnosis now yields between check attempts, and passing groups return without waiting for "
+        "unrelated failures. Saved continuations and publication intent survive a queue driver restart. "
+        "Let old merge drivers and requests finish before upgrading; do the same before rolling back.",
+        "Verification proof includes its comparison base and setup. Publishing other work can require "
+        "fresh checks; an earlier pass on different inputs does not authorize a merge.",
+        "Check supervisors and participating detached tests retain ownership of verification checkouts "
+        "until they drain. Admission waiting is timed separately from execution and remains unjudged "
+        "when it expires. Project check wrappers can report this phase without changing acceptance limits.",
+    ],
     "3.8.0": [
         "The lead, planner, builder and reviewer guidance now centers on the agreed outcome, relevant context and "
         "agent judgment. Read the updated role skill on adoption. Product leads deliver their product; improving "

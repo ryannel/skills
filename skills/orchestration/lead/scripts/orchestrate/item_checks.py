@@ -96,7 +96,7 @@ def files_key(tree: Path, plans: str | None, reads: list[str] | None = None) -> 
 
 def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plans: str | None = None,
               save: bool = True, reads: list[str] | None = None, env: dict | None = None,
-              hold_limit: bool = True, lock_wait_s: float | None = None) -> dict:
+              hold_limit: bool = True, lock_wait_s: float | None = None, verification_context: dict | None = None) -> dict:
     """Runs one check in `tree`, under `lock` if it names one, unless the same command already passed on the same
     files (the files its item `reads`, when it names them, or else the whole tree, as `files_key` says), and saves
     its stdout and stderr to files under `<git common dir>/orchestrate/checks/`. Returns `exit`,
@@ -118,9 +118,13 @@ def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plan
     before = repository.git(tree, "status", "--porcelain", "-z").stdout if key and reads else None
     # `env` adds variables for the check, which don't change what it tests, so a pass is reused whatever they hold
     name = helpers.text_hash(command)[:16]
-    memo = folder / f"{key[:24]}-{name}.json" if key else None
+    input_key = key
+    context_suffix = ("-" + helpers.text_hash(json.dumps(verification_context, sort_keys=True))[:16]
+                      if verification_context is not None else "")
+    memo = folder / f"{key[:24]}-{name}{context_suffix}.json" if key else None
     output_env = worktrees.build_output_env(tree)
-    full_env = {**(output_env or os.environ), **(env or {})} if env or output_env else None
+    ownership = checkouts.verification_tree_env(tree) if folder else {}
+    full_env = {**(output_env or os.environ), **ownership, **(env or {})} if env or output_env or ownership else None
     if memo and memo.exists():
         try:
             saved = json.loads(memo.read_text())
@@ -130,19 +134,22 @@ def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plan
             return {"exit": 0, "out": "", "err": "", "stdout": saved.get("stdout"), "stderr": saved.get("stderr"),
                     "reused": saved.get("at") or True}
     started = time.time()
+    metrics: dict = {}
     if lock:
         deadline = time.monotonic() + lock_wait_s if lock_wait_s is not None else None
         with locks.held(lock, tree, what=command, deadline=deadline) as use:
             limit = use.get("limit_s") if hold_limit else None
             code, out, err = processes.run_proc(command, tree, min(timeout_s, limit) if limit else timeout_s,
                                                 shell=True,
-                                                env=full_env)
+                                                env=full_env, admission_wait_s=lock_wait_s if lock_wait_s is not None else timeout_s,
+                                                admission_metrics=metrics)
             if code == 124 and limit and limit <= timeout_s:
                 use["stopped"] = "hold limit"
                 err += "\n" + lock_rules.hold_limit_note(lock, limit, command)
             use["exit"] = code
     else:
-        code, out, err = processes.run_proc(command, tree, timeout_s, shell=True, env=full_env)
+        code, out, err = processes.run_proc(command, tree, timeout_s, shell=True, env=full_env, admission_wait_s=lock_wait_s if lock_wait_s is not None else timeout_s,
+                                                admission_metrics=metrics)
     seconds = round(time.time() - started, 1)
     paths = {"stdout": None, "stderr": None}
     if folder:
@@ -156,12 +163,13 @@ def run_check(tree: Path, command: str, lock: str | None, timeout_s: float, plan
         except OSError:
             pass
     note_row(tree, CHECK_RUNS_FILE, {"command": command, "exit": code, "started_s": round(started, 1),
-                                     "seconds": seconds, "lock": lock, **{k: v for k, v in paths.items() if v},
+                                     "seconds": seconds, "lock": lock, **metrics, **{k: v for k, v in paths.items() if v},
                                      "role": os.environ.get("ORCHESTRATE_ROLE") or "script"})
-    if memo and code == 0 and files_key(tree, plans, reads) == key and \
+    if memo and code == 0 and files_key(tree, plans, reads) == input_key and \
             (before is None or repository.git(tree, "status", "--porcelain", "-z").stdout == before):
         try:
             helpers.write_json(memo, {"command": command, "exit": 0, "at": helpers.now(), **paths,
+                                      **({"verification_context": verification_context} if verification_context is not None else {}),
                                       "role": os.environ.get("ORCHESTRATE_ROLE") or "script"})
         except OSError:
             pass
@@ -217,8 +225,10 @@ def run_setup(tree: Path, prof: dict) -> dict | None:
     except (OSError, ValueError, AttributeError):
         pass
     registry.loop_note(step="running the setup command")
-    code, out, err = processes.run_proc(command, tree, SETUP_TIMEOUT_S, shell=True, env=worktrees.build_output_env(tree,
-                                                                                                                   prof))
+    code, out, err = processes.run_proc(command, tree, SETUP_TIMEOUT_S, shell=True,
+                                      env={**(worktrees.build_output_env(tree, prof) or os.environ),
+                                           **checkouts.verification_tree_env(tree), **(prof.get("verification_env") or {})},
+                                      admission_wait_s=SETUP_TIMEOUT_S)
     if code != 0:
         if mark:
             mark.unlink(missing_ok=True)
