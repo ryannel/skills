@@ -33,8 +33,9 @@ A surface can answer every question and still feel awkward to use when its contr
 While walking the app, judge each surface as a product designer as well as an engineer:
 
 - **Borrow proven patterns over ad-hoc layouts.** When a view has an established modern convention (API references, schema and ER visualizers, triage queues, command palettes, diff views), follow the clarity and ergonomics of leading tools in that space rather than inventing a bespoke layout.
-- **Inspect the actual rendered pixels in every theme.** Check Light, Dark and System modes (if supported), plus hover, scroll, zoom/pan and narrow widths where relevant. Watch for clipped text, broken padding, low-contrast or invisible text, outer-page scroll jumps, overlapping labels and awkward wrapping.
-- **Fix causes in shared building blocks.** Prefer a single source of truth for data lookup and cohesive, reusable UI components over one-off patches on individual pages.
+- **Inspect the actual rendered pixels in every theme.** Check Light, Dark and System modes (if supported), plus hover, zoom/pan and narrow widths where relevant. Watch for clipped text, low-contrast or invisible text, outer-page scroll jumps, overlapping labels and awkward wrapping.
+- **Check shell parity, alignment and real scrolling across sibling views.** Screenshots alone often miss zero outer padding or misaligned columns because well-padded inner cards look intentional at a glance, and `fullPage` captures hide trapped scroll containers. Across sibling tabs, sub-views and modes, verify both visually and with `getBoundingClientRect()` (when scripting the browser) that the content container aligns with the header container, keeps breathing room below sticky headers and at viewport edges, and actually scrolls to the bottom when tall instead of clipping under `overflow: hidden`.
+- **Fix causes in shared building blocks.** Prefer a single source of truth for data lookup and a shared layout shell or scroll container over one-off wrappers on individual tabs or pages.
 
 ## Keep a living UX map
 
@@ -57,7 +58,7 @@ Focus the map on surfaces, the questions they raise, the expected transitions an
 A dogfood pass is done when:
 
 1. Every surface and edge in the navigation graph has been exercised forward and backward in a real browser against a live build of the app.
-2. You have visually inspected screenshots of each changed or audited surface in every supported theme — never claim a UI looks right from DOM text or code alone.
+2. You have visually inspected screenshots of each changed or audited surface in every supported theme, and verified outer padding, header-to-body alignment and real vertical scrolling across sibling tabs or views — never claim a UI looks right from DOM text or code alone.
 3. The app builds cleanly, existing tests pass, and the browser walk produces zero console or runtime errors.
 4. `docs/ux-map.md` reflects the verified navigation graph and lists any remaining gaps that need a product decision.
 
