@@ -94,7 +94,7 @@ def builder_runs(loops: list[dict]) -> list[dict]:
     builder is due back and every slot is taken, it waits for one, ahead of any new run."""
     def holding(r: dict) -> bool:
         return r.get("role") == "review" or r.get("role") == "build" and not r.get("checks_only") and \
-            r.get("step") not in (WAITING_FOR_SLOT, WAITING_FOR_QUIET)
+            r.get("builder_slot") is not False and r.get("step") not in (WAITING_FOR_SLOT, WAITING_FOR_QUIET)
     # a `plan` going through its steps (a planner, then the design review) holds no builder slot, though its design
     # review step is a review; records from before `origin` mark a plan's steps by its task
     def builds(r: dict) -> bool:
@@ -102,8 +102,13 @@ def builder_runs(loops: list[dict]) -> list[dict]:
             (r.get("origin") or ("plan" if r.get("task") else "run")) == "run"
     parents = {r.get("pid") for r in loops if builds(r)}
     step_of = {r.get("steps_parent"): r for r in loops if r.get("steps_parent") in parents}
-    return [r for r in loops if builds(r) and
-            (r.get("pid") not in step_of or holding(step_of[r.get("pid")])) or
+    def parent_holding(r: dict) -> bool:
+        child = step_of.get(r.get("pid"))
+        if child and (child.get("role") == "plan" or child.get("checks_only") or
+                      child.get("step") in (WAITING_FOR_SLOT, WAITING_FOR_QUIET)):
+            return False
+        return r.get("builder_slot") is not False or bool(child and child.get("role") == "build" and holding(child))
+    return [r for r in loops if builds(r) and parent_holding(r) or
             r.get("role") == "build" and holding(r) and r.get("steps_parent") not in parents]
 
 

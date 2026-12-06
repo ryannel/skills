@@ -50,8 +50,16 @@ def step_words(then: dict | None, upgrade: str | None = None) -> list[str] | Non
     if not argv or len(argv) < 3 or argv[0] != "python3" or argv[1] not in (str(config.LOOP), upgrade):
         return None
     words = [str(w) for w in argv[2:]]
-    if any(w in ("&&", "||", ";", "|") or evidence.PLACEHOLDER.search(w) for w in words):
-        return None
+    # Prose arguments carry quoted reports, including the script's own examples. Embedded placeholders in
+    # that context need no answer; a whole missing value, or a hole in a path or identifier, still does.
+    prose = {"--task", "--message", "--brief", "--why", "--retry-reason", "--human-rule"}
+    for i, word in enumerate(words):
+        flag, equal, value = word.partition("=")
+        text = flag in prose if equal else i > 0 and words[i - 1] in prose
+        value = value if equal and flag.startswith("--") else word
+        if word in ("&&", "||", ";", "|") or evidence.PLACEHOLDER.search(value) and (
+                not text or evidence.PLACEHOLDER.fullmatch(value.strip())):
+            return None
     return words
 
 

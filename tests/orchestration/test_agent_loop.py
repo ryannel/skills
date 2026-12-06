@@ -1553,7 +1553,7 @@ class Loops(Repo):
         code = (f"import sys, time; sys.path.insert(0, {str(SCRIPTS)!r}); import agent_loop; from pathlib import Path\n"
                 f"wt = Path({str(self.wt)!r}); agent_loop.run_lock(wt, 'WATER')\n"
                 "agent_loop.loop_register(wt, 'build', module='WATER', work_package='WP1', host='codex', model='m', "
-                "effort='medium'); print('up', flush=True); time.sleep(60)\n")
+                "effort='medium'); agent_loop.admit_builder_slot(); print('up', flush=True); time.sleep(60)\n")
         proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
         self.assertEqual(proc.stdout.readline().strip(), "up")
         return proc
@@ -1616,12 +1616,15 @@ class Loops(Repo):
         self.assertIsNone(agent_loop.run_holder(self.wt / ".git/orchestrate", "WATER"))
         self.assertEqual(self.run_loop()["result"], "READY_FOR_REVIEW")  # and the module runs again
 
-    def test_bookkeeping_that_cant_be_written_never_stops_a_loop(self):
+    def test_unwritable_admission_records_stop_before_starting_a_builder(self):
         blocker = self.root / "not-a-folder"
         blocker.write_text("")
         agent_loop.LOOPS_DIR = blocker / "loops"
-        self.assertEqual(self.run_loop()["result"], "READY_FOR_REVIEW")
+        # Ordinary progress notes remain best-effort, but admission is what enforces the builder limit.
+        with self.assertRaisesRegex(SystemExit, "couldn't record builder admission"):
+            agent_loop.cmd_run(parse(agent_loop.cmd_run, module="WATER", worktree=str(self.wt)))
         self.assertEqual(agent_loop.LIVE, {})
+        self.assertFalse(self.log.exists())
 
     def test_a_loop_without_a_record_is_found_in_the_process_table(self):
         self.assertEqual((agent_loop.etime_s("1-02:03:04"), agent_loop.etime_s("05:06")), (93784.0, 306.0))
@@ -1921,7 +1924,7 @@ class WhatTheLeadSees(Repo):
         code = (f"import sys, time; sys.path.insert(0, {str(SCRIPTS)!r}); import agent_loop; from pathlib import Path\n"
                 f"wt = Path({str(self.wt)!r}); agent_loop.run_lock(wt, 'CORE')\n"
                 "agent_loop.loop_register(wt, 'build', module='CORE', work_package='WP4', host='codex', model='m', "
-                "effort='medium'); print('up', flush=True); time.sleep(60)\n")
+                "effort='medium'); agent_loop.admit_builder_slot(); print('up', flush=True); time.sleep(60)\n")
         other = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
         try:
             self.assertEqual(other.stdout.readline().strip(), "up")

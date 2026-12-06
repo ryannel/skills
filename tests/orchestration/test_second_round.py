@@ -24,7 +24,7 @@ def live(where, role, module=None, parent=None, sleep=60):
     sent SIGTERM."""
     env = dict(os.environ, **({agent_loop.STEPS_ENV: str(parent)} if parent else {}))
     code = (f"import sys, time; sys.path.insert(0, {str(SCRIPTS)!r}); import agent_loop\n"
-            f"from pathlib import Path; agent_loop.loop_register(Path({str(where)!r}), {role!r}, module={module!r})\n"
+            f"from pathlib import Path; agent_loop.loop_register(Path({str(where)!r}), {role!r}, module={module!r}, builder_slot=True)\n"
             f"print('up', flush=True); time.sleep({sleep})\n")
     proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, env=env)
     assert proc.stdout.readline().strip() == "up"

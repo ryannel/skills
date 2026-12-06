@@ -29,7 +29,7 @@ class PlanFlags(Repo):
 
     def test_a_refused_one_step_plan_keeps_its_flags_in_then_and_in_adopts_then(self):
         self.unmerged_vision()
-        result = self.plan(one_step=True, model="m-1", effort="low")
+        result = self.plan(one_step=True, model="gpt-6.2-sol", effort="low")
         self.assertEqual(result["result"], "REFUSED", result)
         then = shlex.split(result["next"]["then"]["command"])
         for flag in ("--one-step", "--model", "--effort"):

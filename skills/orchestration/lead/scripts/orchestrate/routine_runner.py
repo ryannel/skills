@@ -31,6 +31,8 @@ def run_steps(a: argparse.Namespace, argv: list[str], first_line: dict | None = 
     resume = None
     while True:
         words = routine_steps.carried(words, a, origin)
+        if words[0] == "plan":
+            registry.release_builder_slot()
         if words[0] == "run":
             steps["last_run"] = words
         named = [w for w in (commandline.argv_flag(words, "--module"), commandline.argv_flag(words,

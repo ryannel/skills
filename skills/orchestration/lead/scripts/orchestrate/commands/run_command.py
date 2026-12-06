@@ -69,9 +69,9 @@ def run_again(a: argparse.Namespace, stem: str, worktree: Path, host: str | None
         args += ["--why", why]
     if getattr(a, "quiet", False):
         args.append("--quiet")
-    if (getattr(a, "quiet", False) or host) and a.work_package:
+    if a.work_package:
         args.extend(["--work-package", a.work_package])
-    if host and (message := getattr(a, "message", None)):
+    if message := getattr(a, "message", None):
         args.extend(["--message", message])
     if getattr(a, "one_step", False) and not runtime.STEPS_PARENT:
         args.append("--one-step")
@@ -198,9 +198,18 @@ def cmd_run(a: argparse.Namespace) -> None:
         plans are read at the tip and a run that builds needn't pay for the look)."""
         return what_next.drift_fields(what_next.plan_drift(lead_tree, prof, start_tip), lead_tree, then)
 
+    def keep_refused_message(mid: str) -> None:
+        nonlocal again
+        if a.message and not getattr(a, "checks_only", False):
+            path = inbox.save_build_message(worktree, key, mid, a.message)
+            runtime.EMIT_EXTRA["pending_messages"] = [str(path)]
+            a.message = None
+            again = run_again(argparse.Namespace(**{**vars(a), "work_package": mid}), stem, worktree)
+
     def run_builder_limit(mid: str) -> int | None:
         limit = building.builder_limit(worktree, prof)
         if limit == 0 and not getattr(a, "checks_only", False):
+            keep_refused_message(mid)
             emit.emit("REFUSED", module=stem, work_package=mid, problems=["builders --set 0 holds new builders"],
                       next=commandline.next_cmd(commandline.loop_cmd("builders", "--worktree", str(worktree),
                                                                      "--clear"), "lead",
@@ -372,6 +381,8 @@ def cmd_run(a: argparse.Namespace) -> None:
         # a planner goes first
         with building.slot_lock(worktree):
             others = building.builders_running(worktree, waiting=not runtime.STEP_RETURNING)
+            if not runtime.STEP_RETURNING and len(others) < limit:
+                registry.admit_builder_slot()
         since = time.time()
         while runtime.STEP_RETURNING:
             # the builder of a run already under way, coming back after a planner, whose slot went to another
@@ -382,6 +393,7 @@ def cmd_run(a: argparse.Namespace) -> None:
                 ahead = [r for r in others if "waiting_since" in r and (r["waiting_since"], r["pid"]) < (since, os.getpid())]
                 limit = building.builder_limit(worktree, prof)
                 if limit is None or len(working) + len(ahead) < limit:
+                    registry.admit_builder_slot()
                     registry.loop_note(step=None, waiting_since=None)
                     others = working
                     break
@@ -390,6 +402,7 @@ def cmd_run(a: argparse.Namespace) -> None:
                 emit.emit("PAUSED", module=stem, work_package=mid, reason="stopped while waiting for a builder slot")
             time.sleep(building.SLOT_POLL_S)
         if limit is not None and len(others) >= limit:
+            keep_refused_message(mid)
             names = ", ".join(f"{r['module'] or '?'} {r['work_package'] or ''}".strip() for r in others)
             be = "is" if len(others) == 1 else "are"
             running = f"{helpers.plural(len(others), 'builder')} {be} already running in this repository ({names})"
@@ -409,6 +422,9 @@ def cmd_run(a: argparse.Namespace) -> None:
                       next=commandline.next_cmd(
                 commandline.loop_cmd("builders", "--worktree", str(worktree), "--set", str(len(others) + 1), "--why",
                                      "<why the machine has room for one more>"), "lead", why, then=again))
+    if limit is None and not getattr(a, "checks_only", False):
+        with building.slot_lock(worktree):
+            registry.admit_builder_slot()
     ok, holder, push_error = holds.take_hold(worktree, prof, key, mid)
     if push_error:
         why = (f"pushing the hold on {mid} to {prof['remote']} failed {holds.HOLD_PUSH_TRIES} times, and no other lead "
@@ -816,6 +832,7 @@ def cmd_run(a: argparse.Namespace) -> None:
     if a.message and not getattr(a, "checks_only", False):
         inbox.save_build_message(worktree, key, mid, a.message)
         a.message = None
+        again = run_again(a, stem, worktree)
     reconsider_plan()
 
     def wait_for_quiet() -> None:

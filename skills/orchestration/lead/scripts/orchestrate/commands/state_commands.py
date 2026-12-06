@@ -165,6 +165,11 @@ def cmd_status(a: argparse.Namespace) -> None:
             continue
         for m in e["doc"]["work_packages"]:
             flags, state = [], m.get("status")
+            if state == "not_started" and any(
+                    r.get("role") == "build" and str(r.get("module") or "").upper() == key and
+                    r.get("work_package") == m["id"] and r.get("builder_slot") is not False for r in records.values()):
+                state = "in_progress"
+                flags.append("building now; the main branch still says not_started")
             if record_file.recorded_done(m, e["record"]):
                 flags.append("in the record")
             elif m["id"] == step.get("work_package"):

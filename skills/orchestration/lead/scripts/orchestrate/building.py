@@ -301,6 +301,10 @@ def builders_running(worktree: Path, waiting: bool = False) -> list[dict]:
     except Exception:
         return []
     mine = {os.getpid(), int(runtime.STEPS_PARENT) if runtime.STEPS_PARENT else None}
+    # This run already owns its module lock. Another process for that module is a pending or losing launch,
+    # including a steps parent from an older installed copy, never another admitted builder.
+    module = str(runtime.LIVE.get("module") or "").upper() if runtime._RUN_LOCKS else None
+    loops = [r for r in loops if not module or str(r.get("module") or "").upper() != module or r.get("pid") in mine]
     return [{"module": r.get("module"), "work_package": r.get("work_package"), "pid": r.get("pid"),
              **({"waiting_since": r.get("waiting_since") or 0} if r.get("step") == routing.WAITING_FOR_SLOT else {})}
             for r in routing.builder_runs(loops) + (slot_waiters(loops) if waiting else []) if r.get("pid") not in mine]

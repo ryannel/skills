@@ -123,6 +123,7 @@ def loop_register(worktree: Path, role: str, **fields) -> None:
                   "worktree": str(worktree), "module": None, "work_package": None, "host": None, "model": None,
                   "effort": None, "path": None, "started_at": stamp, "turns": 0, "activity_at": stamp,
                   "session": None, "transcript": None, "usage": {}, "script": str(config.LOOP),
+                  **({"builder_slot": False} if role in ("build", "steps") else {}),
                   "run_lock": str(runtime._RUN_LOCKS[-1][0]) if runtime._RUN_LOCKS else None,
                   **({"steps_parent": int(runtime.STEPS_PARENT)} if runtime.STEPS_PARENT else {}), **fields}
         config.LOOPS_DIR.mkdir(parents=True, exist_ok=True)
@@ -150,6 +151,29 @@ def loop_note(**fields) -> None:
         pass
 
 
+def admit_builder_slot() -> None:
+    """Publish admission while the repository's slot lock is held. A receipt on the steps parent keeps its
+    slot through reviews and between child processes without either process rewriting the other's record."""
+    if runtime.STEPS_PARENT:
+        pid = int(runtime.STEPS_PARENT)
+        parent = helpers.read_json_file(config.LOOPS_DIR / f"{pid}.json") or {}
+        if parent.get("role") == "steps" and parent.get("origin") == "run" and \
+                run_record_is_live(pid, parent.get("started_at")):
+            helpers.write_atomic(config.LOOPS_DIR / f"{pid}.slot", {"started_at": parent["started_at"]})
+    loop_note(builder_slot=True)
+    record = helpers.read_json_file(config.LOOPS_DIR / f"{os.getpid()}.json") or {}
+    if record.get("builder_slot") is not True or not runtime.LIVE or not run_record_is_live(
+            os.getpid(), runtime.LIVE["started_at"]):
+        raise SystemExit("error: couldn't record builder admission; no builder was started. Check the run-record "
+                         "directory's permissions and free space, then retry")
+
+
+def release_builder_slot() -> None:
+    """A steps parent gives up its reservation when a planner takes over the work."""
+    (config.LOOPS_DIR / f"{os.getpid()}.slot").unlink(missing_ok=True)
+    loop_note(builder_slot=False)
+
+
 def run_record_is_live(pid: int, started_at: float) -> bool:
     record = helpers.read_json_file(config.LOOPS_DIR / f"{pid}.json") or {}
     return record.get("started_at") == started_at and locks.lock_held(config.LOOPS_DIR / f"{pid}.lock")
@@ -172,7 +196,7 @@ def loop_end(run_locks: bool = True) -> None:
     if run_locks:
         runtime._RUN_LOCKS.clear()
     for handle in runtime._LIVE_LOCK:
-        for name in (f"{os.getpid()}.json", f"{os.getpid()}.lock"):
+        for name in (f"{os.getpid()}.json", f"{os.getpid()}.lock", f"{os.getpid()}.slot"):
             try:
                 (config.LOOPS_DIR / name).unlink()
             except OSError:
@@ -204,7 +228,7 @@ def clear_dead(path: Path, rec: dict | None) -> list[str]:
         handle = locks.take_file_lock(lock) if lock.exists() else None
         if lock.exists() and handle is None:
             return removed  # a live process with this pid has taken it since
-        for p in (path, config.LOOPS_DIR / f".{pid}.json.tmp", lock):
+        for p in (path, config.LOOPS_DIR / f".{pid}.json.tmp", config.LOOPS_DIR / f"{pid}.slot", lock):
             try:
                 p.unlink()
                 removed.append(str(p))
@@ -253,7 +277,7 @@ def loop_processes() -> list[dict]:
         if not Path(worktree).is_absolute() and (cwd := processes.process_cwd(pid)):
             worktree = os.path.normpath(os.path.join(cwd, worktree))
         rec = {"pid": pid, "role": role, "script": argv[script], "repository": None, "worktree": worktree,
-               "module": flags.get("module"), "work_package": flags.get("work_package"), "host": flags.get("host"),
+               "module": flags.get("module"), "work_package": flags.get("work-package"), "host": flags.get("host"),
                "model": flags.get("model"), "effort": flags.get("effort"),
                "started_at": time.time() - running if running is not None else None, "ppid": ppid}
         if Path(worktree).is_absolute() and Path(worktree).is_dir():
@@ -262,8 +286,13 @@ def loop_processes() -> list[dict]:
             if inside.returncode == 0:
                 rec["repository"] = repository.repository_of(repository.git_common_dir(Path(worktree)))
                 if role == "build" and rec["module"]:
-                    rec.update(run_state_view(Path(inside.stdout.strip()) / "orchestrate", rec["module"],
-                                              rec["started_at"]))
+                    # A process waiting for another run's module lock has no builder. This also excludes
+                    # an unregistered steps parent, whose child owns that lock.
+                    state = run_state_view(Path(inside.stdout.strip()) / "orchestrate", rec["module"],
+                                           rec["started_at"])
+                    rec["builder_slot"] = bool(state.get("work_package")) and run_holder(
+                        Path(repository.git_common_dir(Path(worktree))) / "orchestrate", rec["module"].upper()) == pid
+                    rec.update(state)
         found.append(rec)
     return found
 
@@ -304,10 +333,13 @@ def live_loops(repo: str | None = None, clean: bool = True, processes: bool = Tr
                 rec = None
             if locks.lock_held(config.LOOPS_DIR / f"{name[:-5]}.lock") and rec:
                 pids.add(rec.get("pid"))
+                slot = helpers.read_json_file(config.LOOPS_DIR / f"{rec['pid']}.slot") or {}
+                if slot and slot.get("started_at") == rec.get("started_at"):
+                    rec["builder_slot"] = True
                 loops.append({**rec, "registered": True})
             elif clean and not locks.lock_held(config.LOOPS_DIR / f"{name[:-5]}.lock"):
                 removed += clear_dead(path, rec)
-        elif clean and (name.endswith(".lock") or name.endswith(".json.tmp")):
+        elif clean and (name.endswith(".lock") or name.endswith(".json.tmp") or name.endswith(".slot")):
             pid = name.lstrip(".").split(".")[0]
             try:
                 old = time.time() - path.stat().st_mtime > ORPHAN_S

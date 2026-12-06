@@ -144,6 +144,8 @@ run   --module CORE --worktree PATH [--host H --why TEXT] [--model M] [--effort 
       the session's running total; `cost --help` says how usage is counted.
       --checks-only starts no agent: it runs the script's checks on a work package whose work is merged with every item
       passing, and prints READY_FOR_REVIEW, or CHECKS_FAILED with `reasons`. A builder in a chat with no lead uses it.
+      A builder-limit refusal keeps --message in the named package's inbox and lists it in pending_messages.
+      Its retry keeps the package selection; the next builder turn reads the message once.
       Every result that stops short of building carries `next`. A `run` or `review` in a `next` keeps the hosts of
       the module's last run. When plan files are uncommitted or not merged, the result names them under
       `unmerged_plans` and `next` is `adopt`, with what would have come next under `then`. A project with no
@@ -919,6 +921,9 @@ Results and exit status:
   them in chat. `decides: lead` leaves a decision with the lead. The script runs neither kind of decision itself.
   `changed` lists what changed in the script since
   the version this repository last ran, once; `wake`, on a lead's result, is there when nothing but the lead's own
+  An explicit --model is checked against the selected host before a session starts. If the model belongs to
+  another host, or is unknown and no --host was given, the command refuses the launch. Give --host for the intended
+  host, or omit --model to use the project's Agents table.
   `watch` can wake it (start its `command` in the background) or a wake reached nobody (`missed`). `run --message` and `plan --task` can be given more than once; the
   texts are joined, so a lead adds its own words to a printed `next` by adding the flag again. A word in angle
   brackets, such as '<what the user said, in their words>', is the lead's to fill in before it runs the command, and

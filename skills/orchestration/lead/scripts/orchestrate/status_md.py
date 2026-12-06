@@ -120,7 +120,9 @@ def status_word(step: dict, record: dict | None = None) -> str:
     status, state = step["status"], step.get("stored_status")
     if status == "finished":
         return "Done"
-    if status in ("can_start", "in_progress_elsewhere"):
+    if status == "in_progress_elsewhere":
+        return "In Progress"
+    if status == "can_start":
         return "Not Started" if state == "not_started" else "In Progress"
     if status == "design_not_approved":
         return "Design Changes Requested" if ((record or {}).get("design") or {}).get("verdict") == "changes" \

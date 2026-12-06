@@ -169,6 +169,12 @@ def resolve(a: argparse.Namespace, prof: dict, role: str, preferred: str | None 
     _, line_effort = settings.role_setting(prof, role, host)
     # The explicitly named model and effort belong to the requested host.
     model = (a.model if not explicit or host == explicit else None) or routing.launch_model(prof, role, host)
+    if a.model and (not explicit or host == explicit):
+        model_hosts = {m["host"] for m in quotas.catalogue().get("models", []) if m.get("id") == a.model}
+        if model_hosts and host not in model_hosts or not model_hosts and not explicit:
+            belongs = f" belongs to {', '.join(sorted(model_hosts))}" if model_hosts else " has no known host"
+            raise SystemExit(f"error: model {a.model!r}{belongs}, so it cannot be routed to {host}; "
+                             "give --host for the intended host, or omit --model to use the Agents table")
     if not model:  # never left to the host's own default
         raise SystemExit(f"error: host {host} needs --model, or a '- **{host.capitalize()} model:** <model>' line in "
                          "the project settings, because every launch names its model")
