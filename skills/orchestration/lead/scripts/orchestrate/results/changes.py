@@ -6,6 +6,16 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.9.1": [
+        "Builder capacity is reserved only after admission, so competing launches do not count as builders. "
+        "The reservation survives review and gaps between steps. A launch stops if its admission cannot be "
+        "recorded, rather than starting an uncounted builder.",
+        "A scoped planner's automatic handoff now accepts quoted examples inside its task. An explicit model "
+        "is checked against the selected host before launch; an unknown model needs an explicit host.",
+        "A builder-limit refusal saves the message in the package's inbox for its next turn and keeps the "
+        "package in the retry. Text status shows a live builder even before its first plan commit. "
+        "Acceptance checks and agent prompts are unchanged.",
+    ],
     "3.9.0": [
         "Merge diagnosis now yields between check attempts, and passing groups return without waiting for "
         "unrelated failures. Saved continuations and publication intent survive a queue driver restart. "
