@@ -103,12 +103,13 @@ def build_parser() -> argparse.ArgumentParser:
                      "with the module's run state and restated every turn, across --fresh and work packages")
     run.add_argument("--clear-human-rules", dest="clear_human_rules", action="store_true",
                      help="drop the user's stored rules (when the user says so)")
-    run.add_argument("--no-progress-hours", dest="no_progress_hours", type=float, default=4.0,
-                     help="stop the run when no item has passed for this long (default %(default)g)")
+    run.add_argument("--no-progress-hours", dest="no_progress_hours", type=float, default=None,
+                     help="stop the run when no item has passed and the builder has made no commit for this long. "
+                     "With none the run goes on, and the supervisor tells the lead about a builder with no progress")
     # Names from before 2.2, still accepted and left out of the help, which uses the glossary's names.
     run.add_argument("--owner-rule", dest="human_rule", action="append", help=argparse.SUPPRESS)
     run.add_argument("--clear-owner-rules", dest="clear_human_rules", action="store_true", help=argparse.SUPPRESS)
-    run.add_argument("--budget-hours", dest="no_progress_hours", type=float, default=4.0, help=argparse.SUPPRESS)
+    run.add_argument("--budget-hours", dest="no_progress_hours", type=float, default=None, help=argparse.SUPPRESS)
     run.add_argument("--no-design-review", action="store_true", help="return DESIGN_NOT_APPROVED instead of running the "
                      "owed design review first")
     run.add_argument("--quiet", action="store_true", help="reopen a saved needs_quiet block and tell the builder to "

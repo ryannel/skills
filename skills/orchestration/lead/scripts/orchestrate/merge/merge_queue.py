@@ -507,9 +507,12 @@ def batch_upstream(tree: Path, req: dict, prior: str, head: str, final: str) -> 
 
 
 TURN_VERSION = 1
+# How many times the main branch may move under a group before its requests end unjudged. A displaced group keeps its
+# place in line, so this many in a row means main is moving faster than the check runs, and the lead should know.
+FRESHNESS_BUDGET = 12
 
 
-def turn_task(requests: list[dict], budget: int = landing.LAND_TRIES, after: list | None = None,
+def turn_task(requests: list[dict], budget: int = FRESHNESS_BUDGET, after: list | None = None,
               parent: dict | None = None) -> dict:
     """A group of requests checked and landed together. `arrived` is when its oldest request joined the queue, and
     `ready_at` is its place in line. A group split from `parent` keeps the parent's arrival and whether main

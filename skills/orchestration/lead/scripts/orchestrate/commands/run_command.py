@@ -103,7 +103,7 @@ def forward_run_message(a: argparse.Namespace, worktree: Path, stem: str) -> Non
             ("--fresh", "fresh", False), ("--host", "host", None), ("--model", "model", None),
             ("--effort", "effort", None), ("--review-host", "review_host", None),
             ("--checks-only", "checks_only", False), ("--no-design-review", "no_design_review", False),
-            ("--no-progress-hours", "no_progress_hours", 4.0),
+            ("--no-progress-hours", "no_progress_hours", None),
             ("--turn-timeout-hours", "turn_timeout_hours", commandline.TURN_TIMEOUT_HOURS),
         ) if getattr(a, attr, default) not in (None, default)]
         if flags:
@@ -1146,8 +1146,14 @@ def cmd_run(a: argparse.Namespace) -> None:
                                         reasons, message))
         if status == "blocked":
             named, what = headless_turns.blocked_report(headless_turns.report_line(message))
+            if word not in ("BLOCKED", "NEEDS_CONTEXT"):
+                # Codex ended the goal as blocked, but the builder's last line is ordinary prose, so it isn't the block
+                what = ("Codex ended the goal as blocked, and the builder's last message named no block; read its "
+                        "report for what it was doing. Its last line: " + helpers.sentence(what)[:300])
             stop_blocked(named, what or "the Codex goal is blocked", message)
-        if time.time() - state["progress_at"] > a.no_progress_hours * 3600:
+        # Only when the lead asked for the stop. A builder can be hours into something real, such as a merge it is
+        # waiting on, and the supervisor tells the lead about a quiet builder, who can read what it is doing.
+        if a.no_progress_hours is not None and time.time() - state["progress_at"] > a.no_progress_hours * 3600:
             emit.finish(state_path, state, "NO_PROGRESS_FOR_HOURS", hours=a.no_progress_hours, next=stuck_next(
                 f"no new item passed and the builder made no commit of its own for {a.no_progress_hours:g} hours",
                 reasons, message))

@@ -6,6 +6,16 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.10.0": [
+        "A run no longer stops for no progress unless the lead gives --no-progress-hours. `watch` still tells "
+        "the lead about a builder with no progress, and the lead reads what it is doing and decides. The merge "
+        "queue lets the main branch move under a group twelve times, up from six, before its requests end unjudged.",
+        "The supervisor continues a module whose last run named the host it ran on. A plan's owed design reviews "
+        "put a module a builder has last, so the others don't wait behind it. A Codex goal that ended blocked "
+        "without a BLOCKED line says so rather than giving the builder's last line as the block. A failing "
+        "main-branch check's first failing commit is given as evidence, not a verdict. Acceptance checks and "
+        "agent prompts are unchanged.",
+    ],
     "3.9.3": [
         "`settings --set` now says back, in `reads_as`, what the script reads from the new line, such as a "
         "main-branch check's command. `cleanup` keeps Done evidence that a work package that isn't Done still "

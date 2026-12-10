@@ -17,6 +17,7 @@ from orchestrate import runtime
 from orchestrate import processes
 from orchestrate import commandline
 from orchestrate import repository
+from orchestrate import registry
 from orchestrate.plans import layout
 from orchestrate import evidence
 from orchestrate import settings
@@ -220,7 +221,7 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
                                                               if line.get("problems") else "")
         if steps.get("then_run"):
             return steps.pop("then_run"), ""
-        owed = list(line.get("design_review_owed") or [])
+        owed = waiting_last(list(line.get("design_review_owed") or []), steps["worktree"])
         if line.get("first_plan"):
             return None, why  # the user sees a first plan before anyone reviews or builds it
         if steps["origin"] in ("plan", "review") and owed:
@@ -231,6 +232,17 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
         return None, "the plan merged" + ("" if owed else ", and no design review is owed") + \
             (f". {why}" if why else "")
     return None, ended
+
+
+def waiting_last(owed: list[str], worktree: str) -> list[str]:
+    """The owed design reviews with any module a builder has moved to the end. Its review waits for the builder's
+    turn to finish, which can be hours, and the other modules' reviews needn't wait behind it."""
+    def building(stem: str) -> bool:
+        try:
+            return registry.run_holder_info(Path(worktree), stem.upper()).get("role") == "build"
+        except (OSError, SystemExit):
+            return False
+    return sorted(owed, key=building)
 
 
 def carried(words: list[str], a: argparse.Namespace, origin: str) -> list[str]:
@@ -488,7 +500,7 @@ def routine_start(line: dict | None, stem: str, prof: dict | None = None) -> boo
     """Whether the supervisor may start `stem`'s next run itself: the module's latest result left nothing for the
     lead. That is no result yet, WAITING on another module, a passed review, or a `next` that is a plain `run` or
     `review` of the module. A result that asks the lead or the user (Blocked, paused, stalled, a `--message`, a
-    `--fresh`, another host) waits for the lead, because those are its judgement. So does INVALID: the script refused
+    `--fresh`, a host other than the one it ran on) waits for the lead, because those are its judgement. So does INVALID: the script refused
     the command before anything ran, and the same command meets the same refusal until someone changes something."""
     if not line:
         return True
@@ -510,8 +522,12 @@ def routine_start(line: dict | None, stem: str, prof: dict | None = None) -> boo
                                                                                 "--module")
                                                                                 or "").upper() != stem.upper():
         return False
-    return not any(w in ("--message", "--fresh", "--human-rule", "--host", "--clear-human-rules")
-                   for w in words)
+    if any(w in ("--message", "--fresh", "--human-rule", "--clear-human-rules") for w in words):
+        return False
+    # A host the ended run itself ran on is a choice already made, as when the supervisor gave its own run the
+    # lead's host. Another host is a move, which is the lead's.
+    host = commandline.argv_flag(words, "--host")
+    return not host or host == (line.get("host") or (line.get("ran_on") or {}).get("host"))
 
 
 def run_worktree(worktree: Path, prof: dict, stem: str) -> Path | None:

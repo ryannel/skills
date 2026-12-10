@@ -362,7 +362,10 @@ class StartingBuilders(Clean):
         def then(*words, **more):
             return {"command": "x", "argv": ["python3", loop, *words], "by": "lead", **more}
         allowed = [None, {"result": "WAITING"}, {"result": "REVIEWED", "verdict": "PASS"},
-                   {"result": "UNBLOCKED", "next": then("run", "--module", "A", "--worktree", "/r")}]
+                   {"result": "UNBLOCKED", "next": then("run", "--module", "A", "--worktree", "/r")},
+                   # the host the run itself ran on is no new decision
+                   {"result": "WAITING_FOR_SLOT", "host": "claude",
+                    "next": then("run", "--module", "A", "--host", "claude", "--why", "the lead's host")}]
         refused = [{"result": "RUNNING"},
                    {"result": "BLOCKED", "next": then("run", "--module", "A", "--worktree", "/r",
                                                       decides="human", ask="Give access?")},

@@ -151,3 +151,20 @@ class WhatTheLeadIsTold(Repo):
     def test_a_planner_run_as_one_step_does_not_promise_that_steps_follow(self):
         source = (Path(agent_loop.__file__).parent / "orchestrate/commands/plan_command.py").read_text()
         self.assertIn("Nothing starts it for you, because this planner ran as one step", source)
+
+
+class LoosenedLimits(Clean):
+    def test_a_run_stops_for_no_progress_only_when_the_lead_asked(self):
+        run = COMMANDS[agent_loop.cmd_run]
+        self.assertIsNone(parse_argv(run, ["--module", "WATER", "--worktree", "."]).no_progress_hours)
+        asked = parse_argv(run, ["--module", "WATER", "--worktree", ".", "--no-progress-hours", "3"])
+        self.assertEqual(asked.no_progress_hours, 3.0)
+
+    def test_owed_design_reviews_put_a_module_a_builder_has_last(self):
+        holder = {"WATER": {"role": "build"}, "PAY": {"role": "review"}}
+        with mock.patch.object(agent_loop, "run_holder_info", lambda worktree, key: holder.get(key, {})):
+            self.assertEqual(agent_loop.waiting_last(["WATER", "PAY", "SHIP"], "/repo"), ["PAY", "SHIP", "WATER"])
+
+    def test_a_group_may_be_displaced_more_often_than_a_push_is_retried(self):
+        self.assertGreater(agent_loop.FRESHNESS_BUDGET, agent_loop.LAND_TRIES)
+        self.assertEqual(agent_loop.turn_task([])["budget"], agent_loop.FRESHNESS_BUDGET)

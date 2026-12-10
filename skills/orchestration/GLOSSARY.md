@@ -705,7 +705,7 @@ there is one, says which of a result's causes it was.
 | `IN_PROGRESS_ELSEWHERE` | `run` | Another lead or run is working on the module. With `message_queued`, the message waits for the named work package's next builder turn |
 | `FINISHED` | `run` | Every work package of the module is Done |
 | `CHECKS_FAILED` | `run` | The builder said it had finished, and the script's checks disagreed, more times in a row than the script allows |
-| `NO_PROGRESS_FOR_HOURS` | `run` | No new item passed and the builder made no commit for the hours given |
+| `NO_PROGRESS_FOR_HOURS` | `run` | No new item passed and the builder made no commit for the hours the lead gave the run |
 | `STALLED` | `run` | Several turns in a row changed nothing and reported nothing |
 | `HOST_FAILED` | `run`, `review`, `plan` | The host failed, its program is missing, or its usage limit was reached |
 | `SCRIPT_FAILED` | any command | The script couldn't do a step of its own, or met an error in its own code |

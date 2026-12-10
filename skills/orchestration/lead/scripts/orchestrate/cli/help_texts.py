@@ -120,7 +120,8 @@ run   --module CORE --worktree PATH [--host H --why TEXT] [--model M] [--effort 
                     Retry the full command once the active run stops. A refusal to queue exits 1.
       NO_PROGRESS_FOR_HOURS
                     no new passing item, and no commit of the builder's own outside the plans folder, for
-                    --no-progress-hours
+                    --no-progress-hours. Only a run given that flag stops this way; without it the run goes on,
+                    and `watch` tells the lead about the quiet builder, who decides
       STALLED       {building.STALL_TURNS} turns in a row changed nothing and reported nothing
       HOST_FAILED   no configured host can take the launch, a CLI failed (for example quota, sign-in or outage),
                     two turns failed, or the goal is usage- or budget-limited. `routed.others` explains skipped

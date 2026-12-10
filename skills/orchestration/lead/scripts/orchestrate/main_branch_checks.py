@@ -241,7 +241,7 @@ def check_cause_text(cause: str) -> str:
             "timeout": "the command timed out",
             "stopped": "the run was stopped before the command could finish",
             "unconfirmed": "no first failing code commit has been confirmed",
-            "regression": "the bisect identified a first failing code commit"}.get(cause, cause)
+            "regression": "the bisect points at a first failing code commit, which is evidence and not a verdict"}.get(cause, cause)
 
 
 def main_check_verdict(attempts: list[dict]) -> tuple[str, str | None]:

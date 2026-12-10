@@ -68,7 +68,7 @@ DISK_RECOVERY_H = 6
 MERGE_QUEUE_WARN_S = 45 * 60
 MERGE_QUEUE_WARN_MAX_S = 90 * 60
 MERGE_QUEUE_IDLE_S = 20 * 60  # a gap between requests can be builders running merge again after a lock wait
-NO_PROGRESS_WARN_H = 2.0  # half the hours a run gives a builder by default before it stops it (--no-progress-hours)
+NO_PROGRESS_WARN_H = 2.0  # how long a builder shows no progress before the lead is told; the run goes on
 READY_IDLE_WARN_S = 5 * 60.0  # how long ready work may wait with a builder slot free: longer than the gap between
 # a run's steps, so a run carrying on to its next work package doesn't wake the lead, and short enough that work a
 # finished dependency frees doesn't sit for half an hour

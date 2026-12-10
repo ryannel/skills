@@ -155,7 +155,7 @@ class MergeTurns(Repo):
         self.assertFalse(result["ok"])
         self.assertNotIn("rejected", result)
         self.assertNotIn("main_broken", result)
-        self.assertEqual(len(calls), agent_loop.LAND_TRIES)
+        self.assertEqual(len(calls), agent_loop.FRESHNESS_BUDGET)
 
     def test_a_group_main_displaced_keeps_its_turn_until_it_is_judged(self):
         count = self.root / "checks"
