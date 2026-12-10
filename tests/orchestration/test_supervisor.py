@@ -317,6 +317,8 @@ class StartingBuilders(Clean):
             self.assertEqual(agent_loop.fill_planners(Path("/repo"), prof, look(steps), started), ["B"])
             self.assertEqual(agent_loop.fill_planners(Path("/repo"), prof, look(steps), started), [])
             self.assertEqual(agent_loop.fill_planners(Path("/repo"), {}, look(steps), {}), [])  # no Builders line
+            building = look({"A": steps["A"]}, loops=[{"role": "build", "module": "A"}])
+            self.assertEqual(agent_loop.fill_planners(Path("/repo"), prof, building, {}), [])  # a run has the module
 
     def test_main_has_moved_when_its_tip_is_newer_than_the_result(self):
         folder = tempfile.TemporaryDirectory()

@@ -211,6 +211,14 @@ class Cleanup(Repo):
         self.evidence("WATER/WP2.log").write_text("WP2 is still being built")
         self.evidence("graded-examples.md").write_text("## an example")
 
+    def test_cleanup_keeps_done_evidence_that_unfinished_work_names(self):
+        self.done_w1()
+        with mock.patch.object(agent_loop, "unfinished_text",
+                               lambda proj: "reopens when .orchestrate/evidence/WATER/WP1-review passes"):
+            found = self.cleanup(json=True)
+        self.assertEqual([Path(f["path"]).name for f in found["found"] if f["kind"] == "evidence"], ["WP1-review.md"])
+        self.assertTrue(any("WP1-review: work that isn't Done names it" in k for k in found["kept"]), found["kept"])
+
     def test_cleanup_lists_by_kind_and_removes_nothing(self):
         self.done_w1()
         out = self.cleanup()

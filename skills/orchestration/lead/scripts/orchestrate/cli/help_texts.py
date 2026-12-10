@@ -622,7 +622,9 @@ settings --set LABEL VALUE --said TEXT
       keeps the user's words, merged as the script merges plan files, and checks the result reads. Settings are the
       user's choices, so the lead runs it once the user has said so, and it refuses inside a session the script
       started. SAVED (with `commit`), NOTHING (the main branch already says this), REFUSED (the new settings wouldn't
-      read, with `problems`; exit 1) or FAILED (exit 1).""",
+      read, with `problems`; exit 1) or FAILED (exit 1). `reads_as` gives what the script now reads from the line when
+      that isn't VALUE word for word: for a main-branch check, its command, times and locks. A shell runs backticks
+      inside double quotes before the script sees them, so give such a VALUE in single quotes.""",
     "lock": f"""\
 lock [--worktree PATH] NAME -- COMMAND...
 lock [--worktree PATH] quiet [--wait DURATION] -- COMMAND...

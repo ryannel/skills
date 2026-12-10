@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import signal
 import subprocess
@@ -329,7 +330,7 @@ def settings_set(a: argparse.Namespace, worktree: Path) -> None:
     if not (a.said or "").strip():
         raise SystemExit("error: --set needs --said with the user's words, as they gave them in chat")
     prof = settings.profile(worktree, strict=True)
-    wrote = []
+    wrote, reads = [], {}
 
     def change(tree):
         before = (tree / config.PROFILE_FILE).read_text()
@@ -339,10 +340,14 @@ def settings_set(a: argparse.Namespace, worktree: Path) -> None:
         wrote.append(config.PROFILE_FILE)
         (tree / config.PROFILE_FILE).write_text(after)
         try:
-            settings.profile(tree, strict=True, read_tip=False)
+            now = settings.profile(tree, strict=True, read_tip=False)
         except SystemExit as e:
             (tree / config.PROFILE_FILE).write_text(before)
             raise settings.SettingRefused(str(e)) from None
+        if check := re.fullmatch(r"main-branch check (\S+)", label.strip(), re.IGNORECASE):
+            reads.update(now["main_checks"].get(check.group(1)) or {})
+        elif (line := evidence.profile_value(after, label)) is not None and line != value.strip():
+            reads["value"] = line
         return [config.PROFILE_FILE]
 
     try:
@@ -354,6 +359,7 @@ def settings_set(a: argparse.Namespace, worktree: Path) -> None:
     if not ok:
         main_branch_checks.own_status("FAILED", 1, label=label, value=value, detail=detail)
     main_branch_checks.own_status("SAVED" if wrote else "NOTHING", 0, label=label, value=value, commit=detail,
+                                  **({"reads_as": reads} if reads else {}),
                                   **({} if wrote else {"detail": "the main branch's settings already say this"}))
 
 

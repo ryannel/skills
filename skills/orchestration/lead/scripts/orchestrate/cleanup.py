@@ -81,6 +81,24 @@ def done_evidence(worktree: Path, e: dict):
             yield path, "design"
 
 
+def unfinished_text(proj: dict) -> str:
+    """Everything the plan and record say about work packages that aren't Done: their items, block and park reasons.
+    Evidence one of them names is still in use, whichever work package made it."""
+    out = []
+    for e in proj.values():
+        if e.get("problems"):
+            continue
+        for m in (e.get("doc") or {}).get("work_packages", []):
+            if isinstance(m, dict) and m.get("id") and not record_file.recorded_done(m, e["record"]):
+                out.append(json.dumps([m, (e["record"].get("work_packages") or {}).get(m["id"])]))
+    return "\n".join(out)
+
+
+def still_named(path: Path, stem: str, text: str) -> bool:
+    """Whether unfinished work names this evidence, as `<MODULE>/<name>` in a path."""
+    return f"{stem}/{path.name}" in text
+
+
 def prune_done_evidence(worktree: Path, prof: dict, ref: str, proj: dict) -> list[str]:
     """Apply the exact standing consent to old evidence with a current Done record."""
     age = prof.get("done_evidence_retention")
@@ -92,6 +110,7 @@ def prune_done_evidence(worktree: Path, prof: dict, ref: str, proj: dict) -> lis
     cutoff = time.time() - age
     removed = []
     folder = repository.loop_dir(worktree)
+    named = unfinished_text(proj)
     for key, entry in proj.items():
         if not any(mid != "design" and newest_change(path) < cutoff for path, mid in done_evidence(worktree, entry)):
             continue
@@ -105,7 +124,8 @@ def prune_done_evidence(worktree: Path, prof: dict, ref: str, proj: dict) -> lis
             for path, mid in done_evidence(worktree, entry):
                 done = entry["record"]["work_packages"].get(mid, {}).get("done") or {}
                 completed = delivery_history.parse_time(done.get("at"))
-                if mid != "design" and completed is not None and max(completed, newest_change(path)) < cutoff:
+                if mid != "design" and completed is not None and max(completed, newest_change(path)) < cutoff \
+                        and not still_named(path, entry["stem"], named):
                     if cleanup_remove(worktree, {"kind": "evidence", "path": str(path)}) is None:
                         removed.append(str(path))
     return removed
@@ -128,10 +148,14 @@ def cleanup_found(worktree: Path, prof: dict, kinds: list[str], cutoff: float) -
             found.append({"kind": kind, "path": str(path), "bytes": disk_size(path), **more})
 
     if "evidence" in kinds:
+        named = unfinished_text(proj)
         for key, e in sorted(proj.items()):
             if key not in held:
                 for path, mid in done_evidence(worktree, e):
-                    add("evidence", path, module=e["stem"], work_package=mid)
+                    if still_named(path, e["stem"], named):
+                        kept.append(f"{path}: work that isn't Done names it, so it stays")
+                    else:
+                        add("evidence", path, module=e["stem"], work_package=mid)
     if "checkouts" in kinds:
         verify = folder / "verify"
         for p in sorted(verify.iterdir()) if verify.is_dir() else []:
@@ -248,6 +272,8 @@ def cleanup_evidence(worktree: Path, prof: dict, entry: dict, cutoff: float) -> 
             module = proj.get(key)
             if not module or (path, entry["work_package"]) not in done_evidence(worktree, module):
                 return f"{path}: it no longer belongs to completed work"
+            if still_named(path, module["stem"], unfinished_text(proj)):
+                return f"{path}: work that isn't Done names it"
             if newest_change(path) >= cutoff:
                 return f"{path}: it changed while cleanup was running"
             return cleanup_remove(worktree, entry)

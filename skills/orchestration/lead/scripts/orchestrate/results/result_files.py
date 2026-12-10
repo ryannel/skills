@@ -34,14 +34,15 @@ def known_run(worktree: str, module: str) -> dict:
 
 
 def project_profile(worktree: str) -> dict:
-    """The settings of the project `worktree` belongs to, read from its own ORCHESTRATE.md. The profile this
+    """The settings of the project `worktree` belongs to, read from its own ORCHESTRATE.md, or the main branch's when that
+    copy is only behind it, as every command reads them. The profile this
     process loaded last can be another project's, or none, as when a planner's result is written by a later
     command: then an Agents table that routes builds was missed, and the `next` named a host that `run` refuses
     without --why. The last loaded profile is left as it was, and any warning is the command's own to give."""
     saved, err = dict(runtime.LAST_PROFILE), sys.stderr
     try:
         sys.stderr = open(os.devnull, "w")
-        return settings.profile(Path(worktree), missing_ok=True, flat_ok=True, old_ok=True)
+        return settings.profile(Path(worktree), missing_ok=True, flat_ok=True, old_ok=True, read_tip=True)
     except BaseException:
         return saved.get("prof") or {}
     finally:

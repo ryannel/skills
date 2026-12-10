@@ -465,8 +465,10 @@ def cmd_plan(a: argparse.Namespace) -> None:
                 f"{a.task}\n\nA planner limited to {scope} stopped. The end of its report:\n{found}"
                 + (f" What it wrote is kept in {where}; reuse what holds up." if where else "")), "lead",
                 f"the planner limited to {scope} needs another module's files ({line}); the command gives the task to "
-                "a planner for the whole project, which waits for any module planners running. The steps start it "
-                "themselves; run it yourself only if these steps stopped before it started")
+                "a planner for the whole project, which waits for any module planners running. "
+                + ("Nothing starts it for you, because this planner ran as one step"
+                   if getattr(a, "one_step", False) and not runtime.STEPS_PARENT else
+                   "The steps start it themselves; run it yourself only if these steps stopped before it started"))
             then["widen"] = True
             return {"next": then}
         if result in ("BLOCKED", "NEEDS_CONTEXT"):
@@ -829,7 +831,11 @@ def cmd_plan(a: argparse.Namespace) -> None:
     # in build order, as the module table lists them, so the module the others build in is reviewed first
     order = [r["module"].upper() for r in layout.module_table(repository.show(worktree, ref, layout.project_file(prof,
                                                                                                                  "architecture"))) or []]
-    owed.sort(key=lambda m: order.index(m.upper()) if m.upper() in order else len(order))
+    # A module the user holds isn't built, so its review can wait for the hold to lift, and the modules this plan
+    # changed come first, so a plan for one module ends with that module's review.
+    held = {e["stem"] for e in proj.values() if any(not h.get("design_approval") for h in e.get("build_holds", []))}
+    owed = [m for m in owed if m not in held or m in modules]
+    owed.sort(key=lambda m: (m not in modules, order.index(m.upper()) if m.upper() in order else len(order)))
     if not prof.get("builders_set"):
         # a first plan: the user sees it before anyone reviews or builds it, and says how the agents should work
         start = commandline.loop_cmd("run", "--module", owed[0], "--worktree", str(worktree)) if owed else \

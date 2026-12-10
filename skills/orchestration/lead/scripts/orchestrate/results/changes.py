@@ -6,6 +6,16 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.9.3": [
+        "`settings --set` now says back, in `reads_as`, what the script reads from the new line, such as a "
+        "main-branch check's command. `cleanup` keeps Done evidence that a work package that isn't Done still "
+        "names. A Needs Access block from a Claude session in the permission mode `auto` says so, because that "
+        "mode's own check can refuse a write and being at the machine doesn't lift it.",
+        "The supervisor no longer starts a planner for a module a run has. A plan's owed design reviews start "
+        "with the modules it changed and leave out a module the user holds. A planner run with --one-step no "
+        "longer says the steps will start the project-wide planner. Acceptance checks and agent prompts are "
+        "unchanged.",
+    ],
     "3.9.2": [
         "A merge request that main displaced, or that passed and waits to publish, keeps its place in the queue "
         "until it is judged, so newer requests no longer land past it for hours. A failed fetch leaves merge "

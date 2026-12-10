@@ -676,6 +676,11 @@ def cmd_run(a: argparse.Namespace) -> None:
                         next={**then, "alternative": run_again(a, stem, worktree)})
         reason, items, what = building.block_for(current, named, what)
         probe = prompts.access_probe(worktree, prof) if reason == "needs_access" else {}
+        if reason == "needs_access" and host == "claude" and headless and prof.get("claude_permissions", "auto") == "auto":
+            runtime.WARNINGS.append(
+                "this Claude session ran in the permission mode `auto`, whose own check can refuse a write the work "
+                "needs, such as one into the working folder. If that is what was refused, the user being at the "
+                "machine won't lift it; the `Claude permissions` settings line is theirs to change")
         if runtime.SESSION_PATH.get("path") == "visible" and probe.get("access_check", {}).get("exit") == 0:
             reason = "needs_context"
             what = ("The project's access check passed after the builder reported an access problem. "

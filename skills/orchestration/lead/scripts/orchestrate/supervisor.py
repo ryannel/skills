@@ -418,15 +418,19 @@ def fill_planners(worktree: Path, prof: dict, look: dict, started: dict) -> list
     """Starts a planner for a module whose planned work packages are all Done while its plan names more, which is
     work the script describes whole: the task is the next stretch the plan already names. One planner at a time,
     none while any planner runs, and none again for the same stretch, so a planner that didn't plan it goes to the
-    lead rather than round again. A hold on the module stops it, as it stops a build."""
+    lead rather than round again. A hold on the module stops it, as it stops a build, and so does a run that has
+    the module."""
     if not prof.get("builders_set") or look.get("quiet") or inbox.maintenance_pending(worktree):
         return []
     if any(r.get("role") == "plan" for r in look["loops"]):
         return []
     tried = started.setdefault("#planned", {})
+    busy = {(r.get("module") or "").upper() for r in look["loops"]}
     for key, step in sorted(look["steps"].items()):
         stem = step.get("module") or key
         if step.get("status") != "waiting" or step.get("reason") != "for_planning":
+            continue
+        if stem.upper() in busy:  # the run that has the module would end the planner at once
             continue
         later = step.get("later") or [step.get("work_package")]
         if tried.get(stem) == later:

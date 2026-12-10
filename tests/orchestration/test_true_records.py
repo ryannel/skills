@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import Clean, Repo, agent_loop  # noqa: E402  (first: points the script's homes at this process's folder)
+from support import COMMANDS, Clean, Repo, agent_loop, parse_argv, work_package  # noqa: E402  (first: points the script's homes at this process's folder)
 
 
 def dead_pid() -> int:
@@ -112,3 +112,42 @@ class Worktrees(Repo):
         argv, _ = agent_loop.host_command("antigravity", prof, "gemini-4-neon", "medium", self.wt, "build it", None)
         given = [argv[i + 1] for i, word in enumerate(argv) if word == "--add-dir"]
         self.assertIn(str(Path(agent_loop.__file__).resolve().parent), given)
+
+
+class WhatTheLeadIsTold(Repo):
+    def test_unfinished_work_is_read_for_the_evidence_it_names(self):
+        done = {"id": "WP1", "status": "done", "items": [{"id": "WP1.1", "check": "see WATER/WP1-old.log"}]}
+        parked = {"id": "WP5", "status": "parked", "park_reason": "reopens when evidence/WATER/WP1-verify.py passes"}
+        proj = {"WATER": {"stem": "WATER", "problems": [], "doc": {"work_packages": [done, parked]},
+                          "record": {"work_packages": {"WP1": {"done": {"at": "x"}}}}}}
+        with mock.patch.object(agent_loop, "recorded_done", lambda m, rec: m["status"] == "done"):
+            text = agent_loop.unfinished_text(proj)
+        self.assertTrue(agent_loop.still_named(Path("/e/WATER/WP1-verify.py"), "WATER", text))
+        self.assertFalse(agent_loop.still_named(Path("/e/WATER/WP1-old.log"), "WATER", text))
+
+    def test_settings_set_says_back_the_check_the_script_now_reads(self):
+        self.write_done([work_package("WP1", "not_started", ["open"])])
+        self.commit_all()
+
+        def set_line(value):
+            args = parse_argv(COMMANDS[agent_loop.cmd_settings], [
+                "--worktree", str(self.wt), "--set", "Main-branch check gpu-tests", value, "--said", "use this"])
+            out = __import__("io").StringIO()
+            with __import__("contextlib").redirect_stdout(out), self.assertRaises(SystemExit):
+                agent_loop.cmd_settings(args)
+            return json.loads(out.getvalue().splitlines()[-1])
+        kept = set_line("`grep -q x f; ./dev gpu`; every 30m; lock gpu")
+        self.assertEqual((kept["result"], kept["reads_as"]["command"]), ("SAVED", "grep -q x f; ./dev gpu"), kept)
+        self.assertEqual(kept["reads_as"]["locks"], ["gpu"])
+        lost = set_line("grep -q x f; ./dev gpu; every 30m; lock gpu")  # what a shell leaves of the backticks
+        self.assertEqual(lost["reads_as"]["command"], "grep -q x f", lost)
+
+    def test_a_result_written_later_reads_the_settings_every_command_reads(self):
+        seen = {}
+        with mock.patch.object(agent_loop.settings, "profile", lambda worktree, **kw: seen.update(kw) or {}):
+            agent_loop.project_profile(str(self.wt))
+        self.assertIs(seen.get("read_tip"), True)
+
+    def test_a_planner_run_as_one_step_does_not_promise_that_steps_follow(self):
+        source = (Path(agent_loop.__file__).parent / "orchestrate/commands/plan_command.py").read_text()
+        self.assertIn("Nothing starts it for you, because this planner ran as one step", source)
