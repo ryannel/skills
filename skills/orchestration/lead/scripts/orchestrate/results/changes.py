@@ -6,6 +6,19 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.9.2": [
+        "A merge request that main displaced, or that passed and waits to publish, keeps its place in the queue "
+        "until it is judged, so newer requests no longer land past it for hours. A failed fetch leaves merge "
+        "requests queued, and the supervisor starts work again after a run was killed without a result.",
+        "Every result now carries `at`, the time it was written. A RUN_ENDED wake names the run's result and pid, "
+        "and comes only for runs the script registered. A review that runs as a step writes its own result file, "
+        "and a result is no longer copied into another work package's file. A warning read from the plan is not "
+        "sent again after a look that could not read the main branch.",
+        "Worktrees the script makes are locked, so `git worktree prune` leaves them registered; unlock one "
+        "before removing it by hand. A checkout git can't read stops the command rather than getting records "
+        "of its own. Antigravity builders are given the script's folder. Acceptance checks and agent prompts "
+        "are unchanged.",
+    ],
     "3.9.1": [
         "Builder capacity is reserved only after admission, so competing launches do not count as builders. "
         "The reservation survives review and gaps between steps. A launch stops if its admission cannot be "

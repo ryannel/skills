@@ -403,6 +403,9 @@ def look_reset_plans(views: list[dict]) -> list[dict]:
         return []
 
 
+PLAN_SIGNS = ("same_findings ", "main_broken ", "plan_ahead ", "ready_waiting ")  # read from the main branch's tip
+
+
 def watch_signs(look: dict) -> dict:
     """The warning signs in what `watch` read, as {key: {"seen": what makes this sign new, "text": ...}}. The same key
     with the same `seen` is the same sign, which wakes the lead once."""
@@ -695,9 +698,26 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float,
 def top_runs(worktree: Path) -> dict:
     """The runs, reviews and plans of the repository the lead started, by pid: not the steps a `run` or `plan`
     runs for itself."""
-    loops, _ = registry.live_loops(repository.repository_of(repository.git_common_dir(worktree)), clean=False)
+    loops, _ = registry.live_loops(repository.repository_of(repository.git_common_dir(worktree)), clean=False,
+                                   processes=False)
     return {r["pid"]: r for r in loops if r.get("role") in ("build", "review", "plan", "steps")
             and not r.get("steps_parent")}
+
+
+def ended_text(worktree: Path, run: dict) -> str:
+    """What a wake says of a run that ended: what it was, the result it wrote and its pid, so the lead can tell a
+    long run's ending from a command that the script refused in a second, without looking either up."""
+    what = " ".join(x for x in (run.get("role"), run.get("module"), run.get("work_package")) if x)
+    result = None
+    try:
+        for path in (repository.loop_dir(worktree) / "results").glob("*.json"):
+            line = helpers.read_json_file(path) or {}
+            if line.get("pid") == run.get("pid") and line.get("result") != "RUNNING":
+                result = line.get("result")
+                break
+    except OSError:
+        pass
+    return f"{what} ended: {result or 'it wrote no result'} (pid {run.get('pid')})"
 
 
 def results_since(worktree: Path, stamp: float) -> list[dict]:
@@ -776,6 +796,12 @@ def watch_wake(worktree: Path, prof: dict, runs: bool = False, tick=None) -> tup
                     disk["wake"] = levels[disk["seen"]] > levels[previous]
                 elif not reading.get("recoverable") or (left is not None and left < DISK_RECOVERY_H):
                     signs["low_disk"] = {"seen": previous, "wake": False}
+            if look.get("tip") is None:
+                # The main branch couldn't be read, so the signs that come from the plan are missing, not over.
+                # Forgetting them here sent each one again when the next look could read it.
+                for key, value in told.items():
+                    if key.startswith(PLAN_SIGNS):
+                        signs[key] = {**signs.get(key, {}), "seen": value, "wake": False}
             told, new = watch_new_signs(told, signs, stamp)
             helpers.write_atomic(path, {**state, "signs": told, "since": since})
         if tick and (ending := tick(look, fresh)):
@@ -787,7 +813,7 @@ def watch_wake(worktree: Path, prof: dict, runs: bool = False, tick=None) -> tup
         time.sleep(WATCH_POLL_S)
     woke = list(ending[1]) if ending else []
     woke += [s["text"] for s in new.values()]
-    woke += [f"{' '.join(x for x in (r.get('role'), r.get('module'), r.get('work_package')) if x)} ended" for r in ended]
+    woke += [ended_text(worktree, r) for r in ended]
     if not woke:
         woke.append(f"check-in: {helpers.ago(stamp - woke_at)} since this watch started")
     summary_since = float(state.get("woke_at") or started - prof["check_in_s"])

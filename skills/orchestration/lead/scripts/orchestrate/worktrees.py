@@ -66,7 +66,29 @@ def module_worktree(worktree: Path, prof: dict, stem: str) -> tuple[Path, str | 
     if made.returncode != 0:
         raise SystemExit(f"error: couldn't make a worktree for {stem} at {folder}: "
                          f"{(made.stdout + made.stderr).strip()[-300:]}")
+    keep_registered(worktree, folder)
     return folder, "made"
+
+
+LOCK_REASON = "orchestrate: a module's work is here"
+
+
+def keep_registered(worktree: Path, folder: Path) -> None:
+    """Locks a worktree the script made, which is git's way to say `git worktree prune` must leave its registration
+    alone. A prune run where the folder can't be seen, as inside an agent's sandbox, otherwise removes the
+    registration of every worktree but its own, and the runs in them lose their repository."""
+    repository.git(worktree, "worktree", "lock", "--reason", LOCK_REASON, str(folder))
+
+
+def release_registration(worktree: Path, folder: Path) -> None:
+    """Unlocks a worktree the script locked, so that it can be removed. A lock someone else put on it stays."""
+    block = ""
+    for part in repository.git(worktree, "worktree", "list", "--porcelain").stdout.split("\n\n"):
+        lines = part.strip().splitlines()
+        if lines and Path(lines[0][len("worktree "):]).resolve() == folder.resolve():
+            block = part
+    if f"locked {LOCK_REASON}" in block.splitlines():
+        repository.git(worktree, "worktree", "unlock", str(folder))
 
 
 def finished_worktrees(worktree: Path, prof: dict, finished: list[str]) -> list[str]:
@@ -99,6 +121,7 @@ def finished_worktrees(worktree: Path, prof: dict, finished: list[str]) -> list[
                 status = repository.git(path, "status", "--porcelain")
                 if status.returncode or status.stdout.strip() or not repository.is_ancestor(path, "HEAD", ref):
                     continue
+                release_registration(worktree, path)
                 if repository.git(worktree, "worktree", "remove", str(path)).returncode == 0:
                     repository.git(worktree, "branch", "-d", branch)
                     removed.append(str(path))
@@ -213,6 +236,7 @@ def prepare_build_tree(worktree: Path, prof: dict, stem: str, mid: str, ref: str
         made = repository.git(worktree, "worktree", "add", "-b", branch, str(tree), ref)
         if made.returncode:
             raise SystemExit(f"error: couldn't make a fresh worktree for {stem}: {made.stderr.strip()[-300:]}")
+        keep_registered(worktree, tree)
     if tree != worktree and ("human_rules" in state or "owner_rules" in state):
         target = build_state_path(tree, stem)
         target.parent.mkdir(parents=True, exist_ok=True)

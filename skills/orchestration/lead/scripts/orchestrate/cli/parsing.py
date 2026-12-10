@@ -499,7 +499,7 @@ def main() -> None:
         if args.func is run_command.cmd_run and args.message and Path(worktree).is_dir() and \
                 repository.git(Path(worktree), "rev-parse", "--show-toplevel").returncode == 0:
             run_command.forward_run_message(args, Path(worktree).resolve(), args.module)
-        if not runtime.STEPS_PARENT:
+        if not runtime.STEPS_PARENT or argv[:1] == ["review"]:  # a review step's file is its own
             result_files.mark_running(argv, worktree)
         chained = args.func in (run_command.cmd_run, plan_command.cmd_plan)
         if chained and not args.one_step and not runtime.STEPS_PARENT and not (

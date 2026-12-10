@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -82,29 +83,36 @@ def emit(result: str, **fields) -> None:
         fields["paused_on_request"] = True
     changed = result_files.version_change(worktree) if worktree else None
     line = {"result": result, **fields, **more, **runtime.SESSION_PATH, **extra, "version": config.VERSION,
+            "at": helpers.now(),
             **({"changed": changed} if changed else {}),
             **({"quota": quotas.quota_now()} if codex else {})}
-    # a step's parent writes the file
-    path = result_files.result_file(worktree, fields) if worktree and not runtime.STEPS_PARENT else None
+    path = result_files.result_file(worktree, fields) if worktree else None
+    if path and runtime.STEPS_PARENT and not result_files.own_step_file(path):
+        path = None  # the command running the steps writes this file, with its last result
     if path:
         line["result_file"] = str(path)
     text = json.dumps(line)
     if path:
         try:
-            path.write_text(text + "\n")
+            # The file also names the process, so a wake about a run that ended can say what it ended with.
+            path.write_text(json.dumps({**line, "pid": os.getpid()}) + "\n")
         except OSError:
             pass
-        result_files.note_result(path.parent.parent, line)
+        if not runtime.STEPS_PARENT:
+            result_files.note_result(path.parent.parent, line)
     elif worktree and not runtime.STEPS_PARENT and (line.get("host_pin") or any(
             step.get("host_pin") for step in line.get("steps_run") or [])):
         result_files.note_result(repository.loop_dir(worktree), line)
     if runtime.STEPS_RUN:  # a command that ran several steps: every file it marked RUNNING gets its last result
         for marked in list(runtime.MARKED):
+            text_for = result_files.steps_result_for(marked, line, path)
+            if text_for is None:
+                continue  # another work package's file: `unmark` below puts back what it held
             try:
-                marked.write_text(result_files.steps_result_for(marked, line, path) + "\n")
+                marked.write_text(text_for + "\n")
             except OSError:
                 pass
-        runtime.MARKED.clear()
+            runtime.MARKED.pop(marked, None)
     result_files.unmark(path)
     print(text)
     sys.exit(1 if result in ("SCRIPT_FAILED", "ERROR") else 0)

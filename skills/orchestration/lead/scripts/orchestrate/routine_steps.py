@@ -492,6 +492,8 @@ def routine_start(line: dict | None, stem: str, prof: dict | None = None) -> boo
     the command before anything ran, and the same command meets the same refusal until someone changes something."""
     if not line:
         return True
+    if line.get("result") == "RUNNING" and line.get("pid") and not processes.pid_alive(line["pid"]):
+        return True  # the command was killed before it could write a result, as a reboot or a lost network does
     then = line.get("next") or {}
     if upgrade_stopped(line):
         return True

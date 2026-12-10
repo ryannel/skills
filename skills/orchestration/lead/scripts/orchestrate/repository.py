@@ -79,8 +79,21 @@ def git_common_dir(worktree: Path) -> str:
     return str((worktree / out.stdout.strip()).resolve())
 
 
+class NoRepository(OSError):
+    """Git can't read a repository at a folder the script was about to keep its files under."""
+
+
 def loop_dir(worktree: Path) -> Path:
-    path = Path(git_common_dir(worktree)) / "orchestrate"
+    """<git common dir>/orchestrate, where the script keeps what it knows about the repository. Raises NoRepository
+    for a checkout git can no longer read: the lookup used to fall back to the folder itself, so a worktree whose
+    registration had been removed got an `orchestrate` folder and a supervisor of its own, apart from the
+    repository's."""
+    out = subprocess.run(["git", "-C", str(worktree), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
+    if (out.returncode != 0 or not out.stdout.strip()) and (worktree / ".git").exists():
+        raise NoRepository(f"git reads no repository at {worktree}: {out.stderr.strip()[-200:] or 'no git folder'}. If "
+                           "this is a worktree, its registration may have been removed; `git worktree repair` from "
+                           "the main checkout puts it back")
+    path = (worktree / out.stdout.strip()).resolve() / "orchestrate"
     if not runtime.SERVING_READ_ONLY.is_set():
         path.mkdir(parents=True, exist_ok=True)
     return path
@@ -106,7 +119,7 @@ def tip(worktree: Path, prof: dict, fetch: bool = True) -> str:
         if f.returncode != 0:
             if empty := no_base(worktree, prof):
                 raise empty
-            raise helpers.TipError(f"git fetch {prof['remote']} {prof['branch']} failed: {f.stderr.strip()[-300:]}")
+            raise helpers.FetchError(f"git fetch {prof['remote']} {prof['branch']} failed: {f.stderr.strip()[-300:]}")
     r = git(worktree, "rev-parse", "--verify", "--quiet", base_ref(prof) + "^{commit}")
     if r.returncode != 0:
         if empty := no_base(worktree, prof):

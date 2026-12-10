@@ -431,7 +431,7 @@ class Watching(Repo):
         with mock.patch.object(agent_loop, "top_runs", lambda worktree: next(seen, {})):
             line = self.watch(runs=True)
         self.assertEqual(line["result"], "RUN_ENDED", line)
-        self.assertEqual(line["woke_for"], ["steps WATER ended"])
+        self.assertEqual(line["woke_for"], ["steps WATER ended: it wrote no result (pid 4242)"])
         self.assertIn("--runs", line["next"]["argv"])
 
 
@@ -457,7 +457,8 @@ class Watching(Repo):
             self.assertEqual(agent_loop.watch_wake(self.wt, prof, runs=True)[0], "CHECK_IN")
             word, fields = agent_loop.watch_wake(self.wt, prof, runs=True)
             self.assertEqual(word, "RUN_ENDED")
-            self.assertEqual(fields["woke_for"], ["plan ended", "steps ended"])
+            self.assertEqual(fields["woke_for"], ["plan ended: it wrote no result (pid 4343)",
+                                                  "steps ended: it wrote no result (pid 4444)"])
             self.assertEqual(agent_loop.watch_wake(self.wt, prof, runs=True)[0], "CHECK_IN")
 
     def test_top_runs_omits_steps_while_their_parent_keeps_running(self):

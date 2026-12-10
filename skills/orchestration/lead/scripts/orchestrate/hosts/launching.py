@@ -121,8 +121,10 @@ def host_command(host: str, prof: dict, model: str, effort: str, worktree: Path,
         # The mode goes through --settings, not --mode, which print mode refuses (antigravity-cli#1787); turbo is
         # agy's default and takes no setting, and skip-permissions only the user chooses, in the settings.
         req = relay.Request(prompt=prompt, cwd=str(worktree), model=model, effort=effort, session=session,
-                            mode=(prof.get("antigravity_permissions") or "auto").lower(), add_dirs=[shared],
-                            env=env)
+                            mode=(prof.get("antigravity_permissions") or "auto").lower(),
+                            # agy's sandbox opens only the folders it is given, and a builder runs this script
+                            # for its checks, its locks and its merge
+                            add_dirs=[shared, str(config.LOOP.parent)], env=env)
         args, env = relay_agy.Antigravity().command(req)
         return [config.AGY, *args[1:]], env
     template = prof.get("hosts", {}).get(host)

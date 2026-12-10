@@ -157,6 +157,48 @@ class MergeTurns(Repo):
         self.assertNotIn("main_broken", result)
         self.assertEqual(len(calls), agent_loop.LAND_TRIES)
 
+    def test_a_group_main_displaced_keeps_its_turn_until_it_is_judged(self):
+        count = self.root / "checks"
+        # Every odd check fails, as a test that times out under load does.
+        self.use_test_command(f"echo x >> {count}; test $(( $(wc -l < {count}) % 2 )) -eq 0")
+        self.enqueue("a", "a.txt")
+        self.turn()  # a fails once
+        self.enqueue("b", "b.txt")
+        self.turn()  # b arrived during a's turn, so it goes first, and lands code under a
+        self.assertTrue(self.result("b")["ok"])
+        self.enqueue("c", "c.txt")
+        self.turn()  # a starts again on the new main, and fails once
+        self.turn()
+        self.assertTrue(self.result("a")["ok"], "a went behind c after main threw its check away")
+        self.assertIsNone(self.result("c"))
+
+    def test_a_passed_group_waiting_to_publish_goes_before_a_later_arrival(self):
+        self.use_test_command("true")
+        self.enqueue("a", "a.txt")
+        attempt = agent_loop.merge_test_attempt
+
+        def record(tree, prof, runs):
+            result = attempt(tree, prof, runs)
+            put(self.wt / "docs/plans/record.md", "another review")
+            self.commit_all()
+            return result
+
+        with mock.patch.object(agent_loop, "merge_test_attempt", side_effect=record):
+            self.turn()
+        self.assertIsNone(self.result("a"))
+        self.enqueue("b", "b.txt")
+        self.turn()
+        self.assertTrue(self.result("a")["ok"])
+        self.assertIsNone(self.result("b"))
+
+    def test_a_failed_fetch_leaves_the_requests_queued(self):
+        self.use_test_command("true")
+        self.enqueue("a", "a.txt")
+        with mock.patch.object(agent_loop, "tip", side_effect=agent_loop.FetchError("git fetch origin main failed")):
+            self.assertFalse(self.turn())
+        self.assertIsNone(self.result("a"))
+        self.assertTrue(self.finish("a")["ok"])
+
     def test_lost_push_acknowledgement_is_reconciled_without_relanding(self):
         self.use_test_command("true")
         self.enqueue("a", "a.txt")

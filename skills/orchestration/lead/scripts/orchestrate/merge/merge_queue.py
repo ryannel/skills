@@ -509,9 +509,23 @@ def batch_upstream(tree: Path, req: dict, prior: str, head: str, final: str) -> 
 TURN_VERSION = 1
 
 
-def turn_task(requests: list[dict], budget: int = landing.LAND_TRIES, after: list | None = None) -> dict:
+def turn_task(requests: list[dict], budget: int = landing.LAND_TRIES, after: list | None = None,
+              parent: dict | None = None) -> dict:
+    """A group of requests checked and landed together. `arrived` is when its oldest request joined the queue, and
+    `ready_at` is its place in line. A group split from `parent` keeps the parent's arrival and whether main
+    displaced it, so splitting a group that has waited doesn't send its halves to the back."""
+    now = time.time_ns()
     return {"id": uuid.uuid4().hex, "requests": requests, "budget": budget, "after": after or [],
-            "ready_at": time.time_ns(), "phase": "prepare", "attempts": [], "baseline": [], "runs": 0}
+            "arrived": (parent or {}).get("arrived", now), "ready_at": now, "phase": "prepare", "attempts": [],
+            "baseline": [], "runs": 0, **({"displaced": True} if (parent or {}).get("displaced") else {})}
+
+
+def turn_keeps_place(task: dict) -> bool:
+    """Whether this group takes the next turn too. A group normally goes behind the requests that arrived during its
+    turn, so one failing group can't hold the rest. A group that passed and only waits to publish, or whose checks a
+    change on main threw away, did nothing to lose its place, and sending it back let newer groups land past it
+    until its freshness budget ran out."""
+    return task.get("phase") == "publish" or bool(task.get("displaced"))
 
 
 def turn_result(folder: Path, requests: list[dict], result: dict) -> None:
@@ -566,10 +580,10 @@ def turn_partition(worktree: Path, state: dict, task: dict, tree: Path) -> None:
     half = len(task["requests"]) // 2
     first, rest = task["requests"][:half], task["requests"][half:]
     references = task.get("evidence_refs", []) + [turn_ref(task, name) for name in ("base", "candidate")]
-    left = turn_task(first, task["budget"])
+    left = turn_task(first, task["budget"], parent=task)
     left["evidence_refs"] = references
     state["tasks"].append(left)
-    child = turn_task(rest, task["budget"], [r["id"] for r in first])
+    child = turn_task(rest, task["budget"], [r["id"] for r in first], parent=task)
     child["evidence_refs"] = references
     # The remaining group may have the same contents after a prefix lands but a different
     # comparison base. That history can choose a partition, never supply a failed attempt.
@@ -630,6 +644,7 @@ def turn_recover_publication(worktree: Path, folder: Path, state: dict) -> bool:
                     task["phase"] = "publish"
                 else:
                     task["budget"] -= 1
+                    task["displaced"] = True
                     task["phase"] = "prepare"
                     task["attempts"], task["baseline"] = [], []
     state.pop("publication", None)
@@ -661,6 +676,7 @@ def turn_queue(worktree: Path) -> bool:
         task = turn_task(group)
         # Requests received during the previous attempt precede its continuation.
         task["ready_at"] = int(first["id"].split("-")[0]) if first["id"].split("-")[0].isdigit() else 0
+        task["arrived"] = task["ready_at"]
         state["tasks"].append(task)
         fresh = [r for r in fresh if r not in group]
     for task in list(state["tasks"]):
@@ -698,10 +714,15 @@ def turn_queue(worktree: Path) -> bool:
             except locks.LockWaitExpired as error:
                 turn_result(folder, task["requests"], landing.merge_lock_wait_result(error))
                 turn_finish(worktree, state, task)
+            except helpers.FetchError:
+                # The remote or the network is away, which says nothing about these requests. They keep their
+                # place and what they have proved, and the next driver tries again.
+                verification.verification_write(path, state)
+                return False
             except helpers.TipError as error:
                 turn_result(folder, task["requests"], turn_unjudged(str(error)))
                 turn_finish(worktree, state, task)
-    task["ready_at"] = time.time_ns()
+    task["ready_at"] = task.get("arrived", 0) if turn_keeps_place(task) else time.time_ns()
     verification.verification_write(path, state)
     return True
 
@@ -714,7 +735,7 @@ def turn_prepare(worktree: Path, state: dict, task: dict, folder: Path, tip: str
     kept = {r["id"] for r, _, _ in built}
     deferred = [r for r in task["requests"] if r["id"] not in kept]
     if built and deferred:
-        state["tasks"].append(turn_task(deferred, task["budget"], list(kept)))
+        state["tasks"].append(turn_task(deferred, task["budget"], list(kept), parent=task))
     else:
         for request in deferred:
             turn_result(folder, [request], results[request["id"]])
@@ -770,6 +791,7 @@ def turn_advance(worktree: Path, folder: Path, path: Path, state: dict, task: di
         if changed:
             partition_after_rebuild = len(task["requests"]) > 1 and turn_has_failure_hint(task)
             task["budget"] -= 1
+            task["displaced"] = True
             task["phase"] = "prepare"
             if task["budget"] <= 0:
                 return

@@ -13,6 +13,11 @@ class TipError(Exception):
     pass
 
 
+class FetchError(TipError):
+    """The main branch couldn't be fetched. The remote or the network may only be away, so a caller that can wait
+    tries again where a plain TipError would end its work."""
+
+
 def write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n")

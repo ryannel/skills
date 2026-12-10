@@ -280,20 +280,37 @@ def mark_running(argv: list[str], worktree: str | None) -> None:
             runtime.MARKED.pop(path, None)
 
 
-def steps_result_for(marked: Path, final: dict, written: Path | None) -> str:
+def own_step_file(path: Path) -> bool:
+    """Whether a step writes this result file itself. A review's file is its own: the command running the steps is a
+    `run` or a `plan`, whose files are named for those commands, so without this a review that ran as a step left
+    the file of an earlier review in place, which read as this one's result. A step's `run` or `plan` file is the
+    one a lead waits on for the whole command, so the command running the steps writes it."""
+    return path.name.endswith("-review.json") and not held_by_another(path)
+
+
+def steps_result_for(marked: Path, final: dict, written: Path | None) -> str | None:
     """What a file marked RUNNING by a command that ran several steps gets: the last result, when it is about the
     file's module, or else the last result of a step about that module, so a file named for one module never holds
-    another's result. The steps after it went on to other modules, and `continued_in` names where the last one is."""
+    another's result. The steps after it went on to other modules, and `continued_in` names where the last one is.
+    None when the file is named for one work package and that result is about another: a `run` given no work package
+    marks the module's newest file before it knows which one it will build, and the file gets back what it held."""
+    def other_package(line: dict) -> bool:
+        named = re.search(r"-(WP\d[A-Za-z0-9.]*|design)-[a-z]+\.json$", marked.name, re.IGNORECASE)
+        package = str(line.get("work_package") or "")
+        return bool(named and package and named.group(1).lower() != package.lower())
+
     def about(line: dict) -> bool:
         module = re.sub(r"[^A-Za-z0-9._-]", "_", str(line.get("module") or ""))
         return bool(module) and re.fullmatch(re.escape(module) + r"(?:-design|-WP[\d.]+)?-(?:"
                                              + "|".join(MARKED_COMMANDS) + r")\.json", marked.name) is not None
 
     if about(final) or not runtime.STEP_LINES:
-        return json.dumps(final)
+        return None if about(final) and other_package(final) else json.dumps(final)
     own = next((l for l in reversed(runtime.STEP_LINES) if about(l)), None)
     if own is None:
         return json.dumps(final)
+    if other_package(own):
+        return None
     return json.dumps({**own, "version": config.VERSION, **({"continued_in": str(written)} if written else {})})
 
 
