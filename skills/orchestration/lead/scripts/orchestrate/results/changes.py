@@ -6,6 +6,13 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.12.1": [
+        "A main-branch check failure whose only failing tests were stopped for time by their runner, such as "
+        "nextest's TIMEOUT, is judged once more before a bisect, as a check that timed out is. A failing check "
+        "whose last run was on an older tip no longer suggests `main-check --start`: its next scheduled run judges "
+        "the current tip, keeping its spacing and its yield to builders queued for its lock. A wake about a "
+        "`plan` or other run that went through several steps no longer says it wrote no result when it did.",
+    ],
     "3.12.0": [
         "The supervisor now starts a run that was refused only because every builder slot was taken, once a slot "
         "is free, and restarts the builds a whole-repository `pause` stopped once you carry on with `run`, `plan`, "

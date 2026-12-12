@@ -110,8 +110,8 @@ def emit(result: str, **fields) -> None:
             text_for = result_files.steps_result_for(marked, line, path)
             if text_for is None:
                 continue  # another work package's file: `unmark` below puts back what it held
-            try:
-                marked.write_text(text_for + "\n")
+            try:  # with the process too, as above, or a wake about this run would say it wrote no result
+                marked.write_text(json.dumps({**json.loads(text_for), "pid": os.getpid()}) + "\n")
             except OSError:
                 pass
             runtime.MARKED.pop(marked, None)

@@ -462,18 +462,20 @@ def main_broken(worktree: Path, prof: dict | None = None, *, include_flakes: boo
                     f". {main_branch_checks.check_cause_text(cause)}"
                     + (f" ({', '.join(tests)})" if tests else "")
                     + (f" at {culprit['commit'][:12]} ({culprit.get('subject')})" if culprit.get("commit") else "")
-                    + (". This was the current tip" if current else ". The current tip still needs a verdict"))
+                    + (". This was the current tip" if current else
+                       ". The current tip still needs a verdict, which the check's next scheduled run gives"))
             then = None
             if cause == "regression" and current and culprit.get("commit"):
                 then = merge_queue.main_check_fix_next(worktree, c["name"], culprit,
                                                        f"the main-branch check {c['name']} fails")
                 then = merge_queue.tag_check_fix(then, failure, latest.get("failed_tests") or [])
-            elif not current or cause == "checkout":
-                why = ("inspect the check's logs and resolve the checkout, setup or disk problem before retrying"
-                       if cause == "checkout" else "run the check on the current tip in a fresh checkout")
+            elif cause == "checkout":
+                # Any other run on a newer tip is left to the schedule, which keeps the check's spacing and lets
+                # builders queued for its lock go first; a forced run on a busy machine only adds load.
                 then = commandline.next_cmd(commandline.loop_cmd("main-check", c["name"], "--start", "--worktree",
-                                                                 str(worktree)),
-                                            "lead", why)
+                                                                 str(worktree)), "lead",
+                                            "inspect the check's logs and resolve the checkout, setup or disk "
+                                            "problem before retrying")
             out.append({"check": c["name"], "commit": latest.get("commit"), "modules": culprit.get("modules") or [],
                         "since": latest.get("finished") or latest.get("started"), "cause": cause,
                         "on_current_tip": current, "failure": failure, "culprit": culprit.get("commit"),

@@ -450,6 +450,11 @@ class MainCheckLoad(Repo):
         timeouts = [{"exit": 124, "cause": "timeout"}, {"exit": 124, "cause": "timeout"}]
         self.assertIn("timed out", agent_loop.bisect_doubt(timeouts))
         self.assertIsNone(agent_loop.bisect_doubt(timeouts, deferred_before=True))
+        # Thrum, 13 Dec: nextest stopped one test for time under load, and the check exited 1
+        slow = {"exit": 1, "diagnostics": "TIMEOUT thrum-clouds::it between_centres_gpu::anchored_bank"}
+        self.assertIn("timed out", agent_loop.bisect_doubt([slow, slow]))
+        failed = {"exit": 1, "diagnostics": "TIMEOUT a::slow\nFAIL [ 0.1s] a::wrong"}
+        self.assertIsNone(agent_loop.bisect_doubt([failed, failed]))
         self.assertIsNone(agent_loop.bisect_doubt([{"exit": 1}, {"exit": 124, "cause": "timeout"}]))
         self.assertIsNone(agent_loop.bisect_doubt([{"exit": 1}, {"exit": 1}]))
 
@@ -565,7 +570,8 @@ class MainCheckDiagnosis(Repo):
         self.commit_all()
         stale, = agent_loop.main_broken(self.wt, prof)
         self.assertFalse(stale["on_current_tip"])
-        self.assertIn(" main-check ", stale["next"]["command"])
+        self.assertIsNone(stale["next"])  # the check's next scheduled run judges the current tip
+        self.assertIn("next scheduled run", stale["text"])
         self.run_check(command)
         self.assertEqual(agent_loop.main_broken(self.wt, prof), [])
 

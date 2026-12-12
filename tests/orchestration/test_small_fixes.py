@@ -344,3 +344,15 @@ class StepsResultFiles(Clean):
         self.assertEqual(json.loads(agent_loop.steps_result_for(written, later, written)), later)
         # RENDER is a prefix of RENDER-2D, but this file is RENDER-2D's, which no step was about
         self.assertEqual(json.loads(agent_loop.steps_result_for(folder / "RENDER-2D-plan.json", later, written)), later)
+
+    def test_a_file_a_steps_command_marked_names_its_process(self):
+        # Thrum, 13 Dec: a wake said a `plan` run "wrote no result", because its design-plan file had no pid to match
+        marked = Path(self.id().replace(".", "_")) / "CLOUDS-design-plan.json"
+        marked.parent.mkdir(parents=True, exist_ok=True)
+        agent_loop.MARKED[marked] = None
+        agent_loop.STEPS_RUN[:] = [{"result": "REVIEWED"}]
+        self.addCleanup(agent_loop.STEPS_RUN.clear)
+        self.addCleanup(agent_loop.MARKED.clear)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            agent_loop.emit("REVIEWED", module="CLOUDS")
+        self.assertEqual(json.loads(marked.read_text())["pid"], os.getpid())

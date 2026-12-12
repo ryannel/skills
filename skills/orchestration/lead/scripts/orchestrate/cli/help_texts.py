@@ -675,7 +675,8 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --r
       failures are bad. A command exits {main_branch_checks.MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
       when a capture dropped frames. The runner tries up to {main_branch_checks.MAIN_CHECK_TRIES} times. An unjudged step stops
       attribution. A bisect that ends at a plans or settings commit leaves the failure without a culprit.
-      A failure whose failing attempts all timed out isn't bisected at first (`bisect: deferred`, with
+      A failure whose failing attempts all timed out, or failed only tests their runner stopped for time (such as
+      nextest's TIMEOUT), isn't bisected at first (`bisect: deferred`, with
       `bisect_why`): the check is due again, on the same tip, after its `every`, and a second such run is bisected. A scheduled run that needs a lock others are queued
       for waits for them, for up to one more `every`.
       `failed_tests` lists the test names seen in the output.

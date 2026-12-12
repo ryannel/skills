@@ -128,9 +128,19 @@ def bisect_doubt(attempts: list[dict], deferred_before: bool = False) -> str | N
     is judged once more first. A second run that times out too is bisected, because a commit that makes a test hang
     is a regression like any other."""
     failing = [a for a in attempts if a.get("exit") and a.get("cause") in (None, "timeout")]
-    if not deferred_before and failing and all(a.get("cause") == "timeout" for a in failing):
-        return "every failing attempt timed out, which says as much about the machine as about the commit"
+    if not deferred_before and failing and all(timed_out(a) for a in failing):
+        return ("every failing attempt timed out, or failed only tests that timed out, which says as much about the "
+                "machine as about the commit")
     return None
+
+
+def timed_out(attempt: dict) -> bool:
+    """The command timed out, or the only tests it reports failing are ones its runner stopped for time, such as
+    nextest's TIMEOUT."""
+    if attempt.get("cause") == "timeout":
+        return True
+    labels = item_checks.failed_test_labels(attempt)
+    return bool(labels) and all(re.match(r"(?:TIMEOUT|TIMED ?OUT)\b", label, re.I) for label in labels)
 
 
 def builders_waiting_for(worktree: Path, spec: dict) -> bool:
