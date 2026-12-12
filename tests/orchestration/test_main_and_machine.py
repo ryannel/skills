@@ -266,6 +266,11 @@ output = loop.build_output_env(tree)['ORCHESTRATE_BUILD_OUTPUT']
         self.assertIn("review SKY WP7", err.getvalue())
         self.assertFalse((self.root / "sample").exists())
         self.assertFalse((agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE).exists())
+        with mock.patch.object(agent_loop, "agents_working", return_value=[]):
+            self.assertEqual(agent_loop.run_quiet_command(self.wt, command, 5, 2), 0)
+        rows = [json.loads(l) for l in (agent_loop.loop_dir(self.wt) / agent_loop.LOCKS_FILE).read_text().splitlines()]
+        quiet = [r for r in rows if r["lock"] == "quiet"]
+        self.assertEqual([(r.get("exit"), r.get("stopped")) for r in quiet], [(124, "never_started"), (0, None)])
 
     def test_quiet_claims_use_the_lease_even_when_the_process_table_is_unavailable(self):
         path = agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE
@@ -440,6 +445,35 @@ output = loop.build_output_env(tree)['ORCHESTRATE_BUILD_OUTPUT']
             self.assertEqual(agent_loop.start_due_checks(self.wt, prof, "HEAD")[0], ["timing"])
 
 
+class MainCheckLoad(Repo):
+    def test_a_failure_from_timeouts_alone_is_judged_again_before_a_bisect(self):
+        timeouts = [{"exit": 124, "cause": "timeout"}, {"exit": 124, "cause": "timeout"}]
+        self.assertIn("timed out", agent_loop.bisect_doubt(timeouts))
+        self.assertIsNone(agent_loop.bisect_doubt(timeouts, deferred_before=True))
+        self.assertIsNone(agent_loop.bisect_doubt([{"exit": 1}, {"exit": 124, "cause": "timeout"}]))
+        self.assertIsNone(agent_loop.bisect_doubt([{"exit": 1}, {"exit": 1}]))
+
+    def test_a_deferred_failure_is_judged_again_on_the_same_tip(self):
+        spec = {"command": "x", "every_s": 60}
+        row = {"kind": "tip", "command": "x", "commit": "abc", "result": "fail", "started_s": time.time() - 120}
+        self.assertFalse(agent_loop.main_check_due(spec, [row], None, "abc"))
+        self.assertTrue(agent_loop.main_check_due(spec, [{**row, "bisect": "deferred"}], None, "abc"))
+
+    def test_a_scheduled_check_lets_queued_builders_take_its_lock_first(self):
+        prof = {**agent_loop.profile(self.wt), "main_checks": {"gpu": {"command": "x", "every_s": 3600, "locks": ["gpu"]}}}
+        folder = agent_loop.main_check_dir(self.wt, "gpu")
+        agent_loop.write_atomic(folder / "runs" / "1-abc.json", {"kind": "tip", "command": "x", "commit": "abc",
+                                                                 "result": "pass", "started_s": time.time() - 4000})
+        with mock.patch.object(agent_loop, "main_check_spawn") as spawn, \
+                mock.patch.object(agent_loop, "main_check_due", return_value=True), \
+                mock.patch.object(agent_loop, "lock_tickets", return_value=[{"state": "wait", "key": "b"}]):
+            self.assertEqual(agent_loop.start_due_checks(self.wt, prof, "HEAD")[0], [])
+            agent_loop.write_atomic(folder / "runs" / "1-abc.json", {"kind": "tip", "command": "x", "commit": "abc",
+                                                                     "result": "pass", "started_s": time.time() - 8000})
+            self.assertEqual(agent_loop.start_due_checks(self.wt, prof, "HEAD")[0], ["gpu"])  # overdue: no starving
+            spawn.assert_called_once()
+
+
 class MainCheckDiagnosis(Repo):
     def run_check(self, command):
         prof = agent_loop.profile(self.wt)
@@ -478,6 +512,10 @@ class MainCheckDiagnosis(Repo):
         self.run_check(command)
         put(self.wt / "hangs", "the regression")
         self.commit_all()
+        prof = self.run_check(command)
+        latest = agent_loop.main_check_list(self.wt, prof)[0]["latest"]
+        self.assertEqual(latest["bisect"], "deferred")  # one timed-out run may be the machine
+        self.assertTrue(agent_loop.main_check_list(self.wt, prof)[0]["due"])
         prof = self.run_check(command)
         latest = agent_loop.main_check_list(self.wt, prof)[0]["latest"]
         self.assertEqual((latest["result"], latest["cause"], latest["attempts"]), ("fail", "regression", 2))

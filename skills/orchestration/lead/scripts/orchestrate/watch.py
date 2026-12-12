@@ -302,8 +302,8 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
         if step["status"] != "can_start" or key in running:
             continue
         last = latest_result(folder, step["module"]) or {}
-        if last.get("result") == "PAUSED" and last.get("paused_on_request") and last.get("work_package") in (
-                None, step["work_package"]):
+        if last.get("result") == "PAUSED" and last.get("paused_on_request") and not last.get("whole_repository") \
+                and last.get("work_package") in (None, step["work_package"]):
             continue
         waiting.append(step)
     limit = building.builder_limit(worktree, prof)

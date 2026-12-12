@@ -226,6 +226,8 @@ def run_quiet_command(where: Path, command: list[str], wait_s: float, limit_s: f
     owner_key = [owner["pid"], owner["started_at"]] if owner else None
     path = repository.loop_dir(where) / quiet_window.QUIET_FILE
     lease = None
+    # Kept in locks.jsonl as the `quiet` lock, so the time other work spent drained shows beside the other locks.
+    asked, began, code = time.time(), None, None
 
     def stopped() -> bool:
         if runtime.STOP.is_set() or not owner:
@@ -252,12 +254,15 @@ def run_quiet_command(where: Path, command: list[str], wait_s: float, limit_s: f
         while not stopped():
             busy = agents_working(where, owner_key)
             if not busy:
-                return locks.run_under_lock(command, where, {"limit_s": limit_s}, "quiet", stopped=stopped)
+                began = time.time()
+                code = locks.run_under_lock(command, where, {"limit_s": limit_s}, "quiet", stopped=stopped)
+                return code
             left = deadline - time.monotonic()
             if left <= 0:
                 print(f"lock: the quiet window did not start within {helpers.limit_text(wait_s)}. Still working: "
                       + ", ".join(busy[:5]), file=sys.stderr)
-                return 124
+                code = 124
+                return code
             time.sleep(min(processes.RUN_POLL_S, left))
         return 130
     finally:
@@ -266,6 +271,9 @@ def run_quiet_command(where: Path, command: list[str], wait_s: float, limit_s: f
                 if (helpers.read_json_file(path) or {}).get("pid") == os.getpid():
                     path.unlink(missing_ok=True)
                 lease.close()  # release before another command can claim the window
+            done = time.time()
+            locks.record_lock_use(where, "quiet", asked, began or done, done, code,
+                                  stopped=None if began else "never_started")
 
 
 @contextmanager

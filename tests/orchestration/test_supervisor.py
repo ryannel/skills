@@ -365,13 +365,20 @@ class StartingBuilders(Clean):
                    {"result": "UNBLOCKED", "next": then("run", "--module", "A", "--worktree", "/r")},
                    # the host the run itself ran on is no new decision
                    {"result": "WAITING_FOR_SLOT", "host": "claude",
-                    "next": then("run", "--module", "A", "--host", "claude", "--why", "the lead's host")}]
+                    "next": then("run", "--module", "A", "--host", "claude", "--why", "the lead's host")},
+                   # a slot was all it lacked, and the supervisor starts it only when one is free
+                   {"result": "REFUSED", "reason": "builder_limit",
+                    "next": then("builders", "--set", "4", "--why", "<why>")},
+                   # stopped with everything, and the lead has carried on, which is what restarts the supervisor
+                   {"result": "PAUSED", "paused_on_request": True, "whole_repository": True}]
         refused = [{"result": "RUNNING"},
                    {"result": "BLOCKED", "next": then("run", "--module", "A", "--worktree", "/r",
                                                       decides="human", ask="Give access?")},
                    {"result": "STALLED", "next": then("run", "--module", "A", "--fresh", "--message", "why")},
                    {"result": "HOST_FAILED", "next": then("run", "--module", "A", "--host", "claude")},
                    {"result": "PAUSED", "next": None},
+                   {"result": "PAUSED", "paused_on_request": True},
+                   {"result": "REFUSED", "next": then("settings", "--set", "Builders", "<their answer>")},
                    {"result": "INVALID", "next": then("review", "--module", "A", "--work-package", "WP1")},
                    {"result": "REVIEWED", "verdict": "FAIL", "next": then("plan", "--task", "diagnose")}]
         for line in allowed:

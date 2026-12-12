@@ -57,7 +57,7 @@ editing them by hand can turn a local fault into lost or falsely approved work.
 | `supervise` | To see how the script wakes you and what it started (`--status`) or to check a wake reaches you (`--test-wake`) |
 | `ready`, `status`, `runs` | To answer a question about the build: what can start, every work package of a module, or every session running. The supervisor already starts what can |
 | `next`, `unblock` | To work out again what a failed review calls for, or to requeue a work package once you've cleared its block |
-| `pause` | When the user asks you to stop sessions, or to steer a builder heading the wrong way |
+| `pause` | When the user asks you to stop sessions, or to steer a builder heading the wrong way. A busy machine calls for fewer `builders` or a held main-branch check instead, since paused work sits idle |
 | `thread` | To stop, pause, resume or clear the queue of one Codex thread the app shows, or to check it once the user has pressed Stop there |
 | `human` | To save a decision the user gave you in chat, and to record a question you put to them, a consent they gave, or work you are holding back on purpose |
 | `flow` | On each wake, which says only why it came: the overview of delivery, stalled work, results and what's using the machine, use its current overview and open relevant detail |

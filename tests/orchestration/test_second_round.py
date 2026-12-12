@@ -57,6 +57,28 @@ class SetupBeforeTheBareMainBranch(Repo):
         self.assertNotIn("fails on the main branch", b["detail"])
 
 
+class PreQueueCheck(Repo):
+    builder = dead_ends.BrokenMainBranch.builder
+
+    def merge_alone(self, where):
+        out = subprocess.run([sys.executable, str(SCRIPTS / "agent_loop.py"), "merge", "--worktree", str(where)],
+                             capture_output=True, text=True, timeout=120)
+        return json.loads(out.stdout.splitlines()[-1])
+
+    def test_a_branch_that_fails_the_quick_check_never_joins_the_queue(self):
+        (self.wt / "ORCHESTRATE.md").write_text(PROFILE + "- **Pre-queue check:** `test ! -f bad.txt`\n")
+        self.git("commit", "-qam", "pre-queue check")
+        self.git("push", "-q", "origin", "main")
+        bad = self.builder("bad")
+        put(bad / "bad.txt", "x")
+        self.git("add", "-A", where=bad)
+        self.git("commit", "-qm", "bad's work", where=bad)
+        line = self.merge_alone(bad)
+        self.assertEqual((line["result"], line["pre_queue_check"]["result"]), ("FAILED", "fail"), line)
+        self.assertFalse(list((agent_loop.loop_dir(self.wt) / agent_loop.MERGE_QUEUE).glob("*.json")))
+        self.assertEqual(self.merge_alone(self.builder("good"))["result"], "MERGED")
+
+
 class ChainedSteps(Clean):
     """Script 2 and 3: what a `run` or `plan` keeps of its steps, and passes on to the next."""
 

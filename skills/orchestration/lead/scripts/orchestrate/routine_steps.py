@@ -501,8 +501,8 @@ def upgrade_stopped(line: dict | None) -> bool:
 
 def routine_start(line: dict | None, stem: str, prof: dict | None = None) -> bool:
     """Whether the supervisor may start `stem`'s next run itself: the module's latest result left nothing for the
-    lead. That is no result yet, WAITING on another module, a passed review, or a `next` that is a plain `run` or
-    `review` of the module. A result that asks the lead or the user (Blocked, paused, stalled, a `--message`, a
+    lead. That is no result yet, WAITING on another module, a passed review, a refusal for a builder slot, a
+    whole-repository pause, or a `next` that is a plain `run` or `review` of the module. A result that asks the lead or the user (Blocked, paused, stalled, a `--message`, a
     `--fresh`, a host other than the one it ran on) waits for the lead, because those are its judgement. So does INVALID: the script refused
     the command before anything ran, and the same command meets the same refusal until someone changes something."""
     if not line:
@@ -511,6 +511,12 @@ def routine_start(line: dict | None, stem: str, prof: dict | None = None) -> boo
         return True  # the command was killed before it could write a result, as a reboot or a lost network does
     then = line.get("next") or {}
     if upgrade_stopped(line):
+        return True
+    # A run refused only for a builder slot starts when one is free, which the supervisor checks first. A run a
+    # whole-repository `pause` stopped starts again once the lead carries on, which is what restarts the supervisor;
+    # a pause of one module, which steers its builder, stays the lead's.
+    if line.get("result") == "REFUSED" and line.get("reason") == "builder_limit" or \
+            line.get("result") == "PAUSED" and line.get("whole_repository"):
         return True
     if line.get("result") in ("RUNNING", "INVALID") or then.get("decides") or then.get("ask"):
         return False

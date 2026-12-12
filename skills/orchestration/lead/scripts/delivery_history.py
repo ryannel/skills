@@ -181,6 +181,8 @@ def read_codex(path: Path, start: int = 0, meta: dict | None = None) -> dict:
         top = kinds[0]
         tsm = TS_RE.search(head)
         ts = parse_time(tsm.group(1).decode()) if tsm else None
+        if current is not None and ts and b'"task_started"' not in head:
+            current["_last"] = ts
         if top == b"compacted":
             pending_compaction = {"kind": "compaction", "at": iso(ts), "turn": current["turn"] if current else None,
                                   "before": last_context}
@@ -249,6 +251,11 @@ def read_codex(path: Path, start: int = 0, meta: dict | None = None) -> dict:
             continue
         sub = p.get("type")
         if sub == "task_started":
+            # A turn the script stopped never records its end. The next turn starting says it is over, so it ends at
+            # its last event rather than counting as no time at all.
+            for k in order:
+                if turns[k]["ended"] == "open":
+                    turns[k]["end"], turns[k]["ended"] = turns[k].get("_last"), "cut_off"
             turn_id = p.get("turn_id") or f"t{len(order)}"
             current = {"turn": turn_id, "start": ts or p.get("started_at"), "window": p.get("model_context_window"),
                        "model": meta.get("model"), "effort": meta.get("effort"), "_total0": last_total,
@@ -329,6 +336,7 @@ def read_codex(path: Path, start: int = 0, meta: dict | None = None) -> dict:
             t["calls"] = len(t["_ctx"])
         t.pop("_total0", None)
         t.pop("_total1", None)
+        t.pop("_last", None)
         ctx = t.pop("_ctx")
         t["tokens"] = tokens
         if ctx:

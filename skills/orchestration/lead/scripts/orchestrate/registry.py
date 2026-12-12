@@ -536,7 +536,12 @@ def pause_request(folder: Path, pid: int) -> Path:
     return folder / "pause-requests" / f"{pid}.json"
 
 
+def pause_mark(folder: Path, run: dict) -> dict | None:
+    """The `pause` request that stopped this run, or None: {started_at, and whole_repository when it named no
+    module}."""
+    mark = helpers.read_json_file(pause_request(folder, run["pid"]))
+    return mark if mark and abs((mark.get("started_at") or 0) - (run.get("started_at") or 0)) <= 2 else None
+
+
 def paused_on_request(folder: Path, run: dict) -> bool:
-    path = pause_request(folder, run["pid"])
-    mark = helpers.read_json_file(path)
-    return bool(mark and abs((mark.get("started_at") or 0) - (run.get("started_at") or 0)) <= 2)
+    return pause_mark(folder, run) is not None

@@ -244,6 +244,8 @@ merge --worktree PATH [--no-check]
       subject with `<MODULE> <work package>:` (for example `ENGINE WP3: ...`), because the script reads it to find
       whose commit broke the main branch during a scheduled check. Branches waiting at the same time can merge
       as one batch. A passing batch lands, and a batch that fails twice is split to find what can land.
+      With a `Pre-queue check:` setting, that command runs first in this worktree, and a failure is FAILED with
+      `pre_queue_check` (its result and output) before the branch joins the merge queue. --no-check skips it too.
       MERGED, with `batch` (the branches merged, in order, and this one's place); the worktree moves to the merged
       tip, and a MERGED outside a run names `run --checks-only` in `next`.
       With `flaky`, the test command passed on retry. `failed_tests` lists the test names the command reported.
@@ -457,8 +459,10 @@ unblock --module CORE [--work-package WP2] --worktree PATH   Puts a blocked work
 """,
     "pause": """\
 pause [--module CORE] --worktree PATH   Stops the runs in this repository, and their agents, cleanly.
-      With no --module it stops everything: every builder, planner and review, and the supervisor, so nothing
-      starts again until the lead starts it. To run fewer builders, use `builders`; to stop one module, --module.
+      With no --module it stops everything: every builder, planner and review, and the supervisor. When the lead
+      carries on with `run`, `plan`, `watch` or `supervise`, the supervisor starts again and restarts the builds this
+      stopped (their PAUSED carries `whole_repository`), so set `builders` to 0 first to keep builders off. A run
+      paused with --module stays paused until the lead runs it. To run fewer builders, use `builders`.
       PAUSED names each run it signalled; each run then ends with its own PAUSED result. A run on a thread the Codex
       app runs stops the turn there when the script can (see `thread`). When it can't, the run's PAUSED carries
       `turn_not_stopped`, and its `next` (decides: human) asks the user to press Stop in the app; the script has
@@ -552,6 +556,8 @@ builders --worktree PATH [--set N --why TEXT | --clear]
       running and how many are waiting for a slot. --set N --why TEXT sets the working number, --clear removes it;
       the supervisor starts builders up to the new limit on its next look, and a lower one stops nobody, so builders
       finish what they are on. --set 0 holds new builders. REFUSED for a negative number or no --why.
+      A `run` refused because every slot is taken (REFUSED with reason `builder_limit`) needs nothing from the lead:
+      the supervisor starts it when a slot is free.
 """,
     "models": """\
 models [--worktree PATH] [--host H] [--json]
@@ -669,6 +675,9 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --r
       failures are bad. A command exits {main_branch_checks.MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
       when a capture dropped frames. The runner tries up to {main_branch_checks.MAIN_CHECK_TRIES} times. An unjudged step stops
       attribution. A bisect that ends at a plans or settings commit leaves the failure without a culprit.
+      A failure whose failing attempts all timed out isn't bisected at first (`bisect: deferred`, with
+      `bisect_why`): the check is due again, on the same tip, after its `every`, and a second such run is bisected. A scheduled run that needs a lock others are queued
+      for waits for them, for up to one more `every`.
       `failed_tests` lists the test names seen in the output.
       A main-branch check gates
       no work package: a work package is done on its own items, and an item's check that asks `main-check` is REFUSED

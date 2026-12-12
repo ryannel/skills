@@ -78,9 +78,11 @@ def emit(result: str, **fields) -> None:
     more = result_files.fit_nexts({k: v for k, v in runtime.EMIT_EXTRA.items() if k not in fields})
     codex = "codex" in runtime.HOSTS_USED or "codex" in runtime.LAUNCH_HOSTS
     worktree = runtime.QUOTA_WORKTREE[0] if runtime.QUOTA_WORKTREE else None
-    if result == "PAUSED" and worktree and runtime.LIVE and registry.paused_on_request(repository.loop_dir(worktree),
-                                                                                       runtime.LIVE):
+    if result == "PAUSED" and worktree and runtime.LIVE and (
+            mark := registry.pause_mark(repository.loop_dir(worktree), runtime.LIVE)):
         fields["paused_on_request"] = True
+        if mark.get("whole_repository"):
+            fields["whole_repository"] = True
     changed = result_files.version_change(worktree) if worktree else None
     line = {"result": result, **fields, **more, **runtime.SESSION_PATH, **extra, "version": config.VERSION,
             "at": helpers.now(),

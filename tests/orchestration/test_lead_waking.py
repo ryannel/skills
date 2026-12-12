@@ -252,6 +252,7 @@ class StepsInARepository(Repo):
         saved = json.loads(Path(line["result_file"]).read_text())
         self.assertEqual(saved["result"], "PAUSED")
         self.assertTrue(saved["paused_on_request"])
+        self.assertNotIn("whole_repository", saved)  # a pause of one module is the lead steering it
 
 
 class Watching(Repo):

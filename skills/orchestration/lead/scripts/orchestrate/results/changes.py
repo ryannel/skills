@@ -6,6 +6,24 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.12.0": [
+        "The supervisor now starts a run that was refused only because every builder slot was taken, once a slot "
+        "is free, and restarts the builds a whole-repository `pause` stopped once you carry on with `run`, `plan`, "
+        "`watch` or `supervise`. To keep builders off after such a pause, set `builders` to 0 first. A run paused "
+        "with --module still waits for you.",
+        "A main-branch check failure whose failing attempts all timed out is judged once more on the same tip, "
+        "after its `every`, before a bisect (`bisect: deferred`); a second such run is bisected. "
+        "A scheduled check that needs a lock builders are queued for lets them go first, for up to one more "
+        "`every`.",
+        "A new optional setting, `Pre-queue check:`, names a quick command, such as a formatter check, that `merge` "
+        "runs in the builder's worktree before the branch joins the merge queue. A failure comes back at once as "
+        "FAILED with `pre_queue_check`, without holding up the queue.",
+        "The delivery history now ends a Codex turn the script stopped at its last event (`ended: cut_off`), where "
+        "it used to count as no time and kept the reader going back over that rollout. A quiet window is kept in "
+        "locks.jsonl as the `quiet` lock, with how long it waited for other work to drain. The builder skill says "
+        "`wait --file` can follow any log, the host's own background tasks included. Acceptance checks are "
+        "unchanged.",
+    ],
     "3.11.0": [
         "`main-check --hold WHY` holds the scheduled runs of one check, or of every check, until `--release`, so "
         "you can keep main-branch checks off an unhealthy machine while planners and builders carry on. The list "

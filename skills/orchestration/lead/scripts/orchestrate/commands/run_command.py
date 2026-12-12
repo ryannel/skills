@@ -409,8 +409,8 @@ def cmd_run(a: argparse.Namespace) -> None:
             if prof.get("builders") and limit >= prof["builders"]:
                 why = (f"{running}, the most the project settings' Builders line allows. Raising it is the user's "
                        "call; otherwise start this when one of those builders stops")
-                emit.emit("REFUSED", module=stem, work_package=mid, problems=[why], running=others,
-                          next=commandline.next_cmd(
+                emit.emit("REFUSED", module=stem, work_package=mid, reason="builder_limit", problems=[why],
+                          running=others, next=commandline.next_cmd(
                     commandline.loop_cmd("settings", "--worktree", str(worktree), "--set", "Builders",
                                          "<their answer, in their words>", "--said", "<what the user said>"), "lead",
                                          why,
@@ -418,8 +418,8 @@ def cmd_run(a: argparse.Namespace) -> None:
                                          f"{stem} {mid} can start?", then=again))
             why = (f"{running}, the working number you set with `builders`. Raise it if the machine has room, or "
                    "start this when one of those builders stops")
-            emit.emit("REFUSED", module=stem, work_package=mid, problems=[why], running=others,
-                      next=commandline.next_cmd(
+            emit.emit("REFUSED", module=stem, work_package=mid, reason="builder_limit", problems=[why],
+                      running=others, next=commandline.next_cmd(
                 commandline.loop_cmd("builders", "--worktree", str(worktree), "--set", str(len(others) + 1), "--why",
                                      "<why the machine has room for one more>"), "lead", why, then=again))
     if limit is None and not getattr(a, "checks_only", False):

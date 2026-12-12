@@ -25,7 +25,7 @@ from orchestrate import lock_rules
 PROFILE_FIELDS = {"plans": "docs/plans", "evidence": ".orchestrate/evidence", "test command": None, "branch": "main",
                   "remote": "origin", "merge": None, "codex sandbox": "workspace-write", "writable roots": "",
                   "graded examples": "", "effort": "", "claude permissions": "auto", "default host": "",
-                  "review host": "", "planner host": "", "exclusive resources": "", "setup command": "",
+                  "review host": "", "planner host": "", "exclusive resources": "", "setup command": "", "pre-queue check": "",
                   "lead check-in": "", "test command lock": "", "worktrees": "", "lead wake": "",
                   "antigravity permissions": "auto", "display wake": "", "access check": "",
                   "build output": "", "done evidence retention": ""}
@@ -249,6 +249,8 @@ def profile(worktree: Path, strict: bool = False, missing_ok: bool = False, flat
     out["test_command"] = "" if (test or "none").lower() == "none" else test
     setup = out.pop("setup command")
     out["setup_command"] = "" if (setup or "none").lower() == "none" else setup
+    quick = (out.pop("pre-queue check") or "").strip().strip("`")
+    out["pre_queue_check"] = "" if quick.lower() in ("", "none") or evidence.PLACEHOLDER.search(quick) else quick
     for label in ("display wake", "access check", "build output", "done evidence retention"):
         value = out.pop(label)
         out[label.replace(" ", "_")] = value if value and value.lower() != "none" else None
@@ -574,6 +576,7 @@ needs, where secrets come from, and how two worktrees avoid sharing a port or a 
 ## Rules
 - **Exclusive resources:** <things only one run at a time may use, such as "simulator"; or none>  *(script: named in each builder's prompt, which wraps a command that uses one in `lock <name> -- <command>`)*
 - **Shared resources:** <resources several runs may use at once, each with how many, such as "gpu: 3"; or none>  *(script: `lock gpu` shares it up to that number, and `lock gpu.alone` waits to have it alone, for a run that needs the whole device)*
+- **Pre-queue check:** none  *(script: optional; a quick command, such as a formatter or linter check, that `merge` runs in the builder's worktree before the branch joins the merge queue, so a failure it would find costs a minute instead of a turn of the test command; or none)*
 - **Test command lock:** none  *(script: a lock name, such as `gpu` or `gpu.alone`, that the script takes whenever it runs the test command, for a test command that uses a shared or exclusive resource)*
 - **Lock hold limit:** 30 minutes  *(script: the default; a command under `lock`, or a locked item check, that holds a lock longer is stopped; the test command isn't; or none)*
 - **Main-branch check <name>:** `<command>`; every <30m>; gap <leave out>; lock <resource names, or leave out>; timeout <2h>  *(script: optional, one line per check too slow to run before every merge; it runs on the main branch's tip after merges, one run covering everything merged since the last, and gates no work package: a failure that holds is traced to its commit and fixed forward. `every` spaces out the runs; `gap` spaces out every run, even one started by hand, for a check that takes a machine builders share)*

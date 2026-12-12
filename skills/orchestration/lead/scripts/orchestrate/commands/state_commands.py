@@ -449,7 +449,8 @@ def cmd_pause(a: argparse.Namespace) -> None:
         mark = registry.pause_request(folder, pid)
         if pid in by_pid:
             mark.parent.mkdir(parents=True, exist_ok=True)
-            helpers.write_atomic(mark, {"started_at": by_pid[pid].get("started_at")})
+            helpers.write_atomic(mark, {"started_at": by_pid[pid].get("started_at"),
+                                        **({} if a.module else {"whole_repository": True})})
         try:
             os.kill(pid, signal.SIGTERM)
             paused.append({"run": name, "pid": pid})

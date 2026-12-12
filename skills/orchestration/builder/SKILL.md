@@ -138,7 +138,9 @@ and fix alongside everyone else, and quiet the machine only for the measurement,
 Every other agent waits while it runs, so wrap the measuring commands and nothing else.
 
 Start a command that may outlast your turn, such as a long capture or a full test run, with `background`, and `wait`
-for it.
+for it. `wait --file` follows any log, your host's own background tasks included, and returns when the process ends
+or the log shows what you are waiting for. One call like that reports how the command ended and costs less than a
+loop of short looks.
 
 ## Limits
 

@@ -256,6 +256,13 @@ The project's own command that runs its tests, run before every merge.
 Not: Automated Check. An Automated Check proves one item; the test command tests the whole project.
 Stored as: the `Test command:` line of the project settings
 
+**Pre-queue check**
+A quick command, such as a formatter or linter check, that runs in the builder's worktree before its branch joins
+the merge queue, so a failure that needs no merged tip to find costs a minute rather than a run of the test command.
+Not: Test command, which runs on the merged tip.
+Stored as: the `Pre-queue check:` line of the project settings; `pre_queue_check` in a FAILED `merge` result
+Proposed: by Claude, 2026-12-12. Not yet agreed by the user.
+
 **Main-branch check**
 A check too slow to run before every merge, which runs on the main branch's tip after merges instead. A failure
 that holds is traced to the first failing commit, which is fixed forward. It gates no work package.

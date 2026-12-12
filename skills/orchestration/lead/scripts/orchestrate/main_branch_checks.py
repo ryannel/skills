@@ -22,6 +22,7 @@ from orchestrate.plans import layout
 from orchestrate import evidence
 from orchestrate import settings
 from orchestrate import locks
+from orchestrate import lock_rules
 from orchestrate import worktrees
 from orchestrate import quiet_window
 from orchestrate import prompts
@@ -117,8 +118,26 @@ def main_check_due(spec: dict, rows: list[dict], flight: dict | None, ref: str |
     if not tips:
         return True
     last = max(tips, key=lambda r: r.get("started_s") or 0)
-    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout") and \
-        time.time() >= (last.get("started_s") or 0) + spec["every_s"]
+    return (last["commit"] != ref or last["result"] == "unjudged" or last.get("cause") == "checkout"
+            or last.get("bisect") == "deferred") and time.time() >= (last.get("started_s") or 0) + spec["every_s"]
+
+
+def bisect_doubt(attempts: list[dict], deferred_before: bool = False) -> str | None:
+    """Why a failure that held isn't worth a bisect yet, or None when it is. A bisect repeats the check on many
+    commits, so a failure where every attempt timed out, which says as much about a busy machine as about the commit,
+    is judged once more first. A second run that times out too is bisected, because a commit that makes a test hang
+    is a regression like any other."""
+    failing = [a for a in attempts if a.get("exit") and a.get("cause") in (None, "timeout")]
+    if not deferred_before and failing and all(a.get("cause") == "timeout" for a in failing):
+        return "every failing attempt timed out, which says as much about the machine as about the commit"
+    return None
+
+
+def builders_waiting_for(worktree: Path, spec: dict) -> bool:
+    """Whether someone is queued for a lock the check takes, such as builders waiting for the GPU."""
+    queues = repository.loop_dir(worktree) / "locks"
+    return any(t.get("state") == "wait" for lock in spec.get("locks") or []
+               for t in locks.lock_tickets(queues / lock.removesuffix(lock_rules.ALONE)))
 
 
 def main_check_spawn(worktree: Path, name: str, force: bool = False) -> subprocess.Popen:
@@ -423,6 +442,10 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         last_pass = next((r for r in reversed(rows) if r["commit"] in passes and r["commit"] != ref
                           and repository.is_ancestor(worktree, r["commit"], ref)), None)
         code_failed = row["result"] == "fail" and row.get("cause") != "checkout"
+        if code_failed and (doubt := bisect_doubt(attempts, any(
+                r["commit"] == ref and r.get("bisect") == "deferred" for r in tips))):
+            row.update(bisect="deferred", bisect_why=f"{doubt}; the next run judges the tip again")
+            code_failed = False
         if code_failed:
             row.update(last_pass=last_pass["commit"] if last_pass else None,
                        bisect="running" if last_pass else "none",
@@ -583,7 +606,13 @@ def start_due_checks(worktree: Path, prof: dict, ref: str, names: list[str] | No
             continue
         if not force and main_check_hold(folder):
             continue
-        if force or main_check_due(checks[name], main_check_runs(folder, unjudged=True), None, ref):
+        rows = main_check_runs(folder, unjudged=True)
+        if not force and builders_waiting_for(worktree, checks[name]):
+            # Work queued for the same lock goes first, for up to one more interval, so the check can't starve.
+            starts = [r.get("started_s") or 0 for r in rows if r.get("kind") == "tip"]
+            if starts and time.time() < max(starts) + 2 * checks[name]["every_s"]:
+                continue
+        if force or main_check_due(checks[name], rows, None, ref):
             main_check_spawn(worktree, name, force=force)
             started.append(name)
     return started, running

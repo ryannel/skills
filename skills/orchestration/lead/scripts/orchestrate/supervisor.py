@@ -375,7 +375,8 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
         if not (routine_steps.routine_start(last, stem,
                                             prof) or recovered_main
                                             or recovered_host) or (status == "design_not_approved" and not (
-                recovered_host or routine_steps.upgrade_stopped(last) or (last or {}).get("continue_run"))):
+                recovered_host or routine_steps.upgrade_stopped(last) or (last or {}).get("continue_run")
+                or (last or {}).get("whole_repository"))):
             continue
         if repeating(worktree, prof, stem, last, started):
             continue

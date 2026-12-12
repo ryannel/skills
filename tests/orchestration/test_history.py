@@ -73,6 +73,19 @@ class Readers(unittest.TestCase):
         self.assertIn("compaction", kinds)
         self.assertIn("limit_changed", kinds)
 
+    def test_a_codex_turn_the_script_stopped_ends_at_its_last_event(self):
+        ev = lambda ts, payload: {"timestamp": ts, "type": "event_msg", "payload": payload}
+        with tempfile.TemporaryDirectory() as d:
+            rows = codex_rollout(d)[:-1] + [  # stopped before task_complete, then resumed an hour later
+                ev("2026-11-10T11:00:00Z", {"type": "task_started", "turn_id": "turn-2"}),
+                ev("2026-11-10T11:00:40Z", {"type": "task_complete", "turn_id": "turn-2"})]
+            path = jsonl(Path(d) / f"rollout-2026-11-10T10-00-00-{THREAD}.jsonl", rows)
+            got = h.read_codex(path)
+        first, second = got["turns"]
+        self.assertEqual((first["ended"], first["duration_ms"]), ("cut_off", 20000))  # 10:00:01 to its last event
+        self.assertEqual((second["ended"], second["duration_ms"]), ("complete", 40000))
+        self.assertGreater(got["offset"], 0)  # the stopped turn no longer holds the next read back
+
     def test_claude_usage_repeated_per_content_block_counts_once(self):
         msg = {"id": "msg-1", "model": "claude-test", "usage": {
             "input_tokens": 10, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 100,

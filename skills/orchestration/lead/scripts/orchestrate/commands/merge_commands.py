@@ -30,6 +30,10 @@ BROKEN_WHY = ("the check as written can't run ({}). Fix how it's written (quotin
               "pinned check, so it's fixed in the plan before a builder starts")
 
 
+# The pre-queue check is meant to take a minute or two; one that runs this long belongs in the test command.
+PRE_QUEUE_TIMEOUT_S = 900.0
+
+
 def check_broken(command: str, code: int, output: str, tree: Path) -> str | None:
     """Why a check can't run as written, only where that can be told for certain: the string doesn't parse as shell,
     or exit 126 (found but not executable). Anything else is a plain failure: exit 127, since a missing command may
@@ -167,6 +171,12 @@ def cmd_merge(a: argparse.Namespace) -> None:
     warnings = adoption.plan_checks(worktree, prof, touched)
     warnings += [f"{p} changed; the script writes it after each record it merges, so this change will be overwritten"
                  for p in touched if p == layout.status_rel(prof)]
+    if prof.get("pre_queue_check") and not a.no_check:
+        quick = try_check(worktree, prof["pre_queue_check"], None, PRE_QUEUE_TIMEOUT_S)
+        if quick["result"] != "pass":
+            main_branch_checks.own_status("FAILED", 1, commit=repository.head_commit(worktree), pre_queue_check=quick,
+                                          detail="the pre-queue check failed in this worktree, so nothing joined the "
+                                          "merge queue; fix what its output names, commit, and merge again")
     own = int(repository.git(worktree, "rev-list", "--count", f"{base}..HEAD").stdout.strip() or 0) if base else 0
     asked = repository.head_commit(worktree)
     queued_at = time.time()
