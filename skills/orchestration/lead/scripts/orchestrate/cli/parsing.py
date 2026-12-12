@@ -15,6 +15,7 @@ from orchestrate import commandline
 from orchestrate import repository
 from orchestrate import settings
 from orchestrate import background_jobs
+from orchestrate import item_checks
 from orchestrate import prompts
 from orchestrate import building
 from orchestrate.results import result_files
@@ -313,7 +314,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--work-package", required=True)
     check.add_argument("--worktree", default=".", help="the tree to run the checks in (default: here)")
     check.add_argument("--plans-from", help="the worktree whose done-when file to read (default: --worktree)")
-    check.add_argument("--timeout", type=float, default=600.0, help="seconds per check")
+    check.add_argument("--timeout", type=float, default=item_checks.CHECK_TIMEOUT_S,
+                       help="seconds per check (default: the limit the script's own run gives it)")
     check.add_argument("--json", action="store_true", help="the full result, as JSON")
     check.add_argument("--items-only", action="store_true",
                        help="run only the items' checks, each under its own lock, and not the project's test command")
@@ -372,6 +374,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "the main branch has moved since its last run and its `every` has passed")
     main_check.add_argument("--stop", action="store_true", help="stop the run in flight of the named check, as when "
                             "you judge its failures to be load rather than code")
+    main_check.add_argument("--hold", metavar="WHY", help="start no scheduled run of the named check, or of every "
+                            "check, until --release, as while the machine is unhealthy")
+    main_check.add_argument("--release", action="store_true", help="end a --hold")
     main_check.add_argument("--runner", action="store_true", help=argparse.SUPPRESS)
     main_check.add_argument("--force", action="store_true", help=argparse.SUPPRESS)
     main_check.set_defaults(func=maintenance_commands.cmd_main_check)

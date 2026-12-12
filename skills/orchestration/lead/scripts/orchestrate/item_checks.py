@@ -244,7 +244,10 @@ def run_setup(tree: Path, prof: dict) -> dict | None:
     return None
 
 
-def check_failures(tree: Path, prof: dict, work_package: dict, timeout_s: float = 3600,
+CHECK_TIMEOUT_S = 3600.0  # each check's limit, the same for a builder's `check` as for the script's own run
+
+
+def check_failures(tree: Path, prof: dict, work_package: dict, timeout_s: float = CHECK_TIMEOUT_S,
                    reused: list | None = None) -> list[str]:
     """Runs each item's check (under its lock, if it names one), in the script's own process, never under the merge
     lock. The project's test command isn't run here: the merge ran it on the merged work, and that is its proof.

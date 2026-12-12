@@ -366,6 +366,23 @@ time.sleep({execute})
             time.sleep(.6)
             self.assertFalse(output.exists())
 
+    def test_a_stopped_check_stops_tests_in_groups_of_their_own(self):
+        with tempfile.TemporaryDirectory() as folder:
+            noted = Path(folder) / "pid"
+            child = "import time; time.sleep(30)"
+            text = (f"import subprocess,sys,time; from pathlib import Path; "
+                    f"p=subprocess.Popen([sys.executable,'-c',{child!r}], start_new_session=True); "
+                    f"Path({str(noted)!r}).write_text(str(p.pid)); time.sleep(30)")
+            self.assertEqual(self.run_script(text, timeout=1)[0], 124)
+            pid = int(noted.read_text())
+            for _ in range(50):
+                if subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True
+                                  ).stdout.strip()[:1] in ("", "Z"):
+                    break
+                time.sleep(.1)
+            else:
+                self.fail("the check's test in its own group outlived the stop")
+
     def test_detached_child_holds_candidate_until_it_finishes(self):
         child = "import time; time.sleep(.35)"
         text = ("import os,subprocess,sys; "

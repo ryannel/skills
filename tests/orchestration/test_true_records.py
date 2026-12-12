@@ -63,6 +63,32 @@ class StartsAndWakes(Repo):
         self.assertEqual(agent_loop.ended_text(self.wt, {**run, "pid": 7}),
                          "review WATER design ended: it wrote no result (pid 7)")
 
+    def test_a_wake_says_when_a_restart_ended_a_run(self):
+        run = {"pid": 7, "role": "build", "module": "WATER", "started_at": 1000.0}
+        with mock.patch.object(agent_loop, "boot_time", return_value=2000.0):
+            self.assertEqual(agent_loop.ended_text(self.wt, run),
+                             "build WATER ended when the machine restarted, before it wrote a result (pid 7)")
+            self.assertEqual(agent_loop.ended_text(self.wt, {**run, "started_at": 3000.0}),
+                             "build WATER ended: it wrote no result (pid 7)")
+
+    def test_a_fetch_that_fails_for_the_network_is_tried_again(self):
+        failed = subprocess.CompletedProcess([], 128, "", "fatal: unable to access: Could not resolve host: github.com")
+        passed = subprocess.CompletedProcess([], 0, "", "")
+        prof = {"remote": "origin", "branch": "main"}
+        with mock.patch.object(agent_loop, "FETCH_RETRY_S", (0, 0)):
+            with mock.patch.object(agent_loop, "git", side_effect=[failed, passed]) as git:
+                self.assertEqual(agent_loop.fetch_base(self.wt, prof).returncode, 0)
+                self.assertEqual(git.call_count, 2)
+            refused = subprocess.CompletedProcess([], 128, "", "fatal: couldn't find remote ref main")
+            with mock.patch.object(agent_loop, "git", return_value=refused) as git:
+                self.assertEqual(agent_loop.fetch_base(self.wt, prof).returncode, 128)
+                self.assertEqual(git.call_count, 1)
+
+    def test_an_old_job_whose_process_is_gone_is_read_without_ps(self):
+        job = {"pid": dead_pid(), "log": str(self.wt / "job.log"), "started_s": time.time()}
+        with mock.patch.object(agent_loop, "process_identity", side_effect=AssertionError("ps was run")):
+            self.assertEqual(agent_loop.job_state(job), ("gone", None))
+
     def test_only_registered_runs_are_watched_for_their_ending(self):
         with mock.patch.object(agent_loop, "loop_processes", return_value=[
                 {"pid": 99, "role": "build", "module": "WATER"}]):

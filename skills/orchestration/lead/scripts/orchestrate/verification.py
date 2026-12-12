@@ -101,8 +101,50 @@ def run_verification(args, cwd: Path | None, timeout_s: float, wait_s: float,
 
 
 
-def verification_stop_group(pid: int) -> None:
-    """Signal before reaping the leader, including Darwin's zombie-only EPERM."""
+STOP_GRACE_S = 10.0  # how long a check still running gets after SIGTERM, to stop what it started
+
+
+def descendant_groups(pid: int) -> set[int]:
+    """The process groups of `pid`'s descendants other than its own. A test runner such as nextest puts each test
+    in a group of its own, which a signal to the check's group never reaches."""
+    try:
+        rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True,
+                              timeout=5).stdout.split("\n")
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    children: dict[int, list[tuple[int, int]]] = {}
+    for row in rows:
+        fields = row.split()
+        if len(fields) == 3 and all(f.isdigit() for f in fields):
+            children.setdefault(int(fields[1]), []).append((int(fields[0]), int(fields[2])))
+    groups, todo = set(), [pid]
+    while todo:
+        for child, group in children.get(todo.pop(), []):
+            todo.append(child)
+            groups.add(group)
+    return groups - {pid, os.getpgrp(), 0, 1}
+
+
+def verification_stop_group(pid: int, grace_s: float = 0.0) -> None:
+    """Signal before reaping the leader, including Darwin's zombie-only EPERM. With `grace_s`, for a check stopped
+    or timed out while it still runs, its descendants' groups go too, found before anything is signalled, since a
+    descendant whose parent dies is reparented and can no longer be traced; and SIGTERM comes first, so a runner can
+    stop its own children. A check that exited by itself leaves its detached children to finish."""
+    others = descendant_groups(pid) if grace_s else set()
+    if grace_s:
+        for group in (pid, *others):
+            try:
+                os.killpg(group, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        deadline = time.monotonic() + grace_s
+        while time.monotonic() < deadline and os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            time.sleep(0.1)
+    for group in others:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
     for _ in range(25):
         try:
             os.killpg(pid, signal.SIGKILL)
@@ -132,6 +174,7 @@ def verification_supervise(folder: Path) -> None:
     waiting_at = executing_at = None
     participated = invalid = False
     code, note = 75, ""
+    exited = None
     with (folder / "stdout").open("ab") as out, (folder / "stderr").open("ab") as err:
         try:
             child = subprocess.Popen(request["args"], cwd=request["cwd"], shell=request["shell"],
@@ -188,7 +231,8 @@ def verification_supervise(folder: Path) -> None:
                 break
             time.sleep(0.02)
         # Keep the unreaped child identity reserved until its group has been signalled.
-        verification_stop_group(child.pid)
+        running = exited is None
+        verification_stop_group(child.pid, STOP_GRACE_S if running else 0.0)
         child.wait()
         os.close(lease_fd)
         # Every delegated owner opens or inherits this lease before it can outlive us.

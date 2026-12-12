@@ -19,6 +19,21 @@ from orchestrate import main_branch_checks
 from orchestrate import delivery_flow
 
 
+def boot_time() -> float | None:
+    """When the machine last started, as a Unix time, or None where it can't be read."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=5).stdout
+            found = re.search(r"sec = (\d+)", out)
+            return float(found.group(1)) if found else None
+        for line in Path("/proc/stat").read_text().splitlines():
+            if line.startswith("btime "):
+                return float(line.split()[1])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 DISK_TREND_S = 6 * 3600.0
 DISK_SAMPLE_S = 5 * 60.0
 DISK_MIN_TREND_S = 15 * 60.0

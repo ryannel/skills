@@ -717,6 +717,10 @@ def ended_text(worktree: Path, run: dict) -> str:
                 break
     except OSError:
         pass
+    if not result and isinstance(run.get("started_at"), (int, float)) and (booted := machine.boot_time()) and \
+            run["started_at"] < booted:
+        # so a lead can tell a run the restart ended from one that failed while it watched
+        return f"{what} ended when the machine restarted, before it wrote a result (pid {run.get('pid')})"
     return f"{what} ended: {result or 'it wrote no result'} (pid {run.get('pid')})"
 
 

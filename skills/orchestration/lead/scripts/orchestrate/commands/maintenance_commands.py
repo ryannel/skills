@@ -346,6 +346,20 @@ def cmd_main_check(a: argparse.Namespace) -> None:
         main_branch_checks.main_check_out("STOPPING", 0, check=a.name, commit=flight.get("commit"), why=(
             f"the run of {a.name} stops its command within seconds and records it as unjudged; the check is due again "
             "once its `every` has passed, or `--start` runs it at once"))
+    if a.hold is not None or a.release:
+        if a.hold is not None and not a.hold.strip():
+            raise SystemExit("error: --hold needs the reason, such as what is wrong with the machine")
+        names = [a.name] if a.name else list(checks)
+        for name in names:
+            path = main_branch_checks.main_check_dir(worktree, name) / main_branch_checks.HOLD_FILE
+            if a.release:
+                path.unlink(missing_ok=True)
+            else:
+                helpers.write_atomic(path, {"why": a.hold.strip(), "at": helpers.now()})
+        main_branch_checks.main_check_out("RELEASED" if a.release else "HELD", 0, checks=names, why=(
+            "the supervisor starts these checks again when they are due" if a.release else
+            "no scheduled run of these checks starts until `--release`; a run in flight goes on unless you `--stop` "
+            "it, and `--start` still runs one"))
     if a.runner:
         processes.install_stop()
         main_branch_checks.main_check_out(**{"code": 0, **main_branch_checks.main_check_runner(worktree, prof, a.name,

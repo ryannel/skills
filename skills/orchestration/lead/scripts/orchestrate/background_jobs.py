@@ -89,7 +89,9 @@ def job_state(job: dict) -> tuple[str, int | None]:
         # ever looking alive as this job. This also works when the launch's sandbox hides the process table.
         if locks.lock_held(Path(job["lease"])):
             return "running", None
-    elif identity := processes.process_identity(int(job["pid"])):
+    # A dead pid needs no `ps`: an older project can list thousands of unmanaged jobs, read every second by a waiting
+    # quiet window.
+    elif processes.pid_alive(job["pid"]) and (identity := processes.process_identity(int(job["pid"]))):
         age = time.time() - job.get("started_s", 0)
         if identity[2] >= age - 2 and 'echo $? > "$ORCHESTRATE_JOB_EXIT"' in identity[1]:
             return "running", None

@@ -736,6 +736,7 @@ there is one, says which of a result's causes it was.
 | `WOULD_REMOVE`, `REMOVED` | `cleanup` | What `cleanup` would remove, or what it tried to remove with `--apply` or `--yes` |
 | `NOTHING` | `adopt`, `migrate`, `main-check`, `pause`, `thread`, `cleanup`, `settings --set`, `human` | There was nothing to do |
 | `STARTED`, `ALREADY_RUNNING` | `main-check` | A run on the main branch's tip started, or one was already in flight |
+| `HELD`, `RELEASED` | `main-check` | The lead held a check's scheduled runs, with the reason, or ended the hold |
 | `MAIN_CHECKS` | `main-check` | The list of main-branch checks, each with its latest run and pass |
 | `pass`, `fail`, `unjudged` | `main-check` | The verdict in a main-branch check's runner log |
 | `REFUSED` | `adopt`, `main-check`, `migrate`, `plan`, `run`, `settings --set` | The command wouldn't act, with the reasons in `problems` |

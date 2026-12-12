@@ -492,7 +492,9 @@ def cmd_unblock(a: argparse.Namespace) -> None:
         reason = record_file.blocked_of(m)["reason"]
         written = [layout.done_rel(prof, stem)]
         if retry is not None and reason != "too_many_failed_reviews":
-            raise SystemExit("error: --retry-reason applies only to a stop after repeated failed reviews")
+            raise SystemExit(f"error: --retry-reason applies only to a stop after repeated failed reviews. {mid} is "
+                             f"blocked for another reason: unblock it without --retry-reason, and tell the builder what "
+                             "cleared the block with the `run --message` that follows")
         if reason == "too_many_failed_reviews":
             record = landing.record_in(t, prof, stem, doc)
             entry = record_file.entry(record, mid)

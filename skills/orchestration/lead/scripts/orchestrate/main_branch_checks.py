@@ -69,6 +69,14 @@ def main_check_dir(worktree: Path, name: str) -> Path:
     return path
 
 
+HOLD_FILE = "hold.json"  # in a check's folder while the lead holds its scheduled runs: {why, at}
+
+
+def main_check_hold(folder: Path) -> dict | None:
+    """The lead's hold on a check's scheduled runs, or None. `--start` still runs a held check."""
+    return helpers.read_json_file(folder / HOLD_FILE)
+
+
 def main_check_runs(folder: Path, limit: int | None = None, unjudged: bool = False) -> list[dict]:
     """The check's finished runs, oldest first: a run on the tip (`kind` tip) and each commit a bisect tried (`kind`
     bisect), each with its `commit`, `result` (pass or fail, after its retry), `attempts` and times. With `unjudged`,
@@ -504,7 +512,8 @@ def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False
             extra["last_tip_pass"] = next((r for r in reversed(tips) if r["result"] == "pass"), None)
         out.append({"name": name, **spec, **extra, "latest": latest,
                     "last_pass": main_check_view(last_pass), "in_flight": flight,
-                    "commits_since_latest": behind, "due": main_check_due(spec, tips, flight, ref)})
+                    "commits_since_latest": behind, "due": main_check_due(spec, tips, flight, ref),
+                    **({"held": hold} if (hold := main_check_hold(folder)) else {})})
     return out
 
 
@@ -532,6 +541,8 @@ def main_check_report_lines(worktree: Path) -> list[str]:
                 text += f"; {helpers.plural(c['commits_since_latest'], 'commit')} on the main branch since"
         if flight:
             text += f"; {flight.get('state', 'running')}" + (f" on {flight['commit'][:12]}" if flight.get("commit") else "")
+        elif c.get("held"):
+            text += f"; held: {c['held'].get('why')}"
         elif c["due"]:
             text += "; due to run"
         lines.append(f"- main-branch check `{c['name']}`: {text}")
@@ -569,6 +580,8 @@ def start_due_checks(worktree: Path, prof: dict, ref: str, names: list[str] | No
         flight = building.main_check_flight(folder)
         if flight:
             running.append({"check": name, **flight})
+            continue
+        if not force and main_check_hold(folder):
             continue
         if force or main_check_due(checks[name], main_check_runs(folder, unjudged=True), None, ref):
             main_check_spawn(worktree, name, force=force)

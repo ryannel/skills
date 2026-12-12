@@ -6,6 +6,17 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.11.0": [
+        "`main-check --hold WHY` holds the scheduled runs of one check, or of every check, until `--release`, so "
+        "you can keep main-branch checks off an unhealthy machine while planners and builders carry on. The list "
+        "shows a hold in `held`. Stopping a check now also stops tests its runner started in process groups of "
+        "their own.",
+        "A builder's `check` gives each check the same limit as the script's own run, not 600 seconds. A fetch "
+        "that fails for the network is tried again before the command gives up. A wake names a run the machine's "
+        "restart ended, and a run's `stopped_because` gives the next work package's reason as a sentence of its own. "
+        "A quiet window waiting for work to drain no longer runs `ps` for every old background job. Acceptance "
+        "checks and agent prompts are unchanged.",
+    ],
     "3.10.0": [
         "A run no longer stops for no progress unless the lead gives --no-progress-hours. `watch` still tells "
         "the lead about a builder with no progress, and the lead reads what it is doing and decides. The merge "

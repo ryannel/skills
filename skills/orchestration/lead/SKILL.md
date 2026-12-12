@@ -65,7 +65,7 @@ editing them by hand can turn a local fault into lost or falsely approved work.
 | `history`, `dashboard`, `cost` | For delivery history, cost and recurring problems that affect this product |
 | `report`, `quota` | When the user asks how it's going, or where each host's quota and banked resets stand |
 | `models` | To propose or update the Agents table: what each model is for and what it costs |
-| `main-check`, `locks` | When the settings have main-branch checks or locks, and one of them is holding work back |
+| `main-check`, `locks` | When the settings have main-branch checks or locks, and one of them is holding work back, or the machine can't take a check now |
 | `cleanup` | When the disk fills or the build ends. `--apply` clears the script's own disposable copies; anything else, such as builders' proof, goes only with the user's consent, recorded with `human consent` when they want it cleared from now on |
 | `rename` | When the user renames milestones, or the plans call them by codes rather than names |
 | `migrate` | When a command stops naming it, because the project comes from an older version of this set |

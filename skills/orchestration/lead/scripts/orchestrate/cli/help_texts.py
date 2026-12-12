@@ -373,7 +373,7 @@ rename --milestone OLD=new-slug [--milestone OLD=new-slug]... [--worktree PATH]
       PAUSED if interrupted while waiting, or FAILED.
 """,
     "check": """\
-check --module CORE --work-package WP2 [--worktree PATH] [--plans-from PATH] [--timeout 600] [--items-only] [--json]
+check --module CORE --work-package WP2 [--worktree PATH] [--plans-from PATH] [--timeout SECONDS] [--items-only] [--json]
       Runs the work package's checks (each item's `check` under its `lock`, then the test command, which
       --items-only leaves out, for a planner trying its checks while builders work) in the given tree, as it stands,
       and prints a line per check, with the why and last output lines of any that didn't pass (--json: one JSON
@@ -457,6 +457,8 @@ unblock --module CORE [--work-package WP2] --worktree PATH   Puts a blocked work
 """,
     "pause": """\
 pause [--module CORE] --worktree PATH   Stops the runs in this repository, and their agents, cleanly.
+      With no --module it stops everything: every builder, planner and review, and the supervisor, so nothing
+      starts again until the lead starts it. To run fewer builders, use `builders`; to stop one module, --module.
       PAUSED names each run it signalled; each run then ends with its own PAUSED result. A run on a thread the Codex
       app runs stops the turn there when the script can (see `thread`). When it can't, the run's PAUSED carries
       `turn_not_stopped`, and its `next` (decides: human) asks the user to press Stop in the app; the script has
@@ -659,7 +661,7 @@ runs [--worktree PATH] [--json]
       repository holding that path; --json is for a lead.
 """,
     "main-check": f"""\
-main-check [NAME] [--worktree PATH] [--start] [--due] [--stop]
+main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --release]
       Main-branch checks: slow checks declared by `Main-branch check <name>:` lines in the project settings, run on
       the main branch's tip after merges, one run covering every commit merged since the last. One run at a time per
       check, for the whole repository. A failing command is retried. A pass after failure is a flake. Two failures
@@ -682,6 +684,9 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop]
       NAME --stop stops that check's run in flight (STOPPING, or NOTHING when none is), for when you judge its
       failures to be load rather than code; the run is recorded as unjudged. Each attempt records the machine's
       load average when it ended, in `load`.
+      --hold WHY holds the named check, or every check, so neither the supervisor nor --due starts it (HELD), until
+      --release (RELEASED). It leaves a run in flight alone, and --start still runs a held check. The list shows a
+      hold in `held`, so the main branch isn't left unguarded by a hold nobody remembers.
       The runner's log records the check verdict as pass, fail or unjudged.
 """,
     "watch": f"""\

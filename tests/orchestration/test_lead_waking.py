@@ -208,7 +208,7 @@ class StepsInARepository(Repo):
                          [("run WATER WP1", "READY_FOR_REVIEW", None), ("review WATER WP1", "REVIEWED", "same_builder"),
                           ("run WATER WP1", "READY_FOR_REVIEW", None), ("review WATER WP1", "REVIEWED", "diagnosis")])
         self.assertEqual((line["escalation"], line["next"]["by"]), ("diagnosis", "lead"))
-        self.assertIn("ended REVIEWED", line["stopped_because"])
+        self.assertIn("ended REVIEWED (FAIL). ", line["stopped_because"])
 
     def test_a_plan_carries_on_into_the_design_review_it_left_owed(self):
         os.environ.update(FAKE_PLAN="replan", FAKE_REVIEW="design")

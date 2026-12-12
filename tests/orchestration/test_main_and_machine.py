@@ -18,7 +18,7 @@ from support import Repo, agent_loop, put, work_package
 
 class JobIdentity(Repo):
     def test_a_reused_legacy_pid_and_a_released_lease_are_gone(self):
-        job = {"id": "legacy", "pid": 42, "started_s": time.time() - 60, "log": str(self.root / "job")}
+        job = {"id": "legacy", "pid": os.getpid(), "started_s": time.time() - 60, "log": str(self.root / "job")}
         wrapper = 'sh -c echo $? > "$ORCHESTRATE_JOB_EXIT"'
         with mock.patch.object(agent_loop, "process_identity", return_value=("new", wrapper, 1)):
             self.assertEqual(agent_loop.job_state(job), ("gone", None))
@@ -427,6 +427,17 @@ output = loop.build_output_env(tree)['ORCHESTRATE_BUILD_OUTPUT']
             self.assertFalse(any(k.startswith("ready_waiting") for k in agent_loop.watch_signs(look)))
             agent_loop.start_due_checks(self.wt, {**prof, "main_checks": {"timing": {}}}, look["tip"])
             spawn.assert_not_called()
+
+    def test_a_held_check_starts_only_when_asked(self):
+        prof = {**agent_loop.profile(self.wt), "main_checks": {"timing": {}}}
+        folder = agent_loop.main_check_dir(self.wt, "timing")
+        agent_loop.write_atomic(folder / agent_loop.HOLD_FILE, {"why": "the Mac is unhealthy", "at": "now"})
+        with mock.patch.object(agent_loop, "main_check_spawn") as spawn, \
+                mock.patch.object(agent_loop, "main_check_due", return_value=True):
+            self.assertEqual(agent_loop.start_due_checks(self.wt, prof, "HEAD"), ([], []))
+            self.assertEqual(agent_loop.start_due_checks(self.wt, prof, "HEAD", force=True)[0], ["timing"])
+            (folder / agent_loop.HOLD_FILE).unlink()
+            self.assertEqual(agent_loop.start_due_checks(self.wt, prof, "HEAD")[0], ["timing"])
 
 
 class MainCheckDiagnosis(Repo):

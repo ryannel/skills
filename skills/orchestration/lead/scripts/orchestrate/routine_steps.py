@@ -134,7 +134,10 @@ def routine_next(line: dict, steps: dict) -> tuple[list[str] | None, str]:
     same = verb is not None and (commandline.argv_flag(words, "--module") or "").upper() == stem.upper()
     why = then.get("why") or ""
     plain = f"{stem} {line.get('work_package') or ''}".strip()
-    ended = f"{plain + ' ' if plain else ''}ended {result}" + (f": {why}" if why else "")
+    # `why` is the reason for the next step, which may be about another work package, so it follows as a sentence of
+    # its own rather than after a colon, where it read as the cause of this result
+    verdict = f" ({line['verdict']})" if result == "REVIEWED" and line.get("verdict") else ""
+    ended = f"{plain + ' ' if plain else ''}ended {result}{verdict}" + (f". {why.rstrip('.')}" if why else "")
     if line.get("main_broken"):
         return None, f"the main branch is broken: {line['main_broken']}"
     if result == "HOST_FAILED" and line.get("host_failover") and verb in ("run", "plan", "review"):
