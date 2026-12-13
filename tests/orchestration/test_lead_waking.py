@@ -626,12 +626,12 @@ class Watching(Repo):
         row = folder / "6.json"
         row.write_text(json.dumps({**json.loads(row.read_text()), "flaky": False, "cause": None}))
         self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
-        save(7, ["FAIL suite c", "FAIL suite d"])
-        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
-        save(8, ["FAIL suite c", "FAIL suite d"])
+        save(7, ["FAIL suite c", "FAIL suite d"])  # flaked again with a clean run between: still repeated
         word, fields = agent_loop.watch_wake(self.wt, prof)
         self.assertEqual(word, "WARNING_SIGNS")
         self.assertEqual(fields["woke_for"], ["main-branch check `e2e` repeatedly flaked on suite c, suite d"])
+        save(8, ["FAIL suite c", "FAIL suite d"])
+        self.assertEqual(agent_loop.watch_wake(self.wt, prof)[0], "CHECK_IN")
 
     def test_disk_warns_above_low_space_when_the_trend_predicts_running_out(self):
         stamp = time.time()

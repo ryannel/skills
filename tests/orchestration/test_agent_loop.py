@@ -1992,13 +1992,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -6902,36 +6902,6 @@ class MergeQueue(Repo):
         self.assertFalse((folder / "unchecked.result").exists())
         self.assertTrue(self.landed("a.txt"))
 
-    def test_batch_push_retry_publishes_only_the_final_attempts_verdict(self):
-        self.use_test_command("true")
-        a = self.builder("a", {"a.txt": "a"})
-        batch = [{"id": "a", "worktree": str(a), "check": True, "commit": agent_loop.head_commit(a)}]
-        prof = agent_loop.profile(self.wt)
-        publish = agent_loop.publish_batch
-        settle = agent_loop.settle_batch
-
-        def first_settle(tree, prof, start, group, results, runs, **kwargs):
-            final, landed = settle(tree, prof, start, group, results, runs, **kwargs)
-            if not tried:
-                results["a"] = {"ok": True, "flaky": True, "failed_tests": ["old"], "main_broken": True}
-            else:
-                results["a"] = {"ok": False, "main_broken": True, "flaky": True}
-            return final, landed
-
-        tried = []
-
-        def reject_once(*args):
-            tried.append(True)
-            return (False, "tip moved", True) if len(tried) == 1 else publish(*args)
-
-        with mock.patch.object(agent_loop, "settle_batch", side_effect=first_settle), \
-                mock.patch.object(agent_loop, "publish_batch", side_effect=reject_once):
-            result = agent_loop.land_batch(self.wt, prof, batch)["a"]
-        self.assertEqual(len(tried), 2)
-        self.assertTrue(result["ok"])
-        self.assertTrue(self.landed("a.txt"))
-        self.assertTrue({"main_broken", "flaky", "failed_tests"}.isdisjoint(result))
-
     def test_waiting_for_the_test_command_lock_expires_without_judging_the_branch(self):
         self.use_test_command("true")
         with (self.wt / "ORCHESTRATE.md").open("a") as file:
@@ -7814,16 +7784,50 @@ class MainBranchChecks(Repo):
         self.assertEqual(self.counted(), 4)
 
     def test_a_plans_only_bisect_keeps_the_failure_without_a_culprit(self):
-        self.declare("test ! -f docs/plans/STATUS.md")
+        # A plans-only commit runs the code of the commit before it, so a failure there that the code commit before
+        # it passes is the check's own doing, and a bisect tries no plans-only commit in between.
+        self.declare("git log -1 --format=%s | grep -q 'STATUS.md' && exit 1; true")
         self.assertEqual(self.go()["latest"]["result"], "pass")
-        self.land("orchestrate: update STATUS.md", **{"docs/plans/STATUS.md": "# Status"})
-        tip = self.land("tidy the sky", **{"src/sky.txt": "1"})
+        plans = [self.land(f"orchestrate: record {n}", **{f"docs/plans/WATER/LOG{n}.md": "x"}) for n in range(3)]
+        code = self.land("tidy the sky", **{"src/sky.txt": "1"})
+        tip = self.land("orchestrate: update STATUS.md", **{"docs/plans/STATUS.md": "# Status"})
         self.go()
         [run] = [r for r in agent_loop.main_check_runs(self.folder(), unjudged=True) if r["commit"] == tip]
         self.assertEqual((run["result"], run["bisect"]), ("fail", "no_culprit"), run)
         self.assertNotIn("culprit", run)
         self.assertIn("changed only the plans folder", run["bisect_why"])
         self.assertFalse(run["flaky"])
+        tried = [r["commit"] for r in self.runs() if r["kind"] == "bisect"]
+        self.assertIn(code, tried)
+        self.assertFalse(set(plans) & set(tried), tried)
+
+    def test_a_bisect_counts_a_retried_failure_of_the_tips_tests_as_failing(self):
+        flag = self.root / "flaked"
+        self.declare(f"if test -f tip_fail; then echo 'FAILED t.py::test_a - broken'; exit 1; fi; "
+                     f"if test -f intermittent && ! test -f {flag}; then touch {flag}; "
+                     "echo 'FAILED t.py::test_a - broken'; exit 1; fi")
+        self.go()
+        cause = self.land("make test_a intermittent", intermittent="x")
+        self.land("failing tip", tip_fail="x")
+        latest = self.go()["latest"]
+        self.assertEqual((latest["result"], latest["bisect"]), ("fail", "done"), latest)
+        self.assertEqual(latest["culprit"]["commit"], cause)
+
+    def test_a_test_that_flakes_again_within_a_few_runs_is_repeated(self):
+        flake, flaked = self.root / "flake", self.root / "flaked"
+        self.declare(f"if test -f {flake} && ! test -f {flaked}; then touch {flaked}; "
+                     "echo 'FAILED t.py::test_a - x'; exit 1; fi")
+        flake.touch()
+        self.assertTrue(self.go()["latest"]["flaky"])
+        flake.unlink()
+        self.land("clean run", **{"src/a.txt": "1"})
+        self.assertFalse(self.go()["latest"]["flaky"])
+        flake.touch()
+        flaked.unlink()
+        self.land("flaky again", **{"src/a.txt": "2"})
+        self.assertTrue(self.go()["latest"]["flaky"])
+        [check] = agent_loop.main_check_list(self.wt, agent_loop.profile(self.wt), failure_details=True)
+        self.assertEqual(check["repeated_flakes"], ["t.py::test_a"])
 
     def test_a_failure_from_outside_the_commits_blames_no_commit(self):
         # A pass recorded before the machine, a tool or this script changed says nothing about the commits since.

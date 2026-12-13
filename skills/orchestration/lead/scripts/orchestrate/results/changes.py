@@ -6,6 +6,14 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.13.0": [
+        "A main-branch check's bisect tries only commits that change code, since a plans or settings commit runs the "
+        "code of the one before it, and counts a commit that fails the tip's failing tests before passing on retry as "
+        "failing, so an intermittent failure no longer drifts onto a later, innocent commit. A flaky test now shows "
+        "as repeated when it flaked in any of the check's last ten runs, not only the one before. A builder's "
+        "`merge --no-check` of a branch that changes code is refused, and each merge row records whether the checks "
+        "ran. The merge queue's unused batch-landing code is gone.",
+    ],
     "3.12.3": [
         "A run paused with `--module` stays paused. When a run ended, the other work package's result file it had "
         "marked RUNNING got its old result back with a new time, so it read as the module's latest result, and the "

@@ -57,6 +57,7 @@ MAIN_CHECK_POLL_S = 5.0  # how often a runner waiting out `every` looks again
 # again once `every` has passed.
 MAIN_CHECK_UNJUDGED_EXIT = 75
 MAIN_CHECK_TRIES = 3
+FLAKE_WINDOW = 10  # how many earlier tip runs a flaky test is looked for in
 
 # The check's own subprocesses find the script here, so an item can write `python3 "$ORCHESTRATE_SCRIPT" main-check
 # <name>` without naming the folder this copy is installed in, which changes with each version.
@@ -312,13 +313,27 @@ def main_check_row(worktree: Path, name: str, kind: str, commit: str, spec: dict
             "version": config.VERSION}
 
 
+def commit_files(worktree: Path, commit: str) -> list[str]:
+    return [f for f in repository.git(worktree, "diff", "--name-only", f"{commit}^", commit).stdout.splitlines() if f]
+
+
+def same_failure(row: dict, failing: set[str]) -> bool:
+    """Whether a run that passed on retry failed the way the failing run did: on one of its tests, or on any
+    failure when neither run named its tests. A bisect counts such a commit as failing, because an intermittent
+    failure passes on retry about as often on the commit that caused it as on any after it."""
+    if not row.get("flaky"):
+        return False
+    names = {item_checks.failure_test_name(t) for t in row.get("failed_tests") or []}
+    return bool(names & failing) if names and failing else not names and not failing
+
+
 def commit_modules(worktree: Path, prof: dict, commit: str) -> tuple[list[str], list[str]]:
     """(modules, files) for a commit: the files it changed, and whose it is. A commit that changed files in modules'
     plan folders is theirs. One that changed none, such as a builder's code commit, is the module whose merge landed
     it, as the merge queue noted, or else the module its subject starts with, as in `ENGINE WP3: ...`, because
     builders name their commits that way. Evidence is never committed, so it
     shows nothing here."""
-    files = [f for f in repository.git(worktree, "diff", "--name-only", f"{commit}^", commit).stdout.splitlines() if f]
+    files = commit_files(worktree, commit)
     modules = {where[0] for f in files if (where := layout.module_of(prof, f))}
     if not modules:
         full = repository.git(worktree, "rev-parse", "--verify", "--quiet", commit).stdout.strip()
@@ -330,13 +345,18 @@ def commit_modules(worktree: Path, prof: dict, commit: str) -> tuple[list[str], 
     return sorted(modules), files
 
 
-def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Path, good: str, bad: str) -> dict:
+def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Path, good: str, bad: str,
+                      failing: list[str] | None = None) -> dict:
     """The first failing commit between `good` (a pass) and `bad` (a failure that held), by halving the main branch's
-    commits between them. Each commit tried is kept as a run of its own, so a pass found here covers the commits
-    before the culprit."""
+    commits between them. Only commits that change code are tried, since one that changes only the plans folder or
+    the settings runs the same code as the commit before it. `failing` names the tests that failed at `bad`; a
+    commit that fails one of them and then passes on retry counts as failing. Each commit tried is kept as a run of
+    its own, so a pass found here covers the commits before the culprit."""
     commits = repository.git(tree, "rev-list", "--first-parent", "--reverse", f"{good}..{bad}").stdout.split()
     if not commits or commits[-1] != bad:
         return {"bisect": "none", "bisect_why": f"{bad[:12]} isn't on the main branch after {good[:12]}"}
+    commits = [c for c in commits[:-1] if changes_code(prof, commit_files(tree, c))] + [bad]
+    failing = {item_checks.failure_test_name(t) for t in failing or []}
     lo, hi, tried = -1, len(commits) - 1, 0
     # The pass at `good` may be from before something outside the commits changed, such as the machine, an installed
     # tool or this script's own version, which a project's tests may use. Without testing it again, that change
@@ -356,6 +376,10 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
         return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
             f"the last passing commit, {good[:12]}, fails now too, so the cause is outside the main branch's commits: "
             "the machine, an installed tool, or orchestrate's own version if the project's tests use it")}
+    if same_failure(row, failing):
+        return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
+            f"the last passing commit, {good[:12]}, failed the same way before passing on retry, so the failure is "
+            "intermittent and older than these commits")}
     while hi - lo > 1:
         if runtime.STOP.is_set():
             return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": "the runner was stopped"}
@@ -372,7 +396,7 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
             return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
                 f"the check couldn't judge {commits[mid][:12]} in {len(row['attempts'])} attempts, "
                 "so the first failing commit isn't known")}
-        lo, hi = (mid, hi) if row["result"] == "pass" else (lo, mid)
+        lo, hi = (mid, hi) if row["result"] == "pass" and not same_failure(row, failing) else (lo, mid)
     culprit = commits[hi]
     modules, files = commit_modules(tree, prof, culprit)
     if files and not changes_code(prof, files):
@@ -463,7 +487,8 @@ def main_check_runner(worktree: Path, prof: dict, name: str, spec: dict, force: 
         path = folder / "runs" / f"{int(started * 1000)}-{ref[:12]}.json"
         helpers.write_atomic(path, row)  # requests waiting on this run read it now; the bisect follows
         if code_failed and last_pass and not runtime.STOP.is_set():
-            row.update(main_check_bisect(tree, prof, name, spec, folder, last_pass["commit"], ref))
+            row.update(main_check_bisect(tree, prof, name, spec, folder, last_pass["commit"], ref,
+                                         row.get("failed_tests")))
             helpers.write_atomic(path, row)
         return {k: row[k] for k in ("check", "commit", "result", "flaky", "cause", "culprit", "failed_tests")
                 if k in row}
@@ -536,11 +561,11 @@ def main_check_list(worktree: Path, prof: dict, *, failure_details: bool = False
                     if latest["result"] == "fail" else next((cause for cause in causes if cause), "unconfirmed")
         extra = {}
         if failure_details and latest and latest.get("flaky") and len(tips) > 1:
-            previous = tips[-2]
-            if previous.get("flaky"):
-                names = {item_checks.failure_test_name(test) for test in previous.get("failed_tests") or []}
-                extra["repeated_flakes"] = sorted({item_checks.failure_test_name(test) for test in latest.get("failed_tests") or []}
-                                                  & names)
+            # a test that flakes again within the last few runs, with clean runs between, is as likely a regression
+            names = {item_checks.failure_test_name(test) for previous in tips[-1 - FLAKE_WINDOW:-1]
+                     if previous.get("flaky") for test in previous.get("failed_tests") or []}
+            extra["repeated_flakes"] = sorted({item_checks.failure_test_name(test)
+                                               for test in latest.get("failed_tests") or []} & names)
         if failure_details and latest and latest["result"] == "fail":
             extra["last_tip_pass"] = next((r for r in reversed(tips) if r["result"] == "pass"), None)
         out.append({"name": name, **spec, **extra, "latest": latest,

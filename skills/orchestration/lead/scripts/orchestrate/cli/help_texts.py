@@ -245,7 +245,9 @@ merge --worktree PATH [--no-check]
       whose commit broke the main branch during a scheduled check. Branches waiting at the same time can merge
       as one batch. A passing batch lands, and a batch that fails twice is split to find what can land.
       With a `Pre-queue check:` setting, that command runs first in this worktree, and a failure is FAILED with
-      `pre_queue_check` (its result and output) before the branch joins the merge queue. --no-check skips it too.
+      `pre_queue_check` (its result and output) before the branch joins the merge queue. --no-check skips it too,
+      and is refused in a builder's session when the branch changes code (anything but the plans folder and the
+      settings file).
       MERGED, with `batch` (the branches merged, in order, and this one's place); the worktree moves to the merged
       tip, and a MERGED outside a run names `run --checks-only` in `next`.
       With `flaky`, the test command passed on retry. `failed_tests` lists the test names the command reported.
@@ -671,8 +673,10 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --r
       Main-branch checks: slow checks declared by `Main-branch check <name>:` lines in the project settings, run on
       the main branch's tip after merges, one run covering every commit merged since the last. One run at a time per
       check, for the whole repository. A failing command is retried. A pass after failure is a flake. Two failures
-      start a bisect from the last pass to find the first failing commit. At each step a pass is good and two
-      failures are bad. A command exits {main_branch_checks.MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
+      start a bisect from the last pass to find the first failing commit. It tries only commits that change code,
+      since a plans or settings commit runs the same code as the one before it. At each step a pass is good, and
+      two failures, or a failure of the tip's failing tests before a pass, are bad: an intermittent failure passes
+      on retry on the commit that caused it too. A command exits {main_branch_checks.MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
       when a capture dropped frames. The runner tries up to {main_branch_checks.MAIN_CHECK_TRIES} times. An unjudged step stops
       attribution. A bisect that ends at a plans or settings commit leaves the failure without a culprit.
       A failure whose failing attempts all timed out, or failed only tests their runner stopped for time (such as
@@ -721,7 +725,7 @@ watch --worktree PATH [--runs]
       holder named, a module
       with one planned work package left, a run the supervisor started that ended the same way twice with neither
       the module's branch nor the main branch moving (`repeating`; it starts no third), a stalled merge queue, a low or soon-to-fill disk, and a main-branch
-      check failing or showing the same flaky test in consecutive runs. The merge queue warns after six times
+      check failing or a flaky test that flaked in one of its last {main_branch_checks.FLAKE_WINDOW} runs too. The merge queue warns after six times
       the median recent test command duration without a landing or a new confirmed rejection. The warning takes
       at least {helpers.limit_text(watch.MERGE_QUEUE_WARN_S)} and at most {helpers.limit_text(watch.MERGE_QUEUE_WARN_MAX_S)}.
       A repeated flake wakes once per check until it has a run without a flake.

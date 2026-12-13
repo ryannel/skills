@@ -79,6 +79,24 @@ class PreQueueCheck(Repo):
         self.assertEqual(self.merge_alone(self.builder("good"))["result"], "MERGED")
 
 
+class MergeWithoutChecks(Repo):
+    builder = dead_ends.BrokenMainBranch.builder
+
+    def merge_alone(self, where, role):
+        env = {**os.environ, "ORCHESTRATE_ROLE": role}
+        out = subprocess.run([sys.executable, str(SCRIPTS / "agent_loop.py"), "merge", "--worktree", str(where),
+                              "--no-check"], capture_output=True, text=True, timeout=120, env=env)
+        return json.loads(out.stdout.splitlines()[-1])
+
+    def test_a_builder_cant_skip_the_checks_for_code_but_the_lead_can(self):
+        tree = self.builder("code")
+        self.assertEqual(self.merge_alone(tree, "build")["result"], "FAILED")
+        self.assertFalse(list((agent_loop.loop_dir(self.wt) / agent_loop.MERGE_QUEUE).glob("*.json")))
+        self.assertEqual(self.merge_alone(tree, "lead")["result"], "MERGED")
+        row = json.loads((agent_loop.loop_dir(self.wt) / agent_loop.MERGES_FILE).read_text().splitlines()[-1])
+        self.assertFalse(row["check"])
+
+
 class ChainedSteps(Clean):
     """Script 2 and 3: what a `run` or `plan` keeps of its steps, and passes on to the next."""
 

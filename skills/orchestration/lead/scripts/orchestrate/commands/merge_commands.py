@@ -171,6 +171,10 @@ def cmd_merge(a: argparse.Namespace) -> None:
     warnings = adoption.plan_checks(worktree, prof, touched)
     warnings += [f"{p} changed; the script writes it after each record it merges, so this change will be overwritten"
                  for p in touched if p == layout.status_rel(prof)]
+    if a.no_check and os.environ.get("ORCHESTRATE_ROLE") == "build" and main_branch_checks.changes_code(prof, touched):
+        main_branch_checks.own_status("FAILED", 1, commit=repository.head_commit(worktree), detail=(
+            "a builder's branch that changes code merges with its checks, so --no-check is refused; run merge "
+            "without it"))
     if prof.get("pre_queue_check") and not a.no_check:
         quick = try_check(worktree, prof["pre_queue_check"], None, PRE_QUEUE_TIMEOUT_S)
         if quick["result"] != "pass":
@@ -186,6 +190,7 @@ def cmd_merge(a: argparse.Namespace) -> None:
         "module": merge_queue.merging_module(worktree, prof, base) if base else None, "commits": own,
         "batch": len(got.get("batch") or []) or 1, "conflicts": bool(got.get("conflicts")),
         "main_broken": bool(got.get("main_broken")), "role": os.environ.get("ORCHESTRATE_ROLE"),
+        "check": not a.no_check,
         **({"rejection": asked} if got.get("rejected") or got.get("conflicts") else {}),
         **({"detail": str(got.get("detail") or "")[:300]} if not got.get("ok") else {}),
         **{k: got[k] for k in ("flaky", "failed_tests") if k in got}})
