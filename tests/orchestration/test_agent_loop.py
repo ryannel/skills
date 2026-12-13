@@ -1118,6 +1118,15 @@ class Building(Repo):
         self.assertEqual(result["result"], "HOST_FAILED")
         self.assertIn("couldn't start", result["reason"])
 
+    def test_a_model_codex_refuses_is_named_in_the_result(self):
+        refusal = "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."
+        os.environ["FAKE_CODEX_REFUSES"] = refusal
+        result = self.run_loop()
+        self.assertEqual(result["result"], "HOST_FAILED", result)
+        self.assertIn(refusal, result["stderr"])
+        self.assertIn("refused the model", result["reason"])
+        self.assertIn("another codex model", result["next"]["why"])  # retrying the same model can't help
+
     def test_claude_builder_claims_with_a_clean_environment(self):
         """The one plain headless Claude builder turn through to Ready for Review, and what it records."""
         (self.wt / "AGENTS.md").write_text("rules")
@@ -1983,13 +1992,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)

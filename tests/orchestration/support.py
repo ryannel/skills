@@ -193,6 +193,11 @@ with open(os.environ["FAKE_LOG"], "a") as log:
                           "api_key": "ANTHROPIC_API_KEY" in os.environ}) + "\\n")
 if os.environ.get("FAKE_EXIT"):
     sys.exit(int(os.environ["FAKE_EXIT"]))
+if os.environ.get("FAKE_CODEX_REFUSES"):  # `codex exec --json` refusing a model: the reason is on stdout only
+    print("WARN codex_mcp_startup: MCP server unavailable", file=sys.stderr)
+    print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
+    print(json.dumps({"type": "turn.failed", "error": {"message": os.environ["FAKE_CODEX_REFUSES"]}}))
+    sys.exit(1)
 if os.environ.get("FAKE_FAIL_RESUME") and os.environ["FAKE_FAIL_RESUME"] in sys.argv[1:-1]:
     print("ERROR: no rollout found for thread id " + os.environ["FAKE_FAIL_RESUME"], file=sys.stderr)
     sys.exit(1)

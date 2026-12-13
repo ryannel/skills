@@ -116,6 +116,8 @@ def codex_visible_turn(prof: dict, model: str, effort: str, worktree: Path, prom
                 running.discard(codex_desktop.turn_id_of(p))
                 aborted, quiet = kind == "turn_aborted", time.time()
                 message = p.get("last_agent_message") or message
+                if isinstance(p.get("error"), dict) and p["error"].get("message"):  # e.g. a model the account can't use
+                    error = str(p["error"]["message"])[:500]
                 for call_id in list(watch.calls):  # a turn's end closes whatever it left open
                     watch.closed(call_id)
             elif kind == "error":

@@ -541,16 +541,18 @@ def cmd_run(a: argparse.Namespace) -> None:
     def routed_away() -> str | None:
         return routing.failover_host(prof, "build", host, worktree)
 
-    def floor_next(moved: str | None) -> dict:
+    def floor_next(moved: str | None, refused_model: bool = False) -> dict:
+        failed = (f"{host} refused the model {model}" if refused_model else
+                  f"the {host} host failed or ran out (quota, sign-in or outage)")
         if moved:
             return commandline.next_cmd(run_again(a, stem, worktree, moved), "lead",
-                                        f"the {host} host failed or ran out (quota, sign-in or outage); the Agents "
-                                        f"table allows "
-                                        f"{moved}, which has quota, so the work moves there")
+                                        f"{failed}; the Agents table allows {moved}, which has quota, so the work "
+                                        "moves there")
         return commandline.next_cmd(again, "lead",
-                                    f"the {host} host failed or ran out (quota, sign-in or outage); run it again "
-                                       "once it's back, or on the other host", alternative=run_again(
-                                           a, stem, worktree, routing.other_host(host)))
+                                    f"{failed}; choose another {host} model in the Agents table, or run on the other "
+                                    "host" if refused_model else
+                                    f"{failed}; run it again once it's back, or on the other host",
+                                    alternative=run_again(a, stem, worktree, routing.other_host(host)))
 
     def limit_next(status: str, moved: str | None) -> dict:
         """A Codex goal that hit its usage or budget limit: whether to wait for the reset or move the work to the
@@ -1050,7 +1052,7 @@ def cmd_run(a: argparse.Namespace) -> None:
                 if a.message and not moved and settings.route_role(prof, "build"):
                     inbox.save_build_message(worktree, key, mid, a.message)
             fields = routing.NoRoute({"why": reason}).fields if not moved and failed_launch and settings.route_role(prof, "build") else {
-                "reason": reason, "next": floor_next(moved), **({"host_failover": True} if moved else {})}
+                "reason": reason, "next": floor_next(moved, failed_launch == "model"), **({"host_failover": True} if moved else {})}
             emit.finish(state_path, state, "HOST_FAILED", exit_code=code, stderr=err, **fields)
         bad, seen_now = launching.pin_check(host, state.get("thread"), seen, model, effort)
         state["observed"] = launching.still_observed(state.get("observed"), seen_now)

@@ -95,7 +95,8 @@ def one_session(host: str, prof: dict, model: str, effort: str, worktree: Path, 
         if bad:
             return {"result": "WRONG_MODEL_OR_EFFORT", "mismatches": bad[:5], "session": session, **spent}
         if code != 0:
-            return {"result": "HOST_FAILED", "reason": launching.floor_reason(host, code, err) if code == 127 else
+            return {"result": "HOST_FAILED", "reason": launching.floor_reason(host, code, err)
+                    if code == 127 or routing.launch_failure(err, code) == "model" else
                     f"the {role} turn on {host} was stopped: {stop['why']}" if code == 124 and stop else
                     f"the {role} turn on {host} reached the {timeout_s / 3600:g}-hour turn limit" if code == 124 else
                     f"the {role} turn on {host} failed: {err.strip()}" if stop.get("tool_call") else

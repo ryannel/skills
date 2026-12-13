@@ -39,12 +39,13 @@ def agy_denials(stderr: str) -> list[str]:
 
 def parse_output(host: str, stdout: str) -> tuple[str | None, str, str | None, bool]:
     """(session id, last agent message, model the host reported, whether the host reported an error), read by
-    agent-relay's parser for the host."""
+    agent-relay's parser for the host. For Codex the error is the host's own text, such as a refused model, which
+    `codex exec` prints in its JSON output and not on stderr."""
     if host == "antigravity":
         return parse_agy(stdout)
     if host == "codex":
         got = relay_codex.parse(stdout)
-        return got["session"], got["text"], None, False
+        return got["session"], got["text"], None, (got["error"] if got["error"] and not got["text"] else False)
     if host == "claude":
         got = relay_claude.parse(stdout)
         if got["limits_event"]:

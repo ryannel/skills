@@ -112,5 +112,5 @@ def _run_turn(host: str, prof: dict, model: str, effort: str, worktree: Path, pr
         runtime.TURN_SIZE.update(telemetry.session_tokens(host, new_session or session or new_id, stdout))
     if error:
         code = code or 1
-        stderr = (stderr + "\n" + message).strip()[-800:]
+        stderr = (stderr + "\n" + (error if isinstance(error, str) else message)).strip()[-800:]
     return code, new_session or session, message, stderr[-800:], seen

@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.12.2": [
+        "A Codex turn the host refused, such as a model the signed-in plan can't use, ends with Codex's own message "
+        "in `stderr` and `reason`, where it used to read as a guess at quota, sign-in or an outage. A refused model "
+        "is kept out of routing like a failed launch, and the next step says to choose another model rather than "
+        "to retry the same one.",
+    ],
     "3.12.1": [
         "A main-branch check failure whose only failing tests were stopped for time by their runner, such as "
         "nextest's TIMEOUT, is judged once more before a bisect, as a check that timed out is. A failing check "
