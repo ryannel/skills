@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.13.2": [
+        "With an Agents table, `settings --set '<Host> <role>'`, such as 'Antigravity builder', sets that cell of the "
+        "table and drops the old line. Before, it wrote a line the table overruled, so the change had no effect. A "
+        "settings line that disagrees with its table cell is now a warning on every result: set the cell to what the "
+        "user wants and the line goes.",
+    ],
     "3.13.1": [
         "`lock quiet` from a builder's checkout when no turn of its run is going, such as a background script still "
         "running after the run paused, returns exit 75 and takes no window. Before, it took the window with no run "

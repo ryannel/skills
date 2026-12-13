@@ -138,14 +138,26 @@ def agents_table(text: str, hosts: set, problems: list) -> dict:
     return out
 
 
-def merge_roles(lines: dict, table: dict) -> dict:
-    """The per-host lines' settings with the table's on top: the table wins for any host it gives a cell."""
+ROLE_NAMES = {"plan": "planner", "build": "builder", "review": "reviewer", "design": "design reviewer"}
+
+
+def merge_roles(lines: dict, table: dict, conflicts: list | None = None) -> dict:
+    """The per-host lines' settings with the table's on top: the table wins for any host it gives a cell. A line that
+    names a different model or effort from the cell is added to `conflicts`, because whoever wrote it meant it to take effect."""
     out = copy.deepcopy(lines)
     for role, entry in (table.get("roles") or {}).items():
         mine = out.setdefault(role, {"effort": None, "hosts": {}})
         for host, cell in entry["hosts"].items():
-            mine["hosts"][host] = {"model": cell["model"] or (mine["hosts"].get(host) or {}).get("model"),
-                                   "effort": cell["effort"] or (mine["hosts"].get(host) or {}).get("effort")}
+            line = mine["hosts"].get(host) or {}
+            if conflicts is not None and any(line.get(k) and cell[k] and line[k] != cell[k] for k in ("model", "effort")):
+                label = f"{host.capitalize()} {ROLE_NAMES.get(role, role)}"
+                said = " ".join(v for v in (line.get("model"), line.get("effort")) if v)
+                runs = " ".join(v for v in (cell["model"], cell["effort"]) if v)
+                conflicts.append(f"the settings' {label} line says {said!r}, but the Agents table's cell says {runs!r}, "
+                                 f"and the table is what runs; `settings --set \"{label}\" <value>` sets the cell and "
+                                 "drops the line")
+            mine["hosts"][host] = {"model": cell["model"] or line.get("model"),
+                                   "effort": cell["effort"] or line.get("effort")}
     return out
 
 
@@ -282,7 +294,9 @@ def profile(worktree: Path, strict: bool = False, missing_ok: bool = False, flat
             out["hosts"][name] = command
     out["roles"] = role_lines(text, {*config.BUILT_IN_HOSTS, *out["hosts"]}, problems)
     out["agents_table"] = agents_table(text, {*config.BUILT_IN_HOSTS, *out["hosts"]}, problems)
-    out["roles"] = merge_roles(out["roles"], out["agents_table"])
+    conflicts: list = []
+    out["roles"] = merge_roles(out["roles"], out["agents_table"], conflicts)
+    runtime.WARNINGS.extend(c for c in conflicts if c not in runtime.WARNINGS)
     gen = re.search(r"\*\*Codex generator:\*\*[ \t]*(.*)$", text, re.MULTILINE)  # older profiles
     if gen:
         m = re.match(r"`?([\w.\-]+)`?[ ,]+`?(\w+)`?", re.sub(r"\*\(.*?\)\*", "", gen.group(1)).strip())
@@ -634,6 +648,7 @@ def set_plans_line(text: str, to: str) -> str:
 
 AGENTS_CELL = re.compile(r"^agents\s+(planner|builder|reviewer|design reviewer)\s+(\S+)$", re.IGNORECASE)
 TABLE_ROLES = ("Planner", "Builder", "Reviewer", "Design reviewer")
+HOST_ROLE_LINE = re.compile(r"^([\w.-]+)\s+(design reviewer|planner|builder|reviewer)$", re.IGNORECASE)
 
 
 def set_agents_cell(text: str, role: str, host: str, value: str) -> str:
@@ -679,9 +694,22 @@ def set_agents_cell(text: str, role: str, host: str, value: str) -> str:
 def set_setting_line(text: str, label: str, value: str) -> str:
     """ORCHESTRATE.md with its `label` line set to `value`, adding the line after the last settings line if it has
     none. A note in *(...)* after the old value is dropped with it. `Agents <Role> <Host>`, such as `Agents Builder
-    Codex`, sets one cell of the Agents table instead."""
+    Codex`, sets one cell of the Agents table instead, and so does `<Host> <role>`, such as `Antigravity builder`, when
+    the settings have an Agents table."""
     if m := AGENTS_CELL.match(label.strip()):
         return set_agents_cell(text, m.group(1), m.group(2), value)
+    if (m := HOST_ROLE_LINE.match(label.strip())) and AGENTS_SECTION.search(text):
+        # With an Agents table the table is what runs, so a host's line for one kind of agent sets its cell, and the
+        # old line goes, since it would only disagree. A value with an effort only keeps the cell's model.
+        host, role = m.group(1), m.group(2)
+        words = value.split()
+        if words and all(w.lower() in config.EFFORTS for w in words):
+            kind = terms.ROLE_KINDS[role.lower()]
+            cell = (agents_table(text, {host.lower()}, []).get("roles", {}).get(kind, {}).get("hosts", {})
+                    .get(host.lower()) or {})
+            value = f"{cell['model']} {value}" if cell.get("model") else value
+        old = re.compile(rf"^\s*[-*]\s*\*\*{re.escape(label.strip())}:\*\*.*\n?", re.IGNORECASE | re.MULTILINE)
+        return set_agents_cell(old.sub("", text, count=1), role, host, value)
     line = re.compile(rf"^(\s*[-*]\s*\*\*{re.escape(label)}:\*\*[ \t]*).*$", re.IGNORECASE | re.MULTILINE)
     if line.search(text):
         return line.sub(lambda m: m.group(1) + value, text, count=1)

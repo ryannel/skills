@@ -428,6 +428,25 @@ class AgentsCell(Clean):
         t = agent_loop.agents_table(off, set(agent_loop.BUILT_IN_HOSTS), [])
         self.assertEqual(t["allowed"]["build"], ["codex", "claude"])
 
+    def test_a_hosts_line_for_one_kind_of_agent_sets_its_cell_when_there_is_a_table(self):
+        text = TABLE.replace("# Settings\n", "# Settings\n\n- **Antigravity builder:** gemini-4-neon high\n")
+        out = agent_loop.set_setting_line(text, "Antigravity builder", "claude-opus-5-5 medium")
+        self.assertNotIn("**Antigravity builder:**", out)
+        t = agent_loop.agents_table(out, set(agent_loop.BUILT_IN_HOSTS), [])
+        self.assertEqual(t["roles"]["build"]["hosts"]["antigravity"], {"model": "claude-opus-5-5", "effort": "medium"})
+        out = agent_loop.set_setting_line(out, "Codex reviewer", "high")
+        t = agent_loop.agents_table(out, set(agent_loop.BUILT_IN_HOSTS), [])
+        self.assertEqual(t["roles"]["review"]["hosts"]["codex"], {"model": "gpt-6.2-sol", "effort": "high"})
+
+    def test_a_line_the_table_overrules_is_a_warning(self):
+        lines = TABLE.replace("# Settings\n", "# Settings\n\n- **Antigravity builder:** claude-opus-5-5 medium\n")
+        hosts, conflicts = set(agent_loop.BUILT_IN_HOSTS), []
+        roles = agent_loop.merge_roles(agent_loop.role_lines(lines, hosts, []), agent_loop.agents_table(lines, hosts, []),
+                                       conflicts)
+        self.assertEqual(roles["build"]["hosts"]["antigravity"]["model"], "gemini-4-neon")
+        self.assertEqual(len(conflicts), 1)
+        self.assertIn("Antigravity builder", conflicts[0])
+
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
