@@ -272,6 +272,16 @@ output = loop.build_output_env(tree)['ORCHESTRATE_BUILD_OUTPUT']
         quiet = [r for r in rows if r["lock"] == "quiet"]
         self.assertEqual([(r.get("exit"), r.get("stopped")) for r in quiet], [(124, "never_started"), (0, None)])
 
+    def test_a_builder_with_no_turn_running_gets_no_quiet_window(self):
+        # A builder's background script can ask after its run's turn was stopped; that window would hold every other
+        # builder back with nothing to end it.
+        done = self.root / "sample"
+        with mock.patch.dict(os.environ, {"ORCHESTRATE_ROLE": "build"}), \
+                mock.patch.object(agent_loop, "checkout_run", return_value=None):
+            self.assertEqual(agent_loop.run_quiet_command(self.wt, ["touch", str(done)], 5, 2), 75)
+        self.assertFalse(done.exists())
+        self.assertFalse((agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE).exists())
+
     def test_quiet_claims_use_the_lease_even_when_the_process_table_is_unavailable(self):
         path = agent_loop.loop_dir(self.wt) / agent_loop.QUIET_FILE
         claim = {"pid": os.getpid() + 1, "id": "test window", "lease": True}

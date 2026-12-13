@@ -223,6 +223,11 @@ def run_quiet_command(where: Path, command: list[str], wait_s: float, limit_s: f
     owner = checkout_run(where, checkout, active=True)
     if os.environ.get("ORCHESTRATE_ROLE") in ("plan", "review") or owner and owner["role"] != "build":
         raise SystemExit("error: take a quiet window from a builder turn or from a terminal")
+    if os.environ.get("ORCHESTRATE_ROLE") == "build" and not owner:
+        # A window claimed with no turn to tie it to would outlive the run, holding every other builder back.
+        print("lock: no builder turn is running in this checkout, so the quiet window isn't taken; ask for it "
+              "during a turn", file=sys.stderr)
+        return 75
     owner_key = [owner["pid"], owner["started_at"]] if owner else None
     path = repository.loop_dir(where) / quiet_window.QUIET_FILE
     lease = None
