@@ -354,7 +354,10 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
     busy = {(r.get("module") or "").upper() for r in look["loops"]}
     out = []
     red = any(b.get("cause") != "load_or_flake" for b in look.get("broken", []))
-    for key, step in sorted(look["steps"].items()):
+    # Work already under way takes the free slots before new work starts: when a script upgrade stops every run at
+    # once, new starts would otherwise take the slots of work packages that were part done.
+    for key, step in sorted(look["steps"].items(), key=lambda kv: (kv[1].get("stored_status") not in (
+            "in_progress", "ready_for_review"), kv[0])):
         stem = step.get("module") or key
         if len(out) >= free:
             break

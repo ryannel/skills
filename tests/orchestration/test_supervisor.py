@@ -259,6 +259,13 @@ class StartingBuilders(Clean):
         steps["B"] = step("B", "ready_for_review")
         self.assertEqual(self.fill(look(steps, free=5, running={"A"})), ["B", "C"])
 
+    def test_work_under_way_takes_the_free_slots_before_new_work(self):
+        # In Thrum a script upgrade stopped every run at once, and new starts took the slots of part-done work
+        steps = {"A": step("A", "can_start", stored_status="not_started"),
+                 "B": step("B", "can_start", stored_status="not_started"),
+                 "C": step("C", "can_start", stored_status="in_progress")}
+        self.assertEqual(self.fill(look(steps, free=2)), ["C", "A"])
+
     def test_a_red_main_can_start_builders_but_an_unagreed_or_busy_module_cannot(self):
         steps = {"A": step("A", "can_start")}
         self.assertEqual(self.fill(look(steps), prof={}), [])  # the user hasn't agreed the first build

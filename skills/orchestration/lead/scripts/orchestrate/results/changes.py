@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.2": [
+        "The supervisor gives free builder slots to modules whose next work package is In Progress or Ready for "
+        "Review before ones that would start a new work package. Before, a script upgrade that stopped every run at "
+        "once could let new starts take the slots of part-done work.",
+    ],
     "3.14.1": [
         "A work package In Progress whose items were authorised before the design was last approved keeps building "
         "while a later revision of the module's design is reviewed. Before, a revision that only added a later work "
