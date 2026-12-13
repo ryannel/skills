@@ -378,13 +378,48 @@
     },
     {
       "host": "codex",
-      "id": "gpt-6.2-astra",
-      "name": "GPT-6.2 Astra",
-      "for": "OpenAI's model for the hardest end-to-end work, such as tracing a bug across services; about four times Sol's price",
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "for": "OpenAI's flagship model for the hardest end-to-end work, such as tracing a bug across services, and for visual design and analysis; about four times Sol's price",
       "roles": [
         "plan",
         "design"
       ],
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": null,
+      "context": 272000,
+      "price": {
+        "input": 8.0,
+        "cached": 0.4,
+        "output": 40.0
+      },
+      "plans": [
+        "Plus",
+        "Pro",
+        "Business",
+        "Enterprise",
+        "Edu"
+      ],
+      "retires": null,
+      "sources": [
+        "https://learn.chatgpt.com/docs/models",
+        "https://developers.openai.com/api/docs/pricing",
+        "https://learn.chatgpt.com/docs/pricing",
+        "https://learn.chatgpt.com/codex/whats-new/gpt-63-astra"
+      ]
+    },
+    {
+      "host": "codex",
+      "id": "gpt-6.2-astra",
+      "name": "GPT-6.2 Astra",
+      "for": "the earlier Astra, replaced by GPT-6.3 Astra at the same price",
+      "roles": [],
       "efforts": [],
       "default_effort": null,
       "context": 272000,
