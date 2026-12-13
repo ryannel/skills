@@ -38,6 +38,24 @@ class ResultFiles(Clean):
         self.assertFalse(agent_loop.own_step_file(review), "another live command holds it")
 
 
+class MarkedFiles(Repo):
+    def test_a_file_put_back_after_a_run_keeps_its_time_so_the_runs_own_result_stays_latest(self):
+        results = agent_loop.loop_dir(self.wt) / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        old = results / "WATER-WP1-run.json"
+        old.write_text(json.dumps({"result": "READY_FOR_REVIEW", "module": "WATER", "work_package": "WP1"}) + "\n")
+        os.utime(old, (time.time() - 3600,) * 2)
+        agent_loop.mark_running(["run", "--module", "WATER", "--worktree", str(self.wt)], None)
+        self.addCleanup(agent_loop.MARKED.clear)
+        self.assertIn(old, agent_loop.MARKED)
+        own = results / "WATER-WP2-run.json"
+        own.write_text(json.dumps({"result": "PAUSED", "module": "WATER", "work_package": "WP2",
+                                   "paused_on_request": True}) + "\n")
+        agent_loop.unmark(own)
+        self.assertEqual(json.loads(old.read_text())["work_package"], "WP1")
+        self.assertEqual(agent_loop.latest_result(agent_loop.loop_dir(self.wt), "WATER")["result"], "PAUSED")
+
+
 class StartsAndWakes(Repo):
     def test_a_running_mark_left_by_a_dead_process_does_not_stop_the_next_start(self):
         self.assertFalse(agent_loop.routine_start({"result": "RUNNING", "pid": os.getpid()}, "WATER"))

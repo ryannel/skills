@@ -65,6 +65,7 @@ COMMAND_STARTED = [time.time()]
 
 
 MARKED: dict = {}  # result file -> its text before this command marked it (None when there was none)
+MARKED_TIMES: dict = {}  # result file -> its modification time before this command marked it
 
 
 _VERSIONS: dict = {}

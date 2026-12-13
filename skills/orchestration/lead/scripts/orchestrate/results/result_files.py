@@ -275,6 +275,8 @@ def mark_running(argv: list[str], worktree: str | None) -> None:
     for path in results_to_mark(target):
         try:
             runtime.MARKED[path] = path.read_text() if path.exists() else None
+            if runtime.MARKED[path] is not None:
+                runtime.MARKED_TIMES[path] = path.stat().st_mtime
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(line + "\n")
         except OSError:
@@ -328,9 +330,13 @@ def unmark(written: Path | None) -> None:
                 path.unlink(missing_ok=True)
             else:
                 path.write_text(before)
+                if (then := runtime.MARKED_TIMES.get(path)) is not None:
+                    # its old time too, because the newest result file is read as the module's latest result
+                    os.utime(path, (then, then))
         except OSError:
             pass
     runtime.MARKED.clear()
+    runtime.MARKED_TIMES.clear()
 
 
 RESULT_KEPT = ("result", "module", "work_package", "host", "model", "verdict", "version", "reason", "why", "blocked",

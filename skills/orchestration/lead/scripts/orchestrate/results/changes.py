@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.12.3": [
+        "A run paused with `--module` stays paused. When a run ended, the other work package's result file it had "
+        "marked RUNNING got its old result back with a new time, so it read as the module's latest result, and the "
+        "supervisor could start the module again from it. That file now keeps its old time.",
+    ],
     "3.12.2": [
         "A Codex turn the host refused, such as a model the signed-in plan can't use, ends with Codex's own message "
         "in `stderr` and `reason`, where it used to read as a guess at quota, sign-in or an outage. A refused model "
