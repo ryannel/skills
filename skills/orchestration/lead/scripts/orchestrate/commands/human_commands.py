@@ -159,6 +159,9 @@ def cmd_adopt(a: argparse.Namespace) -> None:
                 ok, detail = False, str(e)
             landed = detail if ok else f"the files merged at {landed}, but their definitions weren't authorised " \
                                        f"({detail}), so `ready` will call them invalid; re-plan them with `plan`"
+        elif ok:
+            # the plan files feed STATUS.md, and a check that reads the plans shouldn't meet an older page for long
+            landing.land_status(worktree, prof, "_adopt")
     except SystemExit:
         raise
     except BaseException:

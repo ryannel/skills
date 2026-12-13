@@ -1510,6 +1510,26 @@ class Loops(Repo):
         self.commit_all()
         self.assertEqual(agent_loop.main_broken(self.wt), [], "a commit outside the plans may be the fix")
 
+    def test_a_plan_file_fix_clears_a_saved_failure_but_the_scripts_records_do_not(self):
+        # In Thrum a repository check failed on a plan file, and the lead's fix to it never released the builders
+        broken = {"main_broken": {"commit": agent_loop.head_commit(self.wt), "exit": 1}, "next": {"command": None},
+                  "at": 1.0}
+        agent_loop.write_json(agent_loop.loop_dir(self.wt) / agent_loop.MAIN_BROKEN_FILE, broken)
+        put(self.wt / "docs/plans/WATER/LOG.md", "# WATER log\n\n- a record\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"orchestrate: a record\n\n{agent_loop.TRAILER}")
+        self.git("push", "-q", "origin", "main")
+        put(self.wt / "docs/plans/STATUS.md", "# Status\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", agent_loop.STATUS_COMMIT)
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(len(agent_loop.main_broken(self.wt)), 1, "the script's own commits fix nothing")
+        put(self.wt / "docs/plans/ARCHITECTURE.md", "# Architecture, fixed\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Adopt plan file: ARCHITECTURE.md")
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(agent_loop.main_broken(self.wt), [], "a plan file can be what a check failed on")
+
     def test_a_commit_with_no_plan_files_is_the_module_its_subject_names(self):
         put(self.wt / "src.txt", "code\n")
         self.git("add", "-A")
@@ -1706,10 +1726,11 @@ class Guidance(Repo):
         self.assertEqual(result["result"], "ADOPTED", result)
         self.assertEqual(result["files"], ["docs/plans/CORE/DESIGN.md", "docs/plans/CORE/DONE.json"])
         self.git("fetch", "-q", "origin")
-        landed = self.git("show", "--name-only", "--format=", "origin/main").stdout.split()
+        self.assertEqual(self.git("log", "-1", "--format=%s", "origin/main").stdout.strip(), agent_loop.STATUS_COMMIT)
+        landed = self.git("show", "--name-only", "--format=", "origin/main~1").stdout.split()
         self.assertEqual(sorted(landed), ["docs/plans/CORE/DESIGN.md", "docs/plans/CORE/DONE.json"])
         self.assertEqual((self.wt / "src/engine.rs").read_text(), "unfinished work")  # left alone, not swept in
-        self.assertNotIn(agent_loop.TRAILER, self.git("log", "-1", "--format=%B", "origin/main").stdout)
+        self.assertNotIn(agent_loop.TRAILER, self.git("log", "-1", "--format=%B", "origin/main~1").stdout)
         r = self.ready()
         self.assertNotIn("unmerged_plans", r)
         self.assertEqual(r["design_not_approved"], [{"module": "CORE"}])
@@ -1992,13 +2013,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.2", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.2", "3.14.3", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.2", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.2", "3.14.3", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -7295,8 +7316,14 @@ class CommandLine(Repo):
         line, = agent_loop.assumptions(plan, "docs/plans/WATER/PLAN.md")
         on_status = agent_loop.relink(f"- WATER assumes: {line}", "docs/plans")
         self.assertIn("[the sea study](../research/sea.md#swell)", on_status)
-        self.assertIn("[noted](#w2)", on_status)  # an anchor or a web link is left alone
-        self.assertIn("[site](https://x.y)", on_status)
+        self.assertIn("[noted](WATER/PLAN.md#w2)", on_status)  # an anchor points back at the plan it came from
+        self.assertIn("[site](https://x.y)", on_status)  # a web link is left alone
+
+    def test_a_module_rows_anchor_points_back_at_the_architecture_file_on_the_status_page(self):
+        # In Thrum a row's `[round one](#river-bend-priority)` was copied to STATUS.md, which has no such heading
+        row = "| 1 | WATER | Rivers, [round one](#river-bend-priority) | — |"
+        line = agent_loop.relink(agent_loop.report_links(row, "docs/plans/ARCHITECTURE.md"), "docs/plans")
+        self.assertIn("[round one](ARCHITECTURE.md#river-bend-priority)", line)
 
 
 class PlannerNudges(Repo):

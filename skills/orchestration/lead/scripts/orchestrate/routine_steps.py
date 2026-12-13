@@ -13,6 +13,7 @@ from pathlib import Path
 
 from orchestrate import config
 from orchestrate import helpers
+from orchestrate import terms
 from orchestrate import runtime
 from orchestrate import processes
 from orchestrate import commandline
@@ -397,6 +398,21 @@ def planned_check_fix(worktree: Path, prof: dict, ref: str | None, failure: dict
     return pending, sorted(completed)
 
 
+def possible_fix_since(worktree: Path, prof: dict, commit: str) -> bool:
+    """Whether a commit on the tip since `commit` may have fixed what failed there, so that the next merge should test
+    it: one outside the plans folder, such as a revert made by hand, or one in it that isn't the script's own
+    record-keeping, such as a planner's turn or a file the lead adopted, since a project's checks can read the plan
+    files too. The script's records and STATUS.md updates land all the time and fix nothing, so they don't count."""
+    tip = repository.base_ref(prof)
+    code = repository.git(worktree, "log", "--format=%H", f"{commit}..{tip}", "--", ".",
+                          f":(exclude){prof['plans'].rstrip('/')}/")
+    if code.returncode != 0 or code.stdout.strip():
+        return True
+    out = repository.git(worktree, "log", "--format=%B%x01", f"{commit}..{tip}").stdout
+    return any(body.strip() and not any(t in body for t in terms.TRAILERS) and
+               body.strip().splitlines()[0] != terms.STATUS_COMMIT for body in out.split("\x01"))
+
+
 def main_broken(worktree: Path, prof: dict | None = None, *, include_flakes: bool = False) -> list[dict]:
     """What fails on the main branch on its own: the test command, when the last merge that found it failing hasn't
     been followed by one that landed, and the main-branch checks whose latest run on the tip failed, each with the
@@ -410,14 +426,8 @@ def main_broken(worktree: Path, prof: dict | None = None, *, include_flakes: boo
         saved = json.loads((Path(repository.git_common_dir(worktree)) / "orchestrate" / MAIN_BROKEN_FILE).read_text())
         b = saved["main_broken"]
         who = b.get("culprit") or {}
-        if prof and b.get("commit"):
-            # A commit outside the plans folder on the tip since then, such as a revert made by hand, may be the fix,
-            # and the next merge tests it, so the saved failure no longer holds anything back.
-            since = repository.git(worktree, "log", "--format=%H", f"{b['commit']}..{repository.base_ref(prof)}", "--",
-                                   ".",
-                                   f":(exclude){prof['plans'].rstrip('/')}/")
-            if since.returncode != 0 or since.stdout.strip():
-                raise KeyError("moved on")
+        if prof and b.get("commit") and possible_fix_since(worktree, prof, b["commit"]):
+            raise KeyError("moved on")
         cause = b.get("cause")
         out.append({"check": "test command", "commit": b.get("commit"), "next": saved.get("next"),
                     "since": helpers.iso(saved.get("at")),

@@ -368,7 +368,7 @@ def land_status(worktree: Path, prof: dict, name: str, tree: Path | None = None)
             path.write_text(text)
             repository.git(tree, "add", "--", layout.status_rel(here))
             c = repository.git(tree, *repository.ident(tree), "commit", "--quiet", "-m",
-                               "orchestrate: update STATUS.md")
+                               terms.STATUS_COMMIT)
             if c.returncode != 0:
                 why = f"commit failed: {(c.stdout + c.stderr).strip()[-200:]}"
                 continue

@@ -71,20 +71,24 @@ def assumptions(text: str | None, rel: str | None = None) -> list[str]:
     Given the plan's path `rel`, a relative link in a line is rewritten as a report link (`md_link`), so it still
     resolves on the page the line is copied to."""
     found = [m.group(1) for m in ASSUMPTION.finditer(text or "")]
-    if not rel:
-        return found
+    return [report_links(line, rel) for line in found] if rel else found
+
+
+def report_links(text: str, rel: str) -> str:
+    """`text` copied from the file at `rel` onto another page, with each relative link, a bare `#anchor` included,
+    rewritten as a report link (`md_link`) to the place it pointed at, so it still resolves where it is copied."""
     folder = os.path.dirname(rel)
 
     def root(m: re.Match) -> str:
         target = m.group(3)
-        if re.match(r"^[a-z][a-z0-9+.-]*:|^#|^/", target, re.IGNORECASE) or target.startswith(LINK_MARK):
+        if re.match(r"^[a-z][a-z0-9+.-]*:|^/", target, re.IGNORECASE) or target.startswith(LINK_MARK):
             return m.group(0)
         path, _, anchor = target.partition("#")
-        rooted = os.path.normpath(os.path.join(folder, path))
+        rooted = os.path.normpath(os.path.join(folder, path)) if path else rel
         if rooted.startswith(".."):
             return m.group(0)
         return f"{m.group(1)}[{m.group(2)}]({LINK_MARK}{rooted}{'#' + anchor if anchor else ''}{m.group(4) or ''})"
-    return [old_names.LINK.sub(root, line) for line in found]
+    return old_names.LINK.sub(root, text)
 
 
 def table_warnings(worktree: Path, prof: dict, ref: str, stems: list[str]) -> list[str]:
@@ -269,7 +273,8 @@ def status_page(worktree: Path, prof: dict, ref: str, proj: dict | None = None, 
     for r in rows:
         key = r["module"].upper()
         status = cell(key) if key in proj else "Not planned yet"
-        out.append(f"| {r['n']} | {r['module']} | {r['what']} | {r['needs']} | {status} |")
+        what, needs = (report_links(r[k], layout.project_file(prof, "architecture")) for k in ("what", "needs"))
+        out.append(f"| {r['n']} | {r['module']} | {what} | {needs} | {status} |")
     for key in keys:
         if key not in order:
             out.append(f"|  | {proj[key]['stem']} | (no row in the module table) |  | {cell(key)} |")

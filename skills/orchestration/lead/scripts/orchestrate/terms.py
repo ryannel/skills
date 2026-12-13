@@ -31,6 +31,7 @@ TEXT_KEYS = ("statement", "check", "inspect", "ask", "target", "lock", "evidence
 NEED = re.compile(r"^(?:([A-Za-z0-9_.-]+):)?([A-Za-z0-9_.-]+)$")  # "WP2" in this module, or "CORE:WP3"
 TRAILER = "Orchestrate-Script: yes"
 TRAILERS = (TRAILER, "Orchestrate-Loop: yes")  # the second marks the script's commits from before 2.0
+STATUS_COMMIT = "orchestrate: update STATUS.md"  # the subject of the script's commits that only bring STATUS.md up to date
 # A lead's mark that a work package is In Progress. The ref path keeps its name from before 2.1.0, so leads on older
 # versions in other clones still see each other's marks.
 HOLDS = "refs/orchestrate/claims"

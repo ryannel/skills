@@ -6,6 +6,14 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.3": [
+        "A saved test-command failure on the main branch stops holding builders once a commit lands that isn't the "
+        "script's own record-keeping, plan files included, such as a planner's turn or a file the lead adopted. Before, "
+        "only a commit outside the plans folder counted, so a fix to a plan file a check reads never released them.",
+        "A link in a module table row, or in an assumption, that pointed at a heading in its own file now points back "
+        "at that file on STATUS.md, where the heading isn't.",
+        "STATUS.md is brought up to date after `adopt` too, not only after the script's records.",
+    ],
     "3.14.2": [
         "The supervisor gives free builder slots to modules whose next work package is In Progress or Ready for "
         "Review before ones that would start a new work package. Before, a script upgrade that stopped every run at "
