@@ -22,11 +22,14 @@ from orchestrate.plans import old_names
 from orchestrate import lock_rules
 
 
+# A builder in the main checkout edits and branches where the lead and planners work, so a run given it builds in a
+# module worktree unless the settings say `Worktrees: none`.
+DEFAULT_WORKTREES = ".orchestrate/worktrees"
 PROFILE_FIELDS = {"plans": "docs/plans", "evidence": ".orchestrate/evidence", "test command": None, "branch": "main",
                   "remote": "origin", "merge": None, "codex sandbox": "workspace-write", "writable roots": "",
                   "graded examples": "", "effort": "", "claude permissions": "auto", "default host": "",
                   "review host": "", "planner host": "", "exclusive resources": "", "setup command": "", "pre-queue check": "",
-                  "lead check-in": "", "test command lock": "", "worktrees": "", "lead wake": "",
+                  "lead check-in": "", "test command lock": "", "worktrees": DEFAULT_WORKTREES, "lead wake": "",
                   "antigravity permissions": "auto", "display wake": "", "access check": "",
                   "build output": "", "done evidence retention": ""}
 REQUIRED = {"test command": "the command that must pass before merging, or `none`",
@@ -537,7 +540,7 @@ SETTINGS_TEMPLATE = """\
 - **References:** <for subjective work, the folder in the repository where the option the user chose and the reference sets are kept; or none>  *(the planner writes it when it chooses a reference)*
 - **Plans:** docs/plans  *(script: leave it out for the standard place; an older project may name another folder)*
 - **Evidence:** .orchestrate/evidence  *(script: where the working folder opens in each worktree, for reviews, handoffs and saved proof; never committed; leave it out for this standard place)*
-- **Worktrees:** .orchestrate/worktrees  *(script: optional; with this line, `run --worktree` given the main checkout builds the module in its own worktree on build/<module> in this folder, which git ignores, and `ready` removes it once the module is finished and merged; left out or `none`, each run builds in the worktree it is given. Keep it on a new project)*
+- **Worktrees:** .orchestrate/worktrees  *(script: optional; `run --worktree` given the main checkout builds the module in its own worktree on build/<module> in this folder, which git ignores, and `ready` removes it once the module is finished and merged; left out, the folder is .orchestrate/worktrees. With `none`, each run builds in the worktree it is given, the main checkout included, so the lead's checkout changes under it)*
 - **Graded examples:** .orchestrate/evidence/graded-examples.md  *(script: optional; with this line, `human accept` and `human rereview` add each review the user overturns to this file in the working folder, so later reviewers learn how strict the user is; left out, nothing is added. Keep it on a new project)*
 - **Test command:** none  *(script: required; the project's test command, which must pass before a merge, or `none` until the planner chooses one with the stack. It runs in a clean checkout after the setup command, and must pass before any test exists: `pytest`, for one, exits 5 when it finds no tests)*
 - **Setup command:** none  *(script: optional; installs what the tests and checks need in a fresh checkout, into ignored folders, leaving tracked files as they were, such as `npm ci` for a Node project or `pip install -e .` into a virtual environment for a Python one; `none` until the project has the files it installs from, because the script runs it on every merge, the planner's included, and a command that fails stops the merge)*

@@ -96,7 +96,7 @@ assert not any(STATE.values()), "the script's per-process state starts empty"
 
 # The settings without a Builders line, as the planner writes them before the lead asks the user how they want
 # the agents to work; PROFILE adds a count high enough that tests never meet it.
-BASE_PROFILE = "- **Plans:** docs/plans\n- **Merge:** push\n- **Test command:** none\n- **Default host:** codex\n"
+BASE_PROFILE = "- **Plans:** docs/plans\n- **Merge:** push\n- **Test command:** none\n- **Default host:** codex\n- **Worktrees:** none\n"
 PROFILE = BASE_PROFILE + "- **Builders:** 20 builders\n"
 
 

@@ -99,7 +99,7 @@ class BuildWorktreePlanFiles(Repo):
     to `adopt` in the build worktree, which would merge an unreviewed part of the builder's work to main."""
 
     def worktree_profile(self):
-        (self.wt / "ORCHESTRATE.md").write_text(PROFILE + "- **Worktrees:** .orchestrate/worktrees\n")
+        (self.wt / "ORCHESTRATE.md").write_text(PROFILE.replace("- **Worktrees:** none\n", "- **Worktrees:** .orchestrate/worktrees\n"))
         self.write_done([work_package("WP1", "not_started", ["open"])], design_ok=False)
         self.commit_all()
         prof = agent_loop.profile(self.wt)

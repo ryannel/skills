@@ -151,7 +151,7 @@ class AdoptOfABuildersWork(Repo):
     """A builder's worktree holds commits no review has passed; `adopt` there would merge them to main."""
 
     def test_adopt_in_a_builders_worktree_with_its_own_commits_is_caught(self):
-        (self.wt / "ORCHESTRATE.md").write_text(PROFILE + "- **Worktrees:** .orchestrate/worktrees\n")
+        (self.wt / "ORCHESTRATE.md").write_text(PROFILE.replace("- **Worktrees:** none\n", "- **Worktrees:** .orchestrate/worktrees\n"))
         self.write_done([work_package("WP1", "not_started", ["open"])])
         self.commit_all()
         built, _ = agent_loop.module_worktree(self.wt, agent_loop.profile(self.wt), "WATER")

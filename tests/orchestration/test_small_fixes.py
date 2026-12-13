@@ -327,7 +327,7 @@ class SecondReviewScript(Repo):
         self.assertIn("into ignored folders, leaving tracked files as they were", t)
         self.assertIn("gates no work package", t)
         self.assertIn("else the only one installed, else codex", t)
-        self.assertEqual(t.count("Keep it on a new project"), 2)
+        self.assertEqual(t.count("Keep it on a new project"), 1)
         self.assertIn("{prompt}, {model} and {effort}", t)
 
 

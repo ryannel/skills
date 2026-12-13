@@ -272,7 +272,7 @@ class Continuity(Repo):
         self.assertEqual(bad["result"], "INVALID", bad)
         self.assertFalse(missing.exists())
         settings = self.wt / "ORCHESTRATE.md"
-        settings.write_text(settings.read_text() + "- **Worktrees:** .worktrees\n")
+        settings.write_text(settings.read_text().replace("- **Worktrees:** none\n", "- **Worktrees:** .worktrees\n"))
         self.commit_all()
         empty = self.wt / ".worktrees/water"
         empty.mkdir(parents=True)

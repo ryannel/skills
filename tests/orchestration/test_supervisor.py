@@ -475,7 +475,7 @@ class SupervisorLife(Repo):
 
     def test_it_builds_the_module_wakes_the_lead_when_the_run_ends_and_stops_when_the_build_is_finished(self):
         settings = self.wt / "ORCHESTRATE.md"  # the supervisor starts a module only in a worktree of its own
-        settings.write_text(settings.read_text().replace("- **Builders:**", "- **Worktrees:** .worktrees\n- **Builders:**"))
+        settings.write_text(settings.read_text().replace("- **Worktrees:** none\n", "- **Worktrees:** .worktrees\n"))
         self.commit_all()
         session = FakeClaudeSession()
         self.addCleanup(session.close)

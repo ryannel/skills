@@ -6,6 +6,13 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.0": [
+        "Settings with no `Worktrees:` line now build each module in its own worktree under .orchestrate/worktrees "
+        "when `run` is given the main checkout, as a `Worktrees: .orchestrate/worktrees` line does. Before, the "
+        "builder worked in the main checkout itself, where its commits, branch and uncommitted files got in the way "
+        "of the lead and the planners. `Worktrees: none` keeps the old way. A main checkout left on a build branch is "
+        "still used as it is, so put it back on the main branch once its run has ended.",
+    ],
     "3.13.3": [
         "A host failover follows the Agents table as it is when the launch fails, not as it was when the run "
         "started, and a failover retry whose host has since left the table routes among the hosts the table allows "
