@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.1": [
+        "A work package In Progress whose items were authorised before the design was last approved keeps building "
+        "while a later revision of the module's design is reviewed. Before, a revision that only added a later work "
+        "package stopped it with DESIGN_NOT_APPROVED. Its review still waits for the design to be approved, so plan "
+        "the revision while it builds.",
+    ],
     "3.14.0": [
         "Settings with no `Worktrees:` line now build each module in its own worktree under .orchestrate/worktrees "
         "when `run` is given the main checkout, as a `Worktrees: .orchestrate/worktrees` line does. Before, the "

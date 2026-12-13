@@ -1992,13 +1992,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -6377,6 +6377,22 @@ class DesignReReview(Repo):
                                   {"verdict": "changes", "at": "3", "not_counted": "the plan changed"}],
                "design": {"verdict": "changes", "at": "4"}}
         self.assertEqual([d["at"] for d in agent_loop.design_changes_in_a_row(rec)], ["4"])
+
+    def test_a_work_package_under_way_keeps_building_while_a_later_revision_is_reviewed(self):
+        # In Thrum a revision adding a later work package stopped one in progress whose items hadn't changed
+        rec = {"design_history": [{"verdict": "ok", "by": "review", "at": "2026-12-13T14:00:00Z"}],
+               "design": {"verdict": "changes", "at": "2026-12-13T17:00:00Z"},
+               "work_packages": {"WP4": {"authorised": {"at": "2026-12-12T00:00:00Z"}},
+                                 "WP5": {"authorised": {"at": "2026-12-13T16:00:00Z"}}}}
+        going = {"id": "WP4", "status": "in_progress"}
+        self.assertTrue(agent_loop.under_way_on_approved_design(going, rec))
+        self.assertFalse(agent_loop.under_way_on_approved_design({**going, "status": "not_started"}, rec))
+        self.assertFalse(agent_loop.under_way_on_approved_design({"id": "WP5", "status": "in_progress"}, rec))
+        rec["design"]["items_owed"] = ["WP4"]
+        self.assertFalse(agent_loop.under_way_on_approved_design(going, rec))
+        rec["design"].pop("items_owed")
+        rec["design_history"][0]["by"] = "review_limit"
+        self.assertFalse(agent_loop.under_way_on_approved_design(going, rec))
 
     def test_an_approval_by_the_round_limit_does_not_start_the_count_again(self):
         # linked designs revised by each other's planners would otherwise go back for review without end

@@ -188,6 +188,19 @@ def design_ok(rec: dict, design: str) -> bool:
     return d.get("verdict") == "ok" and d.get("by") != "review_limit" and d.get("hash") == design
 
 
+def under_way_on_approved_design(m: dict, rec: dict) -> bool:
+    """An In Progress work package whose items were authorised before the design was last approved, and so haven't
+    changed since. It keeps building while a later revision of the module's design is reviewed, since stopping it
+    would only lose the work in hand; its review still waits for the design to be approved, so nothing is accepted
+    under a design that isn't."""
+    if m.get("status") != "in_progress" or m["id"] in ((rec.get("design") or {}).get("items_owed") or []):
+        return False
+    at = (((rec.get("work_packages") or {}).get(m["id"]) or {}).get("authorised") or {}).get("at")
+    approved = [d.get("at") or "" for d in [*(rec.get("design_history") or []), rec.get("design") or {}]
+                if d.get("verdict") == "ok" and d.get("by") != "review_limit"]
+    return bool(at and approved and at <= max(approved))
+
+
 # After this many failed design reviews, automatic continuation returns the decision to the lead.
 DESIGN_REVIEW_ROUNDS = 2
 
@@ -379,7 +392,8 @@ def next_step(key: str, proj: dict, holds: dict | None = None, me: str = "", *,
                        lead_retry_allowed(m, (rec.get("work_packages") or {}).get(m["id"]) or {}) else {})}
         holding = [h for h in e.get("build_holds", []) if h.get("work_package") in (None, m["id"])]
         held_step = {**out, "status": "waiting", "reason": "held_on_purpose", "holds": holding} if holding else None
-        if not design_ok(rec, e["design"]) or m["id"] in ((rec.get("design") or {}).get("items_owed") or []):
+        if (not design_ok(rec, e["design"]) or m["id"] in ((rec.get("design") or {}).get("items_owed") or [])) and \
+                not under_way_on_approved_design(m, rec):
             return held_step or {**(out if include_design_package else base), "status": "design_not_approved"}
         if escalation_of(m) == "diagnosis":
             # repeated failures, or many new ones: another build would only repeat them until a planner looks
