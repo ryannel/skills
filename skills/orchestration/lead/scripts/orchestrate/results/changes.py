@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.13.3": [
+        "A host failover follows the Agents table as it is when the launch fails, not as it was when the run "
+        "started, and a failover retry whose host has since left the table routes among the hosts the table allows "
+        "now. Before, a long run could move work to a host the user had just taken out of the table.",
+    ],
     "3.13.2": [
         "With an Agents table, `settings --set '<Host> <role>'`, such as 'Antigravity builder', sets that cell of the "
         "table and drops the old line. Before, it wrote a line the table overruled, so the change had no effect. A "

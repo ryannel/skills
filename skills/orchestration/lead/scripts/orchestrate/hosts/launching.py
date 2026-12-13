@@ -151,6 +151,13 @@ def resolve(a: argparse.Namespace, prof: dict, role: str, preferred: str | None 
     explicit = (a.host or "").lower()
     prior = preferred or (prof.get("planner_host") if role == "plan" else None)
     why = (getattr(a, "why", None) or "").strip()
+    table = settings.route_role(prof, role)
+    if explicit and why == commandline.FAILOVER_WHY and table and \
+            explicit not in (prof.get("agents_table") or {}).get("allowed", {}).get(table, []):
+        # A failover names the host the table allowed when the launch failed; if the user has since taken it out of
+        # the table, the launch routes among the hosts the table allows now.
+        explicit = ""
+        a = argparse.Namespace(**{**vars(a), "host": None})
     check_host_pin(a, prof, role)
     if explicit and why and why != commandline.FAILOVER_WHY and role in ("plan", "build"):
         runtime.EMIT_EXTRA["host_pin"] = {"host": explicit, "model": a.model or routing.launch_model(prof, role,

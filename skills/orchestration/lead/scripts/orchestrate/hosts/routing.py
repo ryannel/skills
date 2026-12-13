@@ -276,6 +276,12 @@ def try_route(prof: dict, role: str, **kwargs) -> dict | None:
 
 
 def failover_host(prof: dict, role: str, host: str, worktree: Path) -> str | None:
+    """The host a failed launch moves to, chosen from the settings as they are now: a turn can run for hours, and the
+    user may have taken a host out of the Agents table meanwhile."""
+    try:
+        prof = settings.profile(worktree)
+    except (Exception, SystemExit):
+        pass
     return (try_route(prof, role, exclude={host}, worktree=worktree) or {}).get("host")
 
 

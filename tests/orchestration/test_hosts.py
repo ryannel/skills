@@ -2,6 +2,7 @@
 quota readers for each host, reset detection, the banked-reset plan, and `route`. Every reading is a synthetic one
 in the shape the host returns; no host is run."""
 
+import argparse
 import json
 import re
 import sys
@@ -264,6 +265,20 @@ class Routing(QuotaDir):
                                                                "used_pct": used, "resets_at": now + reset_h * H}],
                    "banked": [{"id": b, "status": "available", "expires_at": now + 100 * H, "covers": ["seven_day"]}
                               for b in banked]})
+
+    def test_a_failover_to_a_host_since_taken_out_of_the_table_routes_again(self):
+        text = agent_loop.set_agents_cell(TABLE, "Builder", "claude", "-")
+        self.prof["agents_table"] = agent_loop.agents_table(text, set(agent_loop.BUILT_IN_HOSTS), [])
+        self.prof["roles"] = agent_loop.merge_roles({}, self.prof["agents_table"])
+        self.prof["models"] = dict(agent_loop.DEFAULT_MODELS)
+        self.reading("codex", 20, 100)
+        self.reading("claude", 10, 100)
+        self.reading("antigravity", 70, 10)
+
+        def args(why):
+            return argparse.Namespace(host="claude", model=None, effort=None, why=why, worktree=None)
+        self.assertEqual(agent_loop.resolve(args(agent_loop.FAILOVER_WHY), self.prof, "build")[0], "codex")
+        self.assertEqual(agent_loop.resolve(args("the user asked for Claude"), self.prof, "build")[0], "claude")
 
     def test_most_to_lose_wins(self):
         self.reading("codex", 70, 10)
