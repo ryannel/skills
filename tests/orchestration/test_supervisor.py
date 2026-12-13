@@ -266,6 +266,16 @@ class StartingBuilders(Clean):
                  "C": step("C", "can_start", stored_status="in_progress")}
         self.assertEqual(self.fill(look(steps, free=2)), ["C", "A"])
 
+    def test_a_slot_is_kept_for_work_under_way_whose_run_is_still_exiting(self):
+        # In Thrum an upgrade stopped runs one by one; each freed its slot while its process still held the module's
+        # lock, and the supervisor gave the slot to new work, which the lead's restart then left without one
+        steps = {"A": step("A", "can_start", stored_status="not_started"),
+                 "C": step("C", "can_start", stored_status="in_progress")}
+        self.results["C"] = {"result": "WAITING", "reason": agent_loop.UPGRADE_STOP, "module": "C"}
+        self.assertEqual(self.fill(look(steps, free=1, running={"C"})), [])
+        self.assertEqual(self.fill(look(steps, free=2, running={"C"})), ["A"])
+        self.assertEqual(self.fill(look(steps, free=1)), ["C"])  # the next pass, once it has exited
+
     def test_a_red_main_can_start_builders_but_an_unagreed_or_busy_module_cannot(self):
         steps = {"A": step("A", "can_start")}
         self.assertEqual(self.fill(look(steps), prof={}), [])  # the user hasn't agreed the first build

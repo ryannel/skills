@@ -348,16 +348,18 @@ def commit_modules(worktree: Path, prof: dict, commit: str) -> tuple[list[str], 
 def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Path, good: str, bad: str,
                       failing: list[str] | None = None) -> dict:
     """The first failing commit between `good` (a pass) and `bad` (a failure that held), by halving the main branch's
-    commits between them. Only commits that change code are tried, since one that changes only the plans folder or
-    the settings runs the same code as the commit before it. `failing` names the tests that failed at `bad`; a
-    commit that fails one of them and then passes on retry counts as failing. Each commit tried is kept as a run of
-    its own, so a pass found here covers the commits before the culprit."""
-    commits = repository.git(tree, "rev-list", "--first-parent", "--reverse", f"{good}..{bad}").stdout.split()
-    if not commits or commits[-1] != bad:
+    commits between them. Commits that change code are halved first, since the code is what most checks judge. A
+    project's checks can read the plan files too, so when the commits just before the failing code commit change only
+    the plans folder or the settings, the last of them is tried: if it fails as well, those commits are halved, and
+    the culprit is one of them. `failing` names the tests that failed at `bad`; a commit that fails one of them and
+    then passes on retry counts as failing. Each commit tried is kept as a run of its own, so a pass found here
+    covers the commits before the culprit."""
+    every = repository.git(tree, "rev-list", "--first-parent", "--reverse", f"{good}..{bad}").stdout.split()
+    if not every or every[-1] != bad:
         return {"bisect": "none", "bisect_why": f"{bad[:12]} isn't on the main branch after {good[:12]}"}
-    commits = [c for c in commits[:-1] if changes_code(prof, commit_files(tree, c))] + [bad]
+    commits = [c for c in every[:-1] if changes_code(prof, commit_files(tree, c))] + [bad]
     failing = {item_checks.failure_test_name(t) for t in failing or []}
-    lo, hi, tried = -1, len(commits) - 1, 0
+    tried = 0
     # The pass at `good` may be from before something outside the commits changed, such as the machine, an installed
     # tool or this script's own version, which a project's tests may use. Without testing it again, that change
     # would be blamed on the first code commit in the range.
@@ -380,30 +382,52 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
         return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
             f"the last passing commit, {good[:12]}, failed the same way before passing on retry, so the failure is "
             "intermittent and older than these commits")}
-    while hi - lo > 1:
+
+    def fails(commit: str, good_now: str, bad_now: str) -> tuple[bool, dict | None]:
+        """Tries one commit and keeps its run: whether it fails, or a result that stops the bisect."""
+        nonlocal tried
         if runtime.STOP.is_set():
-            return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": "the runner was stopped"}
-        mid = (lo + hi) // 2
-        started = time.time()
-        current = {"state": "bisecting", "commit": commits[mid], "good": commits[lo] if lo >= 0 else good,
-                   "bad": commits[hi], "started": helpers.now(), "started_s": round(started, 1)}
-        helpers.write_atomic(folder / "current.json", {**current, "pid": os.getpid()})
-        attempts = main_check_try(tree, commits[mid], spec, folder, current)
-        row = main_check_row(tree, name, "bisect", commits[mid], spec, attempts, started)
-        helpers.write_atomic(folder / "runs" / f"{int(started * 1000)}-{commits[mid][:12]}.json", row)
+            return False, {"bisect": "stopped", "bisect_runs": tried, "bisect_why": "the runner was stopped"}
+        began = time.time()
+        now = {"state": "bisecting", "commit": commit, "good": good_now, "bad": bad_now, "started": helpers.now(),
+               "started_s": round(began, 1)}
+        helpers.write_atomic(folder / "current.json", {**now, "pid": os.getpid()})
+        judged = main_check_row(tree, name, "bisect", commit, spec, main_check_try(tree, commit, spec, folder, now),
+                                began)
+        helpers.write_atomic(folder / "runs" / f"{int(began * 1000)}-{commit[:12]}.json", judged)
         tried += 1
-        if row["result"] == "unjudged" or row.get("cause") == "checkout":
-            return {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
-                f"the check couldn't judge {commits[mid][:12]} in {len(row['attempts'])} attempts, "
+        if judged["result"] == "unjudged" or judged.get("cause") == "checkout":
+            return False, {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
+                f"the check couldn't judge {commit[:12]} in {len(judged['attempts'])} attempts, "
                 "so the first failing commit isn't known")}
-        lo, hi = (mid, hi) if row["result"] == "pass" and not same_failure(row, failing) else (lo, mid)
-    culprit = commits[hi]
+        return not (judged["result"] == "pass" and not same_failure(judged, failing)), None
+
+    def halve(cands: list[str], before: str) -> tuple[str, dict | None]:
+        """The first failing commit in `cands`, where the last is known to fail and `before`, the commit before the
+        first, to pass; or a result that stops the bisect."""
+        lo, hi = -1, len(cands) - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            failed, stop = fails(cands[mid], cands[lo] if lo >= 0 else before, cands[hi])
+            if stop:
+                return cands[hi], stop
+            lo, hi = (lo, mid) if failed else (mid, hi)
+        return cands[hi], None
+
+    culprit, stop = halve(commits, good)
+    if stop:
+        return stop
+    at = commits.index(culprit)
+    passed = commits[at - 1] if at else good
+    between = every[every.index(passed) + 1 if passed in every else 0:every.index(culprit)]
+    if between:
+        # The last of them is tried first: when it passes, as it usually does, the code commit is the culprit.
+        failed, stop = fails(between[-1], passed, culprit)
+        if not stop and failed:
+            culprit, stop = halve(between, passed)
+        if stop:
+            return stop
     modules, files = commit_modules(tree, prof, culprit)
-    if files and not changes_code(prof, files):
-        return {"bisect": "no_culprit", "bisect_runs": tried, "bisect_why": (
-            f"the first failing commit, {culprit[:12]} "
-            f"({repository.git(tree, 'log', '-1', '--format=%s', culprit).stdout.strip()}), "
-            "changed only the plans folder or the settings")}
 
     return {"bisect": "done", "bisect_runs": tried, "culprit": {
         "commit": culprit, "subject": repository.git(tree, "log", "-1", "--format=%s", culprit).stdout.strip(),

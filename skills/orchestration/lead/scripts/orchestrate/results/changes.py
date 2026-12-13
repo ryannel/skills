@@ -6,6 +6,16 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.4": [
+        "A main-branch check's bisect tries the commits that change only the plans folder just before the failing "
+        "code commit, since a project's checks can read the plan files. When the last of them fails too, the culprit "
+        "is found among them. Before, a plans commit that broke such a check was blamed on the next code commit. In "
+        "the usual case this costs one more run.",
+        "The supervisor keeps a builder slot for work under way whose run has ended, as one stopped for a script "
+        "upgrade does, while its process still holds the module's lock on its way out, and starts it again on its "
+        "next pass. Before, the slot went to new work in those seconds, and the lead's restart then left that new "
+        "run refused for a slot.",
+    ],
     "3.14.3": [
         "A saved test-command failure on the main branch stops holding builders once a commit lands that isn't the "
         "script's own record-keeping, plan files included, such as a planner's turn or a file the lead adopted. Before, "

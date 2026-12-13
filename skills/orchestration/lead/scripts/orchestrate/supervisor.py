@@ -344,13 +344,28 @@ def main_moved_since(worktree: Path, prof: dict, last: dict) -> bool:
         return True
 
 
+def exiting_under_way(folder: Path, prof: dict, look: dict) -> list[str]:
+    """Modules whose work package is under way and whose run has ended, such as one stopped for a script upgrade, but
+    whose process still holds the module's lock while it exits. Its builder slot shows free already; it is kept for
+    the module, which starts again on the next pass, rather than given to new work that would take it meanwhile."""
+    out = []
+    for key, step in look["steps"].items():
+        stem = step.get("module") or key
+        if key not in look["running"] or step.get("stored_status") not in ("in_progress", "ready_for_review"):
+            continue
+        last = watch.latest_result(folder, stem)
+        if last and last.get("result") != "RUNNING" and routine_steps.routine_start(last, stem, prof):
+            out.append(stem)
+    return out
+
+
 def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list[str]:
     """Starts a run for each module whose next step is routine, up to the free builder slots, and returns their
     names. With no Builders line it starts none, because the user hasn't agreed the first build yet."""
-    free = look.get("free", 0)
+    folder = repository.loop_dir(worktree)
+    free = look.get("free", 0) - len(exiting_under_way(folder, prof, look))
     if not prof.get("builders_set") or free <= 0 or look.get("quiet") or inbox.maintenance_pending(worktree):
         return []
-    folder = repository.loop_dir(worktree)
     busy = {(r.get("module") or "").upper() for r in look["loops"]}
     out = []
     red = any(b.get("cause") != "load_or_flake" for b in look.get("broken", []))
