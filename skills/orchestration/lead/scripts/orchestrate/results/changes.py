@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.5": [
+        "The supervisor starts a module's run while a planner or a design review for that module is going, as `run` "
+        "itself allows. Before, any session for the module kept the supervisor from starting it, so work under way "
+        "waited while its design was revised, and new work took its builder slot.",
+    ],
     "3.14.4": [
         "A main-branch check's bisect tries the commits that change only the plans folder just before the failing "
         "code commit, since a project's checks can read the plan files. When the last of them fails too, the culprit "

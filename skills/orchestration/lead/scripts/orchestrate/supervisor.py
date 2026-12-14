@@ -344,6 +344,16 @@ def main_moved_since(worktree: Path, prof: dict, last: dict) -> bool:
         return True
 
 
+def building_modules(loops: list[dict]) -> set[str]:
+    """The modules with a run of their own going: its steps, builder or review. A planner or a design review for the
+    module doesn't count, since `run` builds beside them, as a run under way does while its design is revised."""
+    def planning(r: dict) -> bool:
+        return r.get("role") == "steps" and (r.get("origin") or ("plan" if r.get("task") else "run")) == "plan"
+    plans = {r.get("pid") for r in loops if planning(r)}
+    return {(r.get("module") or "").upper() for r in loops
+            if r.get("role") != "plan" and r.get("pid") not in plans and r.get("steps_parent") not in plans}
+
+
 def exiting_under_way(folder: Path, prof: dict, look: dict) -> list[str]:
     """Modules whose work package is under way and whose run has ended, such as one stopped for a script upgrade, but
     whose process still holds the module's lock while it exits. Its builder slot shows free already; it is kept for
@@ -366,7 +376,7 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
     free = look.get("free", 0) - len(exiting_under_way(folder, prof, look))
     if not prof.get("builders_set") or free <= 0 or look.get("quiet") or inbox.maintenance_pending(worktree):
         return []
-    busy = {(r.get("module") or "").upper() for r in look["loops"]}
+    busy = building_modules(look["loops"])
     out = []
     red = any(b.get("cause") != "load_or_flake" for b in look.get("broken", []))
     # Work already under way takes the free slots before new work starts: when a script upgrade stops every run at
@@ -444,7 +454,7 @@ def fill_planners(worktree: Path, prof: dict, look: dict, started: dict) -> list
     if any(r.get("role") == "plan" for r in look["loops"]):
         return []
     tried = started.setdefault("#planned", {})
-    busy = {(r.get("module") or "").upper() for r in look["loops"]}
+    busy = building_modules(look["loops"])
     for key, step in sorted(look["steps"].items()):
         stem = step.get("module") or key
         if step.get("status") != "waiting" or step.get("reason") != "for_planning":

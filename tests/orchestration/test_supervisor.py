@@ -276,6 +276,17 @@ class StartingBuilders(Clean):
         self.assertEqual(self.fill(look(steps, free=2, running={"C"})), ["A"])
         self.assertEqual(self.fill(look(steps, free=1)), ["C"])  # the next pass, once it has exited
 
+    def test_a_planner_or_design_review_for_a_module_doesnt_keep_its_builder_from_starting(self):
+        # In Thrum CONTENT-LOOP WP12 waited 90 minutes, and lost its slot to new work, while its design was revised
+        steps = {"A": step("A", "can_start", stored_status="in_progress")}
+        planning = [{"module": "A", "role": "steps", "origin": "plan", "task": "revise", "pid": 10},
+                    {"module": "A", "role": "plan", "task": "revise", "steps_parent": 10, "pid": 11},
+                    {"module": "A", "role": "review", "steps_parent": 10, "pid": 12}]
+        self.assertEqual(self.fill(look(steps, loops=planning)), ["A"])
+        self.started.clear()
+        building = [{"module": "A", "role": "steps", "origin": "run", "pid": 20}]
+        self.assertEqual(self.fill(look(steps, loops=planning + building)), [])
+
     def test_a_red_main_can_start_builders_but_an_unagreed_or_busy_module_cannot(self):
         steps = {"A": step("A", "can_start")}
         self.assertEqual(self.fill(look(steps), prof={}), [])  # the user hasn't agreed the first build
