@@ -352,6 +352,15 @@ def building_modules(loops: list[dict]) -> set[str]:
             if r.get("role") != "plan" and r.get("pid") not in plans and r.get("steps_parent") not in plans}
 
 
+def under_way(step: dict, last: dict | None) -> bool:
+    """Whether the module's next work package is part done: In Progress or Ready for Review at the main branch's tip,
+    or the one its last run was building when a script upgrade stopped it, since a work package's status reaches the
+    main branch only when its builder merges."""
+    return step.get("stored_status") in ("in_progress", "ready_for_review") or (
+        routine_steps.upgrade_stopped(last) and bool(step.get("work_package"))
+        and (last or {}).get("work_package") == step.get("work_package"))
+
+
 def exiting_under_way(folder: Path, prof: dict, look: dict) -> list[str]:
     """Modules whose work package is under way and whose run has ended, such as one stopped for a script upgrade, but
     whose process still holds the module's lock while it exits. Its builder slot shows free already; it is kept for
@@ -362,11 +371,11 @@ def exiting_under_way(folder: Path, prof: dict, look: dict) -> list[str]:
     going = building_modules(look["loops"])
     for key, step in look["steps"].items():
         stem = step.get("module") or key
-        if key not in look["running"] or stem.upper() in going or \
-                step.get("stored_status") not in ("in_progress", "ready_for_review"):
+        if key not in look["running"] or stem.upper() in going:
             continue
         last = watch.latest_result(folder, stem)
-        if last and last.get("result") != "RUNNING" and routine_steps.routine_start(last, stem, prof):
+        if under_way(step, last) and last and last.get("result") != "RUNNING" and \
+                routine_steps.routine_start(last, stem, prof):
             out.append(stem)
     return out
 
@@ -383,8 +392,8 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
     red = any(b.get("cause") != "load_or_flake" for b in look.get("broken", []))
     # Work already under way takes the free slots before new work starts: when a script upgrade stops every run at
     # once, new starts would otherwise take the slots of work packages that were part done.
-    for key, step in sorted(look["steps"].items(), key=lambda kv: (kv[1].get("stored_status") not in (
-            "in_progress", "ready_for_review"), kv[0])):
+    for key, step in sorted(look["steps"].items(), key=lambda kv: (
+            not under_way(kv[1], watch.latest_result(folder, kv[1].get("module") or kv[0])), kv[0])):
         stem = step.get("module") or key
         if len(out) >= free:
             break

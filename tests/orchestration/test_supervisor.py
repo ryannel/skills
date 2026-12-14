@@ -266,6 +266,16 @@ class StartingBuilders(Clean):
                  "C": step("C", "can_start", stored_status="in_progress")}
         self.assertEqual(self.fill(look(steps, free=2)), ["C", "A"])
 
+    def test_a_work_package_an_upgrade_stopped_is_under_way_though_the_main_branch_says_not_started(self):
+        # In Thrum NPC WP10 was Not Started on the main branch while its builder worked on its branch; stopped by an
+        # upgrade, its slot went to AUDIO WP6, which sorts first
+        steps = {"AUDIO": step("AUDIO", "can_start", work_package="WP6", stored_status="not_started"),
+                 "NPC": step("NPC", "can_start", work_package="WP10", stored_status="not_started")}
+        self.results["NPC"] = {"result": "WAITING", "reason": agent_loop.UPGRADE_STOP, "module": "NPC",
+                               "work_package": "WP10"}
+        self.assertEqual(self.fill(look(steps, free=1, running={"NPC"})), [])  # its slot is kept while it exits
+        self.assertEqual(self.fill(look(steps, free=1)), ["NPC"])
+
     def test_a_slot_is_kept_for_work_under_way_whose_run_is_still_exiting(self):
         # In Thrum an upgrade stopped runs one by one; each freed its slot while its process still held the module's
         # lock, and the supervisor gave the slot to new work, which the lead's restart then left without one

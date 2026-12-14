@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.8": [
+        "The supervisor counts a work package as under way when its last run was building it as a script upgrade "
+        "stopped it, as well as when the main branch says it is In Progress or Ready for Review. A work package's "
+        "status reaches the main branch only when its builder merges, so before, one a builder had started was taken "
+        "for new work: its slot wasn't kept while its run exited, and new work went ahead of it.",
+    ],
     "3.14.7": [
         "The supervisor keeps a builder slot only for a run that is on its way out: its lock still held, its "
         "registration gone. Since 3.14.4 it also kept one for each run carrying on through its steps whose latest "
