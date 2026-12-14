@@ -535,10 +535,10 @@ def routine_start(line: dict | None, stem: str, prof: dict | None = None) -> boo
     if line.get("result") == "WAITING" or (
             line.get("result") == "REVIEWED" and line.get("verdict") == "PASS"):
         return True
-    if prof is not None and legacy_result(line):
-        words = legacy_run_words(saved_step_words(then) or [], prof)
-    else:
-        words = step_words(then)
+    # A result written by an earlier copy of the script names that copy; its step is just as routine after an upgrade.
+    words = saved_step_words(then)
+    if words and prof is not None and legacy_result(line):
+        words = legacy_run_words(words, prof)
     if not words or words[0] not in ("run", "review") or (commandline.argv_flag(words,
                                                                                 "--module")
                                                                                 or "").upper() != stem.upper():

@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.6": [
+        "The supervisor starts a module whose last result an earlier copy of the script wrote, when that result's "
+        "`next` is a routine `run` or `review` of the module. Before, a `next` naming an older copy didn't count, "
+        "so after an upgrade work the old copy had left ready, such as a design that passed review, waited for the "
+        "lead.",
+    ],
     "3.14.5": [
         "The supervisor starts a module's run while a planner or a design review for that module is going, as `run` "
         "itself allows. Before, any session for the module kept the supervisor from starting it, so work under way "

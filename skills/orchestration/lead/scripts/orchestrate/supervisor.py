@@ -290,9 +290,7 @@ def start_run(worktree: Path, prof: dict, stem: str) -> bool:
     line = watch.latest_result(folder, stem)
     resume = None
     if routine_steps.upgrade_stopped(line):
-        legacy = routine_steps.legacy_result(line)
-        then = line.get("next") or {}
-        resume = line.get("upgrade_resume") or (routine_steps.saved_step_words(then) if legacy else routine_steps.step_words(then))
+        resume = line.get("upgrade_resume") or routine_steps.saved_step_words(line.get("next") or {})
         if resume and resume[0] in ("run", "review") and (commandline.argv_flag(resume,
                                                                                 "--module")
                                                                                 or "").upper() == stem.upper():
@@ -304,7 +302,7 @@ def start_run(worktree: Path, prof: dict, stem: str) -> bool:
                 resume = None
         else:
             resume = None
-        if resume and legacy:
+        if resume and routine_steps.legacy_result(line):
             resume = routine_steps.legacy_run_words(resume, prof)
     if where is None:
         return False

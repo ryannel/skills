@@ -415,6 +415,16 @@ class StartingBuilders(Clean):
             self.assertFalse(agent_loop.routine_start(line, "A"), line)
 
 
+    def test_a_routine_step_an_earlier_copy_of_the_script_wrote_stays_routine(self):
+        # In Thrum two approved designs from 3.13.2 waited all day: their `next` named the 3.13.2 copy
+        old = "/plugins/cache/orchestrate/3.13.2/skills/orchestration/lead/scripts/agent_loop.py"
+        line = {"result": "REVIEWED", "verdict": "DESIGN OK", "version": "3.13.2",
+                "next": {"command": f"python3 {old} run --module A --worktree /r", "by": "lead"}}
+        self.assertTrue(agent_loop.routine_start(line, "A"))
+        line["next"]["command"] = f"python3 /elsewhere/other.py run --module A"
+        self.assertFalse(agent_loop.routine_start(line, "A"))  # another program isn't the script
+
+
 class EndingTheBuild(Clean):
     def test_finished_and_waiting_for_the_user_end_it_and_anything_running_or_the_leads_doesnt(self):
         done = {"A": step("A", "finished"), "B": step("B", "finished")}
