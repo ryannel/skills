@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.7": [
+        "The supervisor keeps a builder slot only for a run that is on its way out: its lock still held, its "
+        "registration gone. Since 3.14.4 it also kept one for each run carrying on through its steps whose latest "
+        "result was a step's, such as a passed review, so slots that were free stayed empty and work under way that "
+        "an upgrade stopped waited for the lead.",
+    ],
     "3.14.6": [
         "The supervisor starts a module whose last result an earlier copy of the script wrote, when that result's "
         "`next` is a routine `run` or `review` of the module. Before, a `next` naming an older copy didn't count, "

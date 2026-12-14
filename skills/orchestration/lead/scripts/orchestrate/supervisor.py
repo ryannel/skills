@@ -357,9 +357,13 @@ def exiting_under_way(folder: Path, prof: dict, look: dict) -> list[str]:
     whose process still holds the module's lock while it exits. Its builder slot shows free already; it is kept for
     the module, which starts again on the next pass, rather than given to new work that would take it meanwhile."""
     out = []
+    # A run carrying on through its steps writes a result at each and stays registered, holding its slot already;
+    # only a run whose registration is gone while the lock is still held is on its way out.
+    going = building_modules(look["loops"])
     for key, step in look["steps"].items():
         stem = step.get("module") or key
-        if key not in look["running"] or step.get("stored_status") not in ("in_progress", "ready_for_review"):
+        if key not in look["running"] or stem.upper() in going or \
+                step.get("stored_status") not in ("in_progress", "ready_for_review"):
             continue
         last = watch.latest_result(folder, stem)
         if last and last.get("result") != "RUNNING" and routine_steps.routine_start(last, stem, prof):

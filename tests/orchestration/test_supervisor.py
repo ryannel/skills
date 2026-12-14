@@ -275,6 +275,11 @@ class StartingBuilders(Clean):
         self.assertEqual(self.fill(look(steps, free=1, running={"C"})), [])
         self.assertEqual(self.fill(look(steps, free=2, running={"C"})), ["A"])
         self.assertEqual(self.fill(look(steps, free=1)), ["C"])  # the next pass, once it has exited
+        self.started.clear()
+        # a run carrying on through its steps writes a result at each but is still registered, holding its own slot
+        self.results["C"] = {"result": "REVIEWED", "verdict": "PASS", "module": "C"}
+        going = [{"module": "C", "role": "steps", "origin": "run", "pid": 30}]
+        self.assertEqual(self.fill(look(steps, free=1, running={"C"}, loops=going)), ["A"])
 
     def test_a_planner_or_design_review_for_a_module_doesnt_keep_its_builder_from_starting(self):
         # In Thrum CONTENT-LOOP WP12 waited 90 minutes, and lost its slot to new work, while its design was revised
