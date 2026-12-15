@@ -302,6 +302,22 @@ class StartingBuilders(Clean):
         building = [{"module": "A", "role": "steps", "origin": "run", "pid": 20}]
         self.assertEqual(self.fill(look(steps, loops=planning + building)), [])
 
+    def test_a_run_that_ended_on_a_network_failure_is_started_again_once_a_while_has_passed(self):
+        # In Thrum RIVERS failed `git fetch` twice during a DNS outage and then waited hours for the lead
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        result = Path(folder.name) / "A-run.json"
+        result.write_text("{}")
+        steps = {"A": step("A", "can_start")}
+        self.results["A"] = {"result": "SCRIPT_FAILED", "module": "A", "result_file": str(result),
+                             "reason": "git fetch origin main failed: Could not resolve host: github.com",
+                             "next": {"command": f"python3 {agent_loop.LOOP} run --module A"}}
+        self.assertFalse(agent_loop.repeating(Path("/repo"), {}, "A", self.results["A"], {"A": 1.0}))
+        self.assertEqual(self.fill(look(steps)), [])  # too soon: it would fail the same way within seconds
+        old = time.time() - agent_loop.NETWORK_RETRY_S - 5
+        os.utime(result, (old, old))
+        self.assertEqual(self.fill(look(steps)), ["A"])
+
     def test_a_red_main_can_start_builders_but_an_unagreed_or_busy_module_cannot(self):
         steps = {"A": step("A", "can_start")}
         self.assertEqual(self.fill(look(steps), prof={}), [])  # the user hasn't agreed the first build

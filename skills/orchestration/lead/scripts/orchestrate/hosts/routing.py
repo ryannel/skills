@@ -137,6 +137,7 @@ def builders_on(worktree: Path | None) -> dict:
 
 
 HOST_RETRY_S = 10 * 60
+SUPERVISED_RETRY_S = 30 * 60  # a host whose CLI failed to launch is tried again by the supervisor after this
 
 
 def launch_failure(error: str, code: int | None) -> str | None:
@@ -161,12 +162,15 @@ def launch_failure(error: str, code: int | None) -> str | None:
 
 
 def recent_launch_failures(worktree: Path | None, supervised: bool = False) -> dict:
-    """Keep recent failures for routing. Supervised starts also wait for a successful turn after a confirmed CLI
-    failure, since an elapsed cooldown says nothing about whether the CLI has recovered."""
+    """Keep recent failures for routing. Supervised starts wait longer after a confirmed CLI failure, since an
+    elapsed cooldown says little about whether the CLI has recovered; but they do try again, because a sign-in a
+    network outage interrupted mends itself, and when that host takes every kind of agent no other turn would ever
+    succeed on it to show so."""
     failures, blips = {}, {}
     if worktree is None:
         return failures
     cutoff = cost.since_stamp(HOST_RETRY_S / 3600)
+    probe = cost.since_stamp(SUPERVISED_RETRY_S / 3600)
     try:
         for row in cost.ledger_rows(worktree):
             host, model = row.get("host"), row.get("model")
@@ -186,7 +190,7 @@ def recent_launch_failures(worktree: Path | None, supervised: bool = False) -> d
                 failures.pop((host, None), None)
                 failures.pop((host, model), None)
                 continue
-            if failure and (at >= cutoff or (supervised and failure != "quota")):
+            if failure and (at >= cutoff or (supervised and failure != "quota" and at >= probe)):
                 failures[host, model if failure in ("model", "quota") else None] = at
     except (Exception, SystemExit):
         pass

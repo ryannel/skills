@@ -417,7 +417,7 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
                 recovered_host or routine_steps.upgrade_stopped(last) or (last or {}).get("continue_run")
                 or (last or {}).get("whole_repository"))):
             continue
-        if repeating(worktree, prof, stem, last, started):
+        if repeating(worktree, prof, stem, last, started) or network_wait(last):
             continue
         started[stem] = time.time()
         if start_run(worktree, prof, stem):
@@ -427,13 +427,28 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
     return out
 
 
+NETWORK_RETRY_S = 10 * 60  # a run that ended on a network failure is started again no sooner than this
+
+
+def network_wait(last: dict | None) -> bool:
+    """Whether the module's last run ended on a network failure too recently to try again: each try during an outage
+    would end the same way within seconds."""
+    if not routine_steps.network_failure(last):
+        return False
+    try:
+        return time.time() - Path(last["result_file"]).stat().st_mtime < NETWORK_RETRY_S
+    except (KeyError, TypeError, OSError):
+        return False
+
+
 def repeating(worktree: Path, prof: dict, stem: str, last: dict | None, started: dict) -> bool:
     """Whether the last two runs the supervisor started for `stem` ended the same way with nothing new between them:
     the same result, reason and next, and neither the module's branch nor the main branch moved. Starting a third
     would end the same way again, so it goes to the lead, who can read why. This counts rather than judging any one
     cause, so it catches loops nobody foresaw. An upgrade stop is not an ending of the run's own."""
-    if not last or routine_steps.upgrade_stopped(last) or not started.get(stem):
-        return False
+    if not last or routine_steps.upgrade_stopped(last) or routine_steps.network_failure(last) or \
+            not started.get(stem):
+        return False  # the network coming back is something new that this can't see
     try:
         if Path(last["result_file"]).stat().st_mtime < started[stem]:
             return False  # the lead's run, or one still going, not the supervisor's last

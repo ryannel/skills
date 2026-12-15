@@ -6,6 +6,14 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.9": [
+        "The supervisor tries a host whose CLI failed to launch again 30 minutes after its last failure. Before, it "
+        "waited for a turn to succeed there, and when that host took every kind of agent none could, so a network "
+        "outage that made Antigravity ask to sign in stopped the supervisor until the lead started work by hand.",
+        "A run that ended on a network failure, such as `git fetch` unable to resolve the host, is started again by "
+        "the supervisor after 10 minutes, and doesn't count as the same ending twice. Before, two such endings "
+        "during an outage handed the module to the lead.",
+    ],
     "3.14.8": [
         "The supervisor counts a work package as under way when its last run was building it as a script upgrade "
         "stopped it, as well as when the main branch says it is In Progress or Ready for Review. A work package's "

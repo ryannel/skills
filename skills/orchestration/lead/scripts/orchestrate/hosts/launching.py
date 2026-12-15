@@ -392,7 +392,8 @@ def floor_reason(host: str, code: int, err: str) -> str:
     if code == 127:
         return f"the {host} CLI couldn't start: {err.strip()[-200:]}"
     if host == "antigravity" and re.search(r"sign in|authenticat", err, re.IGNORECASE):
-        return "the Antigravity CLI isn't signed in; the user runs `agy` once in a terminal to sign in"
+        return ("the Antigravity CLI asked to sign in, as it also does when it can't reach Google; if the network is "
+                "fine, the user runs `agy` once in a terminal to sign in")
     if routing.launch_failure(err, code or 1) == "model":
         return f"{host} refused the model: {err.strip().splitlines()[-1][-200:]}"
     if re.search(r"quota|rate limit|usage limit|resource.?exhausted|429", err, re.IGNORECASE):

@@ -498,6 +498,15 @@ def main_broken(worktree: Path, prof: dict | None = None, *, include_flakes: boo
 UPGRADE_STOP = "a newer copy of the script is installed; run the next step from it"
 
 
+# A run that couldn't reach the remote or a host over the network ended for a reason outside its work.
+NETWORK = re.compile(r"could not resolve host|temporary failure in name resolution|network is unreachable|"
+                     r"unable to access '|could not read from remote repository|connection timed out", re.I)
+
+
+def network_failure(line: dict | None) -> bool:
+    return bool(line) and bool(NETWORK.search(f"{line.get('reason') or ''}\n{line.get('stderr') or ''}"[-6000:]))
+
+
 def upgrade_stopped(line: dict | None) -> bool:
     if not line:
         return False

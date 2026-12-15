@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -246,6 +246,18 @@ class Launches(support.Repo):
             self.assertEqual(agent_loop.recent_launch_failures(self.wt), {})
         with mock.patch.object(agent_loop, "ledger_rows", return_value=[row, dict(row)]):
             self.assertEqual(agent_loop.recent_launch_failures(self.wt), {("codex", None): row["at"]})
+
+    def test_the_supervisor_tries_a_failed_host_again_after_a_while(self):
+        # In Thrum a network outage made agy ask for a sign-in; Antigravity took every role, so no turn could
+        # succeed on it to clear the failure, and the supervisor started nothing for 6.5 hours
+        def ago(minutes):
+            return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        row = {"host": "antigravity", "model": "gemini-4-neon", "exit": 1, "role": "build", "module": "WATER",
+               "work_package": "WP1", "stderr": "Please sign in to continue"}
+        for minutes, kept in ((5, True), (20, True), (40, False)):
+            with mock.patch.object(agent_loop, "ledger_rows", return_value=[{**row, "at": ago(minutes)}]):
+                self.assertEqual(bool(agent_loop.recent_launch_failures(self.wt)), minutes < 10, minutes)
+                self.assertEqual(bool(agent_loop.recent_launch_failures(self.wt, supervised=True)), kept, minutes)
 
     def test_backup_keeps_its_session_but_the_next_package_uses_the_primary(self):
         path = self.wt / "ORCHESTRATE.md"
