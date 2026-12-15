@@ -91,7 +91,7 @@
       "description": "Drive Claude Code, Codex and Antigravity from a script or another agent, through one command line with the same JSON result for each. Starts, resumes and stops turns, messages running sessions, opens them in their desktop apps, and reads quota, banked resets and the model catalogue, using each vendor's documented CLI interfaces, with the few undocumented ones marked experimental.",
       "source": "./",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "development",
       "author": {
         "name": "ryannel",

@@ -160,6 +160,15 @@ class CommandLines(Base):
         self.assertEqual(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
 
 
+    def test_an_agy_quota_read_stops_before_agy_would_open_a_browser(self):
+        # agy waits 15 s for its Keychain sign-in, then opens a browser; Thrum's reading every few minutes opened
+        # one each time while the sign-in couldn't refresh
+        with unittest.mock.patch.object(quota.subprocess, "run", side_effect=subprocess.TimeoutExpired("agy", 12)) as run:
+            got = quota.read_agy("agy")
+        self.assertLess(run.call_args.kwargs["timeout"], 15)
+        self.assertIn("sign in", got["error"])
+
+
 class Runs(Base):
     def test_claude_run_through_a_fake_cli(self):
         os.environ["AGENT_RELAY_CLAUDE"] = fake_cli(self.dir, "claude", f"print({CLAUDE_STREAM!r})\n")

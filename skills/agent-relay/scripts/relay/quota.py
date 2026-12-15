@@ -579,12 +579,21 @@ def agy_reading(payload, now: float | None = None) -> dict:
             "windows": windows, "banked": told("antigravity")}
 
 
-def read_agy(agy: str, env: dict | None = None, timeout_s: float = 25.0, now: float | None = None) -> dict:
+# A /usage read takes about 2 s. When agy can't refresh its sign-in from the Keychain within 15 s it opens a browser
+# to sign in again, and a reading taken every few minutes would open one each time, so the read stops before that.
+AGY_READ_S = 12.0
+
+
+def read_agy(agy: str, env: dict | None = None, timeout_s: float = AGY_READ_S, now: float | None = None) -> dict:
     now = now or time.time()
     try:
         done = subprocess.run([agy, "-p", "/usage", "--output-format", "json"], capture_output=True, text=True,
                               timeout=timeout_s, env=env, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired:
+        return {"host": "antigravity", "read_at": now, "source": "/usage", "windows": [], "banked": [],
+                "error": f"agy didn't answer /usage within {timeout_s:g} s, so it was stopped before it could open a "
+                         "browser to sign in; if this keeps happening, run `agy` once in a terminal to sign in"}
+    except OSError as e:
         return {"host": "antigravity", "read_at": now, "source": "/usage", "error": str(e)[:200], "windows": [],
                 "banked": []}
     payload = None
