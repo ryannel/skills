@@ -22,7 +22,7 @@ to fail:
 - It leaves out a fact the reader needed and had no way to guess.
 
 The body of a skill is a prompt, so the `prompting-agents` skill, which is installed with this one, covers how to
-write it: what to put in, what to leave out, the writing style, and the habits of each model. Read its
+write it: what to put in, what to leave out, and the writing style. Read its
 `SKILL.md` before you write or rewrite a body. This skill covers what is particular to skills: deciding what one
 is for, the description, the folder, and testing.
 
@@ -173,9 +173,8 @@ installed. [Testing](references/testing.md#does-the-description-load-the-skill) 
 
 ## Which model will read it
 
-A skill in a repository is read by every model that works there, so write for the most capable one, and read
-that model's file in `prompting-agents` for the habits to write against. One difference matters for skills in
-particular. On OpenAI's models, a skill's text arrives as something the user said, not as a system prompt, so
+A skill in a repository is read by every model that works there, so write for the most capable one. One
+difference between models matters for skills in particular. On OpenAI's models, a skill's text arrives as something the user said, not as a system prompt, so
 where the person's request and the skill disagree, expect the request to win.
 
 When a new model comes out, run the skill's test cases on it without the skill. Where they pass, the model has

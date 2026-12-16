@@ -88,26 +88,19 @@
     },
     "prompting-agents": {
       "path": "skills/prompting-agents",
-      "tier": "active",
-      "cadence_days": 7,
-      "last_checked": "2026-11-17",
+      "tier": "stable",
+      "cadence_days": 30,
+      "last_checked": "2026-12-16",
       "last_drift_found": null,
       "quiet_streak": 0,
-      "why_tier": "Registered 2026-11-10, replacing instructing-agents. Names four current models (Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra, GPT-6.2 Sol) and gives per-model prompting advice from vendor pages that change with each release.",
+      "why_tier": "Rewritten 2026-12-16 as one short, model-agnostic file; the per-model reference files were removed because model habits changed faster than they could be kept current. Names no model, price or flag; the only host facts are the instruction file names CLAUDE.md and AGENTS.md.",
       "watchlist": [
         {
-          "id": "prompting-agents-models",
-          "type": "model-names",
-          "claim": "Per-model behaviour and the prompt change for each symptom, for Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol (the GPT-6.2 file marks each line New in 6.2 or carried over from GPT-6 Astra / GPT-6.1 Sol); and host facts about instruction files (the 200-line and 32 KiB limits, how nested instruction files load).",
-          "where": "skills/prompting-agents/references/models/*.md (one file per model; GPT-6.2 Astra and Sol share gpt-6-2.md) and instruction-files.md; the model list in SKILL.md",
-          "check": "Re-read the vendor pages listed in workbench/prompting-agents/README.md (Anthropic's prompting pages for the current Fable and Opus models, OpenAI's Using GPT-6.2 guide (developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra.md), the Prompting GPT-6.2 in Codex guide (learn.chatgpt.com/guides/prompting-gpt-6-2-astra), the GPT-6 Astra skills blog post, the Claude Code memory page, OpenAI's AGENTS.md page). If a newer top model has shipped, add a file for it under references/models/, drop the oldest, and update the list in SKILL.md. Update the checked date at the top of each file you re-checked. In gpt-6-2.md, re-test or drop lines marked From GPT-6 Astra / From GPT-6.1 Sol once OpenAI publishes 6.2 guidance that covers them."
-        },
-        {
-          "id": "prompting-agents-gemini-4",
-          "type": "model-names",
-          "claim": "references/models/gemini-4.md: Gemini 4 Neon and Carbon efforts and defaults, Google's habits to write against (no length targets, sequential tool turns for Carbon, nothing before a tool call), lines marked Reported, and Antigravity's instruction-file limits (24,000 bytes per file, 20,000-token rules budget).",
-          "where": "skills/prompting-agents/references/models/gemini-4.md",
-          "check": "Has Google published a Gemini 4 prompting guide? If so, replace the Reported lines with what it says. Re-read the Neon and Carbon model guides and antigravity.google/docs/rules."
+          "id": "prompting-agents-guidance",
+          "type": "tool-behaviour",
+          "claim": "The general advice (give purpose, done check, missing context and exact limits; leave out invented steps, emphasis and reminders) still matches what Anthropic, OpenAI and Google recommend for their current models.",
+          "where": "skills/prompting-agents/SKILL.md",
+          "check": "Skim the vendors' current prompting guides for advice that contradicts the skill, such as a return to recommending emphasis or step-by-step instructions. Don't add per-model detail back."
         }
       ]
     },
@@ -130,9 +123,9 @@
         {
           "id": "skill-creator-models",
           "type": "model-behaviour",
-          "claim": "SKILL.md names Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol as the current models, and says OpenAI's models take a skill's text as something the user said. Per-model habits live in prompting-agents.",
+          "claim": "SKILL.md names Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol as the current models, and says OpenAI's models take a skill's text as something the user said.",
           "where": "skills/skill-creator/SKILL.md",
-          "check": "When a newer model ships, update the model names here with prompting-agents, and re-run workbench/skill-creator/evals on it. Check OpenAI's skills docs for how skill text is passed to the model."
+          "check": "When a newer model ships, update the model names here and re-run workbench/skill-creator/evals on it. Check OpenAI's skills docs for how skill text is passed to the model."
         }
       ]
     },

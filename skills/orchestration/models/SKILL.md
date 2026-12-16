@@ -75,8 +75,8 @@ When the user agrees, the lead writes each cell with `agent_loop.py settings --w
 <Role> <Host>' '<model> <effort>' --said '<their words>'`, so the record shows who decided. A blank or `-` cell keeps
 that kind of agent off the host.
 
-When a new model family arrives, the prompts the script and the lead write to it need guidance too. Say so, and
-point to the prompting-agents skill, which holds a reference per model family.
+When a new model family arrives, the prompts the script and the lead write to it may need changing too. Say so,
+and point to the vendor's own prompting guide for that model.
 
 ## In the repository that publishes orchestrate
 

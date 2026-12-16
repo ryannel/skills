@@ -102,10 +102,10 @@ is already working, a system prompt, or an `AGENTS.md` or `CLAUDE.md` file. The 
 nothing but that text. Most bad prompts fail because they tell it how to do work it already knows how to do, or
 leave out something it needed and had no way to find.
 
-The skill says what such a text has to carry, what to leave out, where an instruction belongs, and how to write it
-plainly. It has one reference file per model family, built from Anthropic's, OpenAI's and Google's guidance for
-Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra, GPT-6.2 Sol, Gemini 4 Neon and Gemini 4 Carbon. Its description
-is what makes it load, with no hook. The research behind it is in
+The skill is one short file. It says to guide the agent with the intent and the outcome and leave the method to
+it, then says what context such a text has to carry, what to leave out, where an instruction belongs, and how to
+write it plainly. It names no model, so it doesn't go stale with each release. Its description is what makes it
+load, with no hook. The research behind it is in
 [workbench/prompting-agents](./workbench/prompting-agents/README.md).
 
 ## skill-creator
@@ -113,7 +113,7 @@ is what makes it load, with no hook. The research behind it is in
 [`skill-creator`](./skills/skill-creator/) creates, rewrites and tests skills for Claude Code, Codex and other
 hosts. It keeps the method of Anthropic's skill-creator: write the skill from a real task, test it with and
 without the skill in fresh sessions, show the results to the person, and fix the cause of each failure rather than
-the symptom. It takes its writing and per-model guidance from prompting-agents.
+the symptom. It takes its writing guidance from prompting-agents.
 
 Its one script, `check_skill.py`, finds the mistakes that make a skill fail to load or be chosen without
 any error, such as frontmatter that isn't valid YAML, a description over the length limit, or a link to a file

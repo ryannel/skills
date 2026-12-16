@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "Agent skills for building software with AI agents: orchestration, prompting, skill authoring, glossaries, UI dogfooding and driving other agents' CLIs",
-    "version": "3.14.9"
+    "version": "3.14.10"
   },
   "plugins": [
     {
@@ -14,7 +14,7 @@
       "description": "Build software with AI agents in Claude Code, Codex, Antigravity or another host. The lead talks with you to find out what you want and agrees the project's terms, a planner writes work packages with done-when files, builders prove them, and new reviewers judge them. /lead coordinates delivery within the limits you set, routes each one to the host with quota to spare, tracks banked resets, and accepts no work it can't verify.",
       "source": "./",
       "strict": false,
-      "version": "3.14.9",
+      "version": "3.14.10",
       "category": "development",
       "keywords": [
         "agents",
@@ -45,10 +45,10 @@
     },
     {
       "name": "skill-creator",
-      "description": "Creates, rewrites and tests agent skills for Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol, in Claude Code, Codex and other hosts. Keeps the method of Anthropic's skill-creator, takes its writing and per-model guidance from prompting-agents, which it installs with it, and includes a check script.",
+      "description": "Creates, rewrites and tests agent skills for Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra and GPT-6.2 Sol, in Claude Code, Codex and other hosts. Keeps the method of Anthropic's skill-creator, takes its writing guidance from prompting-agents, which it installs with it, and includes a check script.",
       "source": "./",
       "strict": false,
-      "version": "2.0.2",
+      "version": "2.0.3",
       "category": "development",
       "keywords": [
         "skills",
@@ -115,10 +115,10 @@
     },
     {
       "name": "prompting-agents",
-      "description": "Helps you write text that another AI agent will act on: briefs for subagents and sessions, goals for long unattended runs, review requests, steers, system prompts, and CLAUDE.md and AGENTS.md files. Built from Anthropic's, OpenAI's and Google's guidance for Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra, GPT-6.2 Sol, Gemini 4 Neon and Gemini 4 Carbon, with one reference file per model family.",
+      "description": "Helps you write text that another AI agent will act on: briefs for subagents and sessions, goals for long unattended runs, review requests, steers, system prompts, and CLAUDE.md and AGENTS.md files. One short guide: give the agent the intent, the outcome and the context it can't find, and leave the method to it.",
       "source": "./",
       "strict": false,
-      "version": "1.3.0",
+      "version": "2.0.0",
       "category": "development",
       "keywords": [
         "agents",
