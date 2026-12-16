@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.10": [
+        "A request queued for a shared lock reads the lock's capacity again every 30 seconds, so a capacity the user "
+        "raises reaches the requests already waiting. Before, each read it once when it started waiting.",
+        "A lock's capacity comes from the main branch's settings when a worktree's copy is only behind them, as every "
+        "other setting does. Before, a module worktree that left main before the change kept the old capacity.",
+    ],
     "3.14.9": [
         "The supervisor tries a host whose CLI failed to launch again 30 minutes after its last failure. Before, it "
         "waited for a turn to succeed there, and when that host took every kind of agent none could, so a network "

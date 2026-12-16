@@ -18,18 +18,25 @@ from orchestrate import helpers
 from orchestrate import processes
 from orchestrate import repository
 from orchestrate import lock_rules
+from orchestrate import settings
 
 
 LOCK_POLL_S = (0.05, 0.5)  # a waiting request looks again after this long, backing off to the second figure
+CAPACITY_RECHECK_S = 30.0  # a waiting request reads the settings' capacity again this often
 
 
 def lock_settings(worktree: Path) -> dict:
-    """The lock settings of the ORCHESTRATE.md at the top of the worktree holding `worktree`; the defaults if none."""
-    top = repository.git(worktree, "rev-parse", "--show-toplevel").stdout.strip()
+    """The lock settings of the ORCHESTRATE.md at the top of the worktree holding `worktree`, or the main branch's when
+    that copy is only behind it, as for every other setting; the defaults if none."""
+    top = Path(repository.git(worktree, "rev-parse", "--show-toplevel").stdout.strip() or worktree)
     try:
-        text = (Path(top or worktree) / config.PROFILE_FILE).read_text()
+        text = (top / config.PROFILE_FILE).read_text()
     except OSError:
-        text = ""
+        return lock_rules.lock_settings_from("")
+    try:
+        text = settings.settings_at_tip(top, text)
+    except (OSError, SystemExit):
+        pass
     return lock_rules.lock_settings_from(text)
 
 
@@ -112,9 +119,10 @@ class LockWaitExpired(Exception):
 
 @contextmanager
 def lock_turn(common: Path, resource: str, mode: str, capacity: int | None, info: dict, waiting=None,
-              deadline: float | None = None):
+              deadline: float | None = None, capacity_now=None):
     """Queues for the resource in first-come order and holds it for the block. `waiting` is called once, with a
-    sentence, if the request has to wait."""
+    sentence, if the request has to wait. A shared request calls `capacity_now` every so often while it waits, so a
+    capacity the user raises reaches the requests already queued."""
     queue = common / "orchestrate" / "locks" / resource
     queue.mkdir(parents=True, exist_ok=True)
     stamp, pid = time.time_ns(), os.getpid()
@@ -128,8 +136,14 @@ def lock_turn(common: Path, resource: str, mode: str, capacity: int | None, info
     os.rename(queue / f".{key}", path)
     main = slot = None
     try:
-        delay, told = LOCK_POLL_S[0], False
+        delay, told, checked = LOCK_POLL_S[0], False, time.monotonic()
         while True:
+            if mode == "shared" and capacity_now and time.monotonic() - checked >= CAPACITY_RECHECK_S:
+                checked = time.monotonic()
+                try:
+                    capacity = capacity_now() or capacity
+                except (OSError, SystemExit):
+                    pass
             remaining = float("inf") if deadline is None else deadline - time.monotonic()
             if remaining <= 0:
                 raise LockWaitExpired(resource)
@@ -197,7 +211,8 @@ def held(name: str, worktree: Path, what: str = "", waiting=None, settings: dict
     command = what or shlex.join([Path(sys.argv[0]).name, *sys.argv[1:]])
     info = {"worktree": str(worktree), "command": command[:300], "role": os.environ.get("ORCHESTRATE_ROLE")}
     asked = time.time()
-    with lock_turn(common, resource, mode, capacity, info, waiting, deadline):
+    now = None if resource in lock_rules.SCRIPT_LOCKS else lambda: lock_settings(worktree)["shared"].get(resource)
+    with lock_turn(common, resource, mode, capacity, info, waiting, deadline, capacity_now=now):
         got = time.time()
         try:
             yield use
