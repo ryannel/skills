@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.12": [
+        "A test that a check's runner names in a line `UNJUDGED <test>: <why>`, because it couldn't tell whether the "
+        "test failed, isn't counted among the check's failures, so a bisect can't match it to an unrelated failure.",
+        "The merge ledger records how many branches a landing merged. Before, every landing counted as a batch of "
+        "five, the number of fields describing the batch.",
+    ],
     "3.14.11": [
         "A request queued for a shared lock reads the lock's capacity again every 30 seconds, so a capacity the user "
         "raises reaches the requests already waiting. Before, each read it once when it started waiting.",

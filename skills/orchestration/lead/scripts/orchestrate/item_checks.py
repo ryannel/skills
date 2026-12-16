@@ -369,7 +369,11 @@ def check_failure_diagnostics(output: str) -> str:
         else:
             pytest[failed] = match[0]
     diagnostics.update(pytest.values())
-    return "\n".join(sorted(diagnostics))
+    # A runner that retried a test and couldn't tell whether it failed (a busy machine, say) names it UNJUDGED. It
+    # stays out of the failures, so it can't match an unrelated failure in a bisect.
+    unjudged = {" ".join(name.split()) for name in
+                re.findall(r"^[ \t]*UNJUDGED[ \t]+(.+?)(?::[ \t].*)?[ \t]*$", output, re.M)}
+    return "\n".join(sorted(d for d in diagnostics if " ".join(failure_test_name(d).split()) not in unjudged))
 
 
 def failed_tests(attempts: list[dict]) -> list[str]:

@@ -95,6 +95,7 @@ class MergeWithoutChecks(Repo):
         self.assertEqual(self.merge_alone(tree, "lead")["result"], "MERGED")
         row = json.loads((agent_loop.loop_dir(self.wt) / agent_loop.MERGES_FILE).read_text().splitlines()[-1])
         self.assertFalse(row["check"])
+        self.assertEqual(row["batch"], 1)  # one branch landed; the batch's own fields once counted as 5
 
 
 class ChainedSteps(Clean):

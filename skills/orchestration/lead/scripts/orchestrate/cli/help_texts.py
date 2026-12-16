@@ -678,7 +678,8 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --r
       since a plans or settings commit runs the same code as the one before it. At each step a pass is good, and
       two failures, or a failure of the tip's failing tests before a pass, are bad: an intermittent failure passes
       on retry on the commit that caused it too. A command exits {main_branch_checks.MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
-      when a capture dropped frames. The runner tries up to {main_branch_checks.MAIN_CHECK_TRIES} times. An unjudged step stops
+      when a capture dropped frames, and a line `UNJUDGED <test>: <why>` in its output names a single test it
+      couldn't judge, which isn't counted among the failures. The runner tries up to {main_branch_checks.MAIN_CHECK_TRIES} times. An unjudged step stops
       attribution. A bisect that ends at a plans or settings commit leaves the failure without a culprit.
       A failure whose failing attempts all timed out, or failed only tests their runner stopped for time (such as
       nextest's TIMEOUT), isn't bisected at first (`bisect: deferred`, with

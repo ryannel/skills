@@ -188,7 +188,7 @@ def cmd_merge(a: argparse.Namespace) -> None:
     item_checks.note_row(worktree, item_checks.MERGES_FILE, {
         "asked_s": round(queued_at, 1), "done_s": round(time.time(), 1), "ok": bool(got.get("ok")),
         "module": merge_queue.merging_module(worktree, prof, base) if base else None, "commits": own,
-        "batch": len(got.get("batch") or []) or 1, "conflicts": bool(got.get("conflicts")),
+        "batch": len((got.get("batch") or {}).get("landed") or []) or 1, "conflicts": bool(got.get("conflicts")),
         "main_broken": bool(got.get("main_broken")), "role": os.environ.get("ORCHESTRATE_ROLE"),
         "check": not a.no_check,
         **({"rejection": asked} if got.get("rejected") or got.get("conflicts") else {}),
