@@ -6,7 +6,7 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
-    "3.14.10": [
+    "3.14.11": [
         "A request queued for a shared lock reads the lock's capacity again every 30 seconds, so a capacity the user "
         "raises reaches the requests already waiting. Before, each read it once when it started waiting.",
         "A lock's capacity comes from the main branch's settings when a worktree's copy is only behind them, as every "
