@@ -250,7 +250,7 @@ merge --worktree PATH [--no-check]
       settings file).
       MERGED, with `batch` (the branches merged, in order, and this one's place); the worktree moves to the merged
       tip, and a MERGED outside a run names `run --checks-only` in `next`.
-      With `flaky`, the test command passed on retry. `failed_tests` lists the test names the command reported.
+      With `flaky`, the test command passed on retry. `failed_tests` lists the test names the command reported, and each Cargo target that didn't compile.
       FAILED, with `detail` saying what to fix (and `conflicts` naming files that conflicted). It refuses commits
       that set a work package's status to ready_for_review or done, which only the script sets, and a branch whose
       work package's definitions a planner has changed since it started. When the main branch fails the test command
@@ -677,7 +677,8 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --r
       start a bisect from the last pass to find the first failing commit. It tries only commits that change code,
       since a plans or settings commit runs the same code as the one before it. At each step a pass is good, and
       two failures, or a failure of the tip's failing tests before a pass, are bad: an intermittent failure passes
-      on retry on the commit that caused it too. A command exits {main_branch_checks.MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
+      on retry on the commit that caused it too. A commit that fails, but on none of the tip's failing tests, is
+      good, since an earlier failure fixed before the tip broke it, and `bisect_why` names it. A command exits {main_branch_checks.MAIN_CHECK_UNJUDGED_EXIT} when it couldn't judge the commit, for example
       when a capture dropped frames, and a line `UNJUDGED <test>: <why>` in its output names a single test it
       couldn't judge, which isn't counted among the failures. The runner tries up to {main_branch_checks.MAIN_CHECK_TRIES} times. An unjudged step stops
       attribution. A bisect that ends at a plans or settings commit leaves the failure without a culprit.
@@ -685,7 +686,8 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --r
       nextest's TIMEOUT), isn't bisected at first (`bisect: deferred`, with
       `bisect_why`): the check is due again, on the same tip, after its `every`, and a second such run is bisected. A scheduled run that needs a lock others are queued
       for waits for them, for up to one more `every`.
-      `failed_tests` lists the test names seen in the output.
+      `failed_tests` lists the test names seen in the output, and `COMPILE <crate> (<target>)` for each Cargo
+      target that didn't compile.
       A main-branch check gates
       no work package: a work package is done on its own items, and an item's check that asks `main-check` is REFUSED
       (exit 1), since only a planner can rewrite that item. --start starts a run on the tip now; --due starts each

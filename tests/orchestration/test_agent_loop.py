@@ -2013,13 +2013,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.2", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.13", "3.14.2", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.2", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.13", "3.14.2", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -7882,6 +7882,22 @@ class MainBranchChecks(Repo):
         latest = self.go()["latest"]
         self.assertEqual((latest["result"], latest["bisect"]), ("fail", "done"), latest)
         self.assertEqual(latest["culprit"]["commit"], cause)
+
+    def test_a_bisect_looks_past_an_earlier_failure_fixed_before_the_tip(self):
+        # printf writes the backticks Cargo quotes a crate in, which a settings line can't hold.
+        self.declare("if grep -qs x render; then printf 'error: could not compile \\140render\\140 (test \"shadow\")\\n'; "
+                     "exit 101; fi; if grep -qs x game; then printf 'error: could not compile \\140game\\140 (lib)\\n'; "
+                     "exit 101; fi")
+        self.go()
+        self.land("break the render test", render="x")
+        broken = self.land("tidy the camera", **{"src/camera.txt": "1"})
+        self.land("fix the render test", render="ok")
+        cause = self.land("break the game", game="x")
+        self.land("tidy the sky", **{"src/sky.txt": "1"})
+        latest = self.go()["latest"]
+        self.assertEqual(latest.get("failed_tests"), ["COMPILE game (lib)"], latest)
+        self.assertEqual((latest["result"], latest["bisect"], latest["culprit"]["commit"]), ("fail", "done", cause))
+        self.assertIn(broken[:12], latest["bisect_why"])
 
     def test_a_test_that_flakes_again_within_a_few_runs_is_repeated(self):
         flake, flaked = self.root / "flake", self.root / "flaked"

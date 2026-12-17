@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.13": [
+        "A main-branch check's `failed_tests` names each Cargo target that didn't compile, as `COMPILE <crate> "
+        "(<target>)`. A bisect counts a commit that failed, but on none of the tip's failures, as good, so when one "
+        "failure was fixed and another landed before a run passed, it names the commit behind the tip's failure, and "
+        "`bisect_why` names the commits it looked past.",
+    ],
     "3.14.12": [
         "A test that a check's runner names in a line `UNJUDGED <test>: <why>`, because it couldn't tell whether the "
         "test failed, isn't counted among the check's failures, so a bisect can't match it to an unrelated failure.",

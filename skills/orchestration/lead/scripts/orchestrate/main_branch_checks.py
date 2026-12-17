@@ -360,6 +360,7 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
     commits = [c for c in every[:-1] if changes_code(prof, commit_files(tree, c))] + [bad]
     failing = {item_checks.failure_test_name(t) for t in failing or []}
     tried = 0
+    elsewhere = []  # commits that failed only in ways the tip doesn't
     # The pass at `good` may be from before something outside the commits changed, such as the machine, an installed
     # tool or this script's own version, which a project's tests may use. Without testing it again, that change
     # would be blamed on the first code commit in the range.
@@ -400,7 +401,15 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
             return False, {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
                 f"the check couldn't judge {commit[:12]} in {len(judged['attempts'])} attempts, "
                 "so the first failing commit isn't known")}
-        return not (judged["result"] == "pass" and not same_failure(judged, failing)), None
+        if judged["result"] == "pass":
+            return same_failure(judged, failing), None
+        # Two faults can follow one another: one fixed, then another before any run passed. A commit that failed on
+        # none of the tip's failures failed for the first, so the bisect looks past it for the one the tip has.
+        names = {item_checks.failure_test_name(t) for t in judged.get("failed_tests") or []}
+        if failing and names and not names & failing:
+            elsewhere.append(commit)
+            return False, None
+        return True, None
 
     def halve(cands: list[str], before: str) -> tuple[str, dict | None]:
         """The first failing commit in `cands`, where the last is known to fail and `before`, the commit before the
@@ -429,7 +438,9 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
             return stop
     modules, files = commit_modules(tree, prof, culprit)
 
-    return {"bisect": "done", "bisect_runs": tried, "culprit": {
+    return {"bisect": "done", "bisect_runs": tried, **({"bisect_why": (
+        f"{', '.join(c[:12] for c in elsewhere)} failed, but not on the tip's failures, so an earlier failure, fixed "
+        "since, isn't counted")} if elsewhere else {}), "culprit": {
         "commit": culprit, "subject": repository.git(tree, "log", "-1", "--format=%s", culprit).stdout.strip(),
         "modules": modules, "files": files[:20],
         **({} if modules else {"modules_why": "the commit changed no file in a module's plans folder, "

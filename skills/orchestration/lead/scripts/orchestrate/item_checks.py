@@ -369,6 +369,10 @@ def check_failure_diagnostics(output: str) -> str:
         else:
             pytest[failed] = match[0]
     diagnostics.update(pytest.values())
+    # A build that fails names no test, so Cargo's line for each target that didn't compile stands in for one. That
+    # lets a bisect tell one broken build from another.
+    diagnostics.update(f"COMPILE {crate}" + (f" ({target})" if target else "") for crate, target in re.findall(
+        r"^error: could not compile `([^`\n]+)`(?: \(([^)\n]+)\))?", output, re.M))
     # A runner that retried a test and couldn't tell whether it failed (a busy machine, say) names it UNJUDGED. It
     # stays out of the failures, so it can't match an unrelated failure in a bisect.
     unjudged = {" ".join(name.split()) for name in
