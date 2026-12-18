@@ -192,6 +192,28 @@ def agents_working(worktree: Path, owner: list | None = None) -> list[str]:
     return busy
 
 
+def main_checks_outlasting(worktree: Path, wait_s: float) -> list[str]:
+    """Main-branch check runs already going that, by their usual time, will still be running after `wait_s`. A main
+    check finishes its work rather than yield, so a drain that waits for one holds every builder back and then gives
+    up."""
+    out, now = [], time.time()
+    for folder in (repository.loop_dir(worktree) / config.MAIN_CHECKS_DIR).glob("*"):
+        flight = main_check_flight(folder)
+        if not flight or flight.get("state") in ("starting", "scheduled", "waiting_for_quiet") or \
+                not flight.get("started_s"):
+            continue
+        took = []
+        for path in sorted((folder / "runs").glob("*.json"))[-5:]:
+            row = helpers.read_json_file(path) or {}
+            took += [a["seconds"] for a in row.get("attempts") or [] if (a.get("seconds") or 0) > 0]
+        if took:
+            left = sorted(took)[len(took) // 2] - (now - float(flight["started_s"]))
+            if left > wait_s:
+                out.append(f"main-branch check {folder.name} ({flight.get('state') or 'running'}, usually about "
+                           f"{helpers.limit_text(left)} more)")
+    return out
+
+
 def quiet_wait(worktree: Path, *, on_ready=None, before_wait=None) -> None:
     """Wait for a quiet window to end. Main checks publish their start under the same lock as the claim."""
     path = repository.loop_dir(worktree) / quiet_window.QUIET_FILE
@@ -245,6 +267,11 @@ def run_quiet_command(where: Path, command: list[str], wait_s: float, limit_s: f
             if claim := quiet_window.quiet_claim(where):
                 # Returning closes the caller's tool call, so its builder can yield to the current holder.
                 print(f"lock: {quiet_holder(claim)} has the quiet window. Retry after it ends.", file=sys.stderr)
+                return 75
+            if outlasting := main_checks_outlasting(where, wait_s):
+                # Nothing is drained for a window that can't open in time, so the other builders keep working.
+                print("lock: the quiet window isn't taken, because work that won't yield is still running past "
+                      f"--wait: {', '.join(outlasting)}. Retry after it ends.", file=sys.stderr)
                 return 75
             lease = locks.take_file_lock(path.with_suffix(".lease"))
             if lease is None:

@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.15": [
+        "`lock quiet` exits 75 at once, draining nothing, when a main-branch check run already going usually takes "
+        "longer than --wait to finish, and names the check. Before, it held every other builder for the whole wait "
+        "and then gave up, and a builder that retried did it again.",
+    ],
     "3.14.14": [
         "`flow` counts the tests that failed merges in its window, in `merges.failed_tests`, and shows a warning "
         "sign when one test failed several of them. If a quick command finds that failure, the `Pre-queue check:` "

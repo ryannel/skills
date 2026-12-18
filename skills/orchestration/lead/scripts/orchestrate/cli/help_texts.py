@@ -652,7 +652,8 @@ lock [--worktree PATH] quiet [--wait DURATION] -- COMMAND...
       already at work can finish. The builder taking the measurement stays in its tool call.
       --wait bounds the time allowed for work to drain (default {helpers.limit_text(quiet_window.QUIET_DRAIN_S)}). Exit 124 means
       the drain or the command hit its limit. The project hold limit starts when COMMAND starts. Exit 75 means
-      someone already holds the quiet window (retry after it ends), or, from a builder's checkout, that no turn
+      someone already holds the quiet window, or a main-branch check run already going usually takes longer than
+      --wait to finish, so nothing is drained (retry after it ends), or, from a builder's checkout, that no turn
       of its run is going, so nothing would end the window. The window is released when the command finishes or
       is stopped, and a builder's when its turn ends. Keep build and setup commands outside the window so other work can run.
 """,
