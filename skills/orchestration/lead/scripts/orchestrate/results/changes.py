@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.14": [
+        "`flow` counts the tests that failed merges in its window, in `merges.failed_tests`, and shows a warning "
+        "sign when one test failed several of them. If a quick command finds that failure, the `Pre-queue check:` "
+        "setting can run it in the builder's worktree before the branch joins the queue.",
+    ],
     "3.14.13": [
         "A main-branch check's `failed_tests` names each Cargo target that didn't compile, as `COMPILE <crate> "
         "(<target>)`. A bisect counts a commit that failed, but on none of the tip's failures, as good, so when one "

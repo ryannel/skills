@@ -829,7 +829,8 @@ flow --worktree PATH [--since HOURS] [--check-details]
       wake before the latest one, and any work since, or the last 24 hours when there has been no wake. The flow figures use the last 24 hours. --since sets both
       windows in hours. See what moved, what is waiting and how to act, delivery and review rates, and time
       spent on merges, checks, locks and jobs. Open asks, held work and current approvals at the design-review
-      round limit have their own fields. Merge pressure shows builders waiting to merge and recent merge times.
+      round limit have their own fields. Merge pressure shows builders waiting to merge and recent merge times, and `merges.failed_tests` the tests
+      that failed merges most often, each with the number of merges.
       The disk reading includes hours left when free space is falling. The machine section shows load, core count, memory pressure,
       and the top CPU users, including how much CPU is in this project's run trees. Code run by the Codex
       desktop server appears under Codex. Readings the system can't supply are left out.
