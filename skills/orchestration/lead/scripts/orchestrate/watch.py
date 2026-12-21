@@ -717,19 +717,23 @@ def top_runs(worktree: Path) -> dict:
             and not r.get("steps_parent")}
 
 
-def ended_text(worktree: Path, run: dict) -> str:
-    """What a wake says of a run that ended: what it was, the result it wrote and its pid, so the lead can tell a
-    long run's ending from a command that the script refused in a second, without looking either up."""
-    what = " ".join(x for x in (run.get("role"), run.get("module"), run.get("work_package")) if x)
-    result = None
+def ended_result(worktree: Path, run: dict) -> dict:
+    """The result a run that ended wrote, found by its pid, or {}."""
     try:
         for path in (repository.loop_dir(worktree) / "results").glob("*.json"):
             line = helpers.read_json_file(path) or {}
             if line.get("pid") == run.get("pid") and line.get("result") != "RUNNING":
-                result = line.get("result")
-                break
+                return line
     except OSError:
         pass
+    return {}
+
+
+def ended_text(worktree: Path, run: dict) -> str:
+    """What a wake says of a run that ended: what it was, the result it wrote and its pid, so the lead can tell a
+    long run's ending from a command that the script refused in a second, without looking either up."""
+    what = " ".join(x for x in (run.get("role"), run.get("module"), run.get("work_package")) if x)
+    result = ended_result(worktree, run).get("result")
     if not result and isinstance(run.get("started_at"), (int, float)) and (booted := machine.boot_time()) and \
             run["started_at"] < booted:
         # so a lead can tell a run the restart ended from one that failed while it watched
@@ -791,6 +795,9 @@ def watch_wake(worktree: Path, prof: dict, runs: bool = False, tick=None) -> tup
                     continue
                 if registry.paused_on_request(path.parent, r):
                     continue
+                line = ended_result(worktree, r)
+                if line.get("result") == "REFUSED" and line.get("reason") == "builder_limit":
+                    continue  # it starts when a slot is free, which needs nothing from the lead
                 ended.append(r)
             tracked = now_running
         if look is None or stamp - looked >= WATCH_SIGNS_S:

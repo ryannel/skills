@@ -6,6 +6,10 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.18": [
+        "A run refused for a builder slot (REFUSED with reason `builder_limit`) no longer wakes the lead with "
+        "RUN_ENDED. It needed nothing from the lead before either: the supervisor starts it when a slot is free.",
+    ],
     "3.14.17": [
         "When ready work waits because no host in the Agents table is open, such as every host's quota being "
         "exhausted, the watch raises one warning sign naming the hosts and when each resets, in place of a "

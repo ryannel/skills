@@ -717,7 +717,7 @@ watch --worktree PATH [--runs]
       if none is running, and again if the one it waits on dies; a wake that reached nobody before it started is
       printed at once. With no supervisor (none can start), it reads the records itself, and --runs then also ends
       it when a run, review or plan of the repository ends. Only top-level commands count, including a planner
-      that exits while waiting for the plan lock. Runs stopped by `pause` do not cause RUN_ENDED. Each ended run
+      that exits while waiting for the plan lock. Runs stopped by `pause`, and runs refused for a builder slot, do not cause RUN_ENDED. Each ended run
       is named with the result it wrote and its pid.
       The supervisor wakes the lead: when a run, review or plan of the repository ends (they end only at something
       that isn't routine); at the check-in (the settings' `Lead check-in`, {helpers.limit_text(settings.LEAD_CHECK_IN_S)} by default,

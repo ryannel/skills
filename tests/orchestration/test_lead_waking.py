@@ -693,6 +693,18 @@ class Watching(Repo):
             self.assertEqual(agent_loop.watch_wake(self.wt, prof, runs=True)[0], "RUN_ENDED")
             self.assertEqual(agent_loop.watch_wake(self.wt, prof, runs=True)[0], "CHECK_IN")
 
+    def test_a_run_refused_for_a_builder_slot_wakes_nobody(self):
+        prof = dict(agent_loop.profile(self.wt), check_in_s=0)
+        folder = agent_loop.loop_dir(self.wt) / "results"
+        folder.mkdir(exist_ok=True)
+        (folder / "WATER-run.json").write_text(json.dumps(
+            {"pid": 4243, "module": "WATER", "result": "REFUSED", "reason": "builder_limit"}))
+        run = {"pid": 4243, "role": "steps", "module": "WATER"}
+        with mock.patch.object(agent_loop, "top_runs", return_value={4243: run}):
+            self.assertEqual(agent_loop.watch_wake(self.wt, prof, runs=True)[0], "CHECK_IN")
+        with mock.patch.object(agent_loop, "top_runs", return_value={}):
+            self.assertEqual(agent_loop.watch_wake(self.wt, prof, runs=True)[0], "CHECK_IN")
+
     def test_main_check_reruns_of_the_same_failure_show_in_flow_without_repeated_wakes(self):
         self.check_in()
         row = {"result": "fail", "commit": "a" * 40, "failed_tests": ["FAILED tests/test_example.py::test_a"]}
