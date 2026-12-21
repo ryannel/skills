@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.20": [
+        "When a main-branch check fails since a commit that a Ready for Review work package landed, the package's "
+        "reviewer is told, and can send it back to its builder with its items and their results as they are. You "
+        "don't need a planner for it, and `flow` says so in place of suggesting one. You hear of the failure again if "
+        "the check still fails on the work that passed review.",
+    ],
     "3.14.19": [
         "A builder that restarts while its merge waits keeps its place in the merge queue. Its new request for the "
         "same commit of the same worktree takes over the first one's place and any check that passed, once the first "

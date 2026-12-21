@@ -352,6 +352,10 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
             b["planned"] = True
             b.pop("next", None)
             b["text"] += ". A fix is in planning or has been planned"
+        elif covered := routine_steps.review_covers_failure(worktree, b, proj):
+            b["planned"] = True
+            b.pop("next", None)
+            b["text"] += f". {covered}"
     first_ready = since.get("ready_without_builder") or {}
     names = [f"{s['module']} {s.get('work_package') or ''}".strip() for s in waiting]
     since["ready_without_builder"] = {name: first_ready.get(name, stamp) for name in names}

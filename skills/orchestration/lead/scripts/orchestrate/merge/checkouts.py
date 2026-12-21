@@ -235,6 +235,16 @@ def note_landed(worktree: Path, commits: list[str], module: str | None, building
         pass
 
 
+def landed_work(worktree: Path, commit: str) -> str:
+    """The work package a landed commit is from, in lower case, as `water wp1`: the one the merge queue noted, or else
+    the one its subject names, as in `WATER WP1: foam`. Empty when neither says."""
+    row = (helpers.read_json_file(repository.loop_dir(worktree) / LANDED_FILE) or {}).get(commit)
+    if isinstance(row, dict):
+        return f"{row.get('module')} {row.get('work_package')}".casefold()
+    name, colon, _ = repository.git(worktree, "log", "-1", "--format=%s", commit).stdout.partition(":")
+    return name.strip().casefold() if colon else ""
+
+
 def parked_landed(worktree: Path, ref: str, parked: set[tuple[str, str]]) -> dict[tuple[str, str], list[str]]:
     """Find commits on main attributed to parked work, including older commits named by the project's convention."""
     if not parked or not ref:

@@ -24,7 +24,9 @@ from orchestrate import evidence
 from orchestrate import settings
 from orchestrate.plans import record_file
 from orchestrate import worktrees
+from orchestrate import prompts
 from orchestrate.results import result_files
+from orchestrate.merge import checkouts
 from orchestrate import main_branch_checks
 from orchestrate.merge import merge_queue
 
@@ -493,6 +495,46 @@ def main_broken(worktree: Path, prof: dict | None = None, *, include_flakes: boo
         return out
     except (Exception, SystemExit):
         return out
+
+
+def failures_for_review(worktree: Path, prof: dict, ref: str, stem: str, mid: str, proj: dict,
+                        loops: list[dict]) -> list[dict]:
+    """The main-branch check failures the reviewer of a work package is told of: those whose bisect ended at a commit
+    the work package landed, unless a fix is already planned. The reviewer can send the work back to its builder with
+    its items as they are, while a planner's change to the items would clear what the others have proved."""
+    name = f"{stem} {mid}".casefold()
+    return [b for b in main_broken(worktree, prof) if b.get("cause") == "regression" and b.get("culprit")
+            and checkouts.landed_work(worktree, b["culprit"]) == name
+            and not planned_check_fix(worktree, prof, ref, b, proj, loops)[0]]
+
+
+def review_covers_failure(worktree: Path, b: dict, proj: dict) -> str | None:
+    """How a work package's review deals with the main-branch check failure `b`, as a sentence, or None. The work
+    package landed the first failing commit, and either it is Ready for Review, so its next reviewer is told, or a
+    reviewer who was told has sent it back to its builder, or it passed on a commit the check hasn't run on. Once the
+    check fails on the work that passed, the failure is the lead's again."""
+    if b.get("cause") != "regression" or not b.get("culprit"):
+        return None
+    name = checkouts.landed_work(worktree, b["culprit"])
+    for e in proj.values():
+        if e["problems"]:
+            continue
+        for m in e["doc"]["work_packages"]:
+            if f"{e['stem']} {m['id']}".casefold() != name:
+                continue
+            entry = (e["record"].get("work_packages") or {}).get(m["id"]) or {}
+            reviews = prompts.counted_reviews(entry)
+            told = bool(reviews) and reviews[-1].get("verdict") == "fail" and \
+                b["check"] in (reviews[-1].get("main_checks") or [])
+            who = f"{e['stem']} {m['id']} landed that commit"
+            if m.get("status") == "ready_for_review":
+                return f"{who} and is Ready for Review, so its reviewer is told"
+            if m.get("status") == "in_progress" and told:
+                return f"{who}, and its builder has the review that covers it"
+            passed = (entry.get("done") or {}).get("commit")
+            if m.get("status") == "done" and passed and not repository.is_ancestor(worktree, passed, b["commit"]):
+                return f"{who} and has passed its review since, which the check's next run will test"
+    return None
 
 
 UPGRADE_STOP = "a newer copy of the script is installed; run the next step from it"
