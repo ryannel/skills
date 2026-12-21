@@ -660,7 +660,8 @@ def outside(f: dict, lo: float, hi: float) -> dict:
 
 
 def iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).astimezone().strftime("%a %d %b %H:%M")
+    # With the zone, since an agent reading `17:38` alone takes it for UTC and passes on the wrong time.
+    return datetime.fromtimestamp(ts, timezone.utc).astimezone().strftime("%a %d %b %H:%M %Z")
 
 
 def account(reading: dict, weights: dict | None = None) -> dict | None:

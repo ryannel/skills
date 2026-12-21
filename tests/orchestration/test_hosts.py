@@ -485,6 +485,20 @@ class AntigravityLive(Clean):
         self.assertFalse(hq.loss_score(view, "claude-opus-5-5")[2])
         self.assertEqual(r["windows"][0]["label"], "Gemini Models weekly")
 
+    def test_a_group_listed_without_versions_still_binds_its_models(self):
+        # agy 1.5.31 lists `Gemini Neon, Gemini Carbon` where 1.5.18 listed `Gemini 4 Neon, Gemini 4 Carbon`
+        saved = json.loads((FIXTURES / "agy_usage.json").read_text())
+        for group in saved["command"]["data"]["groups"]:
+            group["description"] = group["description"].replace("Gemini 4 ", "Gemini ")
+            for bucket in group["buckets"]:
+                if bucket["id"] == "gemini-5h":
+                    bucket["remaining_fraction"] = 0
+        r = hq.agy_reading(saved, now=1795675485.0)
+        self.assertEqual([w["name"] for w in hq.binding_windows(r, "gemini-4-carbon")],
+                         ["seven_day:gemini", "five_hour:gemini"])
+        view = {**r, "windows": [hq.window_view("antigravity", w, 1795675485.0, 0.0) for w in r["windows"]]}
+        self.assertFalse(hq.loss_score(view, "gemini-4-carbon")[2], "an exhausted 5-hour window closes the host")
+
     def test_five_hour_window_closes_but_does_not_rank(self):
         now = 1795675485.0
         r = hq.agy_reading(json.loads((FIXTURES / "agy_usage.json").read_text()), now=now)

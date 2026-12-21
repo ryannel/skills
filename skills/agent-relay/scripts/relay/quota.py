@@ -506,6 +506,11 @@ def model_slug(display: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", display.lower()).strip("-")
 
 
+def unversioned(slug: str) -> str:
+    """`gemini-4-neon-medium` -> `gemini-neon-medium`: a model slug without its version numbers."""
+    return "-".join(part for part in slug.split("-") if not part.isdigit())
+
+
 def agy_group_windows(groups: list) -> list[dict]:
     """Antigravity's `/usage` groups models that share quota ("Gemini Models"; "Claude and GPT models"), each with a
     weekly and a 5-hour bucket. Each window is named `<window>:<group>`, such as `seven_day:gemini`, and carries the
@@ -729,7 +734,8 @@ def binding_windows(reading: dict, model: str | None = None) -> list[dict]:
             continue
         if w.get("models") is not None:
             # a window shared by a group of models binds only the models in that group
-            if model and not any(model.lower().startswith(m) for m in w["models"] if m):
+            # Versions are left out of the match: agy 1.5.31 lists `Gemini Neon` where its model ID is gemini-4-neon.
+            if model and not any(unversioned(model.lower()).startswith(unversioned(m)) for m in w["models"] if m):
                 continue
             out.append(w)
             continue
@@ -858,7 +864,8 @@ def reset_plan(host: str, b: dict, reading: dict, now: float | None = None, per_
 def when_text(ts: float | None) -> str:
     if not ts:
         return "unknown"
-    return datetime.fromtimestamp(ts).astimezone().strftime("%a %d %b %H:%M")
+    # With the zone, since an agent reading `17:38` alone takes it for UTC and passes on the wrong time.
+    return datetime.fromtimestamp(ts).astimezone().strftime("%a %d %b %H:%M %Z")
 
 
 def plan_sentence(name: str, p: dict, b: dict) -> str:

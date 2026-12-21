@@ -160,6 +160,11 @@ class CommandLines(Base):
         self.assertEqual(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
 
 
+    def test_a_reset_time_names_its_time_zone(self):
+        from datetime import datetime
+        zone = datetime.fromtimestamp(1_800_000_000).astimezone().tzname()
+        self.assertTrue(quota.when_text(1_800_000_000).endswith(f" {zone}"), quota.when_text(1_800_000_000))
+
     def test_an_agy_quota_read_stops_before_agy_would_open_a_browser(self):
         # agy waits 15 s for its Keychain sign-in, then opens a browser; Thrum's reading every few minutes opened
         # one each time while the sign-in couldn't refresh

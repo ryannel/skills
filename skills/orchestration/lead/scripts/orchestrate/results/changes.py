@@ -6,6 +6,15 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.16": [
+        "Clock times the script shows the user, such as when a quota resets or runs out and when a report starts, "
+        "name the machine's time zone, as in `Mon 21 Dec 17:38 CET`. Pass a time on with its zone, or in the user's "
+        "own zone: before, they read as UTC.",
+        "Routing reads Antigravity's quota groups again. agy 1.5.31 lists a group's models without their versions "
+        "(`Gemini Carbon`), so no window bound `gemini-4-carbon`, an exhausted 5-hour window went unseen, and the "
+        "supervisor kept starting runs that failed on the host at once. A host whose window is exhausted is closed "
+        "until its reset, and work waiting for it starts again when routing finds a host.",
+    ],
     "3.14.15": [
         "`lock quiet` exits 75 at once, draining nothing, when a main-branch check run already going usually takes "
         "longer than --wait to finish, and names the check. Before, it held every other builder for the whole wait "

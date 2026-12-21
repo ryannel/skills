@@ -127,9 +127,9 @@ def read_json_file(path: Path) -> dict | None:
 
 
 def local_time(stamp: float) -> str:
-    """A time for the user, in this machine's time zone, such as `17 Nov 09:05`."""
-    d = datetime.fromtimestamp(stamp)
-    return f"{d.day} {d.strftime('%b %H:%M')}"
+    """A time for the user, in this machine's time zone and naming it, such as `17 Nov 09:05 CET`."""
+    d = datetime.fromtimestamp(stamp).astimezone()
+    return f"{d.day} {d.strftime('%b %H:%M %Z')}"
 
 
 def spread(minutes: list[float]) -> dict:
