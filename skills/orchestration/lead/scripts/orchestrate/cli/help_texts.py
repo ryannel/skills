@@ -244,6 +244,8 @@ merge --worktree PATH [--no-check]
       subject with `<MODULE> <work package>:` (for example `ENGINE WP3: ...`), because the script reads it to find
       whose commit broke the main branch during a scheduled check. Branches waiting at the same time can merge
       as one batch. A passing batch lands, and a batch that fails twice is split to find what can land.
+      A second `merge` of the same commit from the same worktree, such as a restarted builder's, gets the first
+      one's answer, or takes over its place and its checks if the first has died.
       With a `Pre-queue check:` setting, that command runs first in this worktree, and a failure is FAILED with
       `pre_queue_check` (its result and output) before the branch joins the merge queue. --no-check skips it too,
       and is refused in a builder's session when the branch changes code (anything but the plans folder and the

@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.19": [
+        "A builder that restarts while its merge waits keeps its place in the merge queue. Its new request for the "
+        "same commit of the same worktree takes over the first one's place and any check that passed, once the first "
+        "has died, or gets the first one's answer while that is still running. Before, it was checked separately, and "
+        "a check that passed for a request that had died was thrown away.",
+    ],
     "3.14.18": [
         "A run refused for a builder slot (REFUSED with reason `builder_limit`) no longer wakes the lead with "
         "RUN_ENDED. It needed nothing from the lead before either: the supervisor starts it when a slot is free.",
