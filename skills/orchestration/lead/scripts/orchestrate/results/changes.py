@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.17": [
+        "When ready work waits because no host in the Agents table is open, such as every host's quota being "
+        "exhausted, the watch raises one warning sign naming the hosts and when each resets, in place of a "
+        "\"ready work has waited\" sign for each work package. The supervisor starts the work when a host opens.",
+    ],
     "3.14.16": [
         "Clock times the script shows the user, such as when a quota resets or runs out and when a report starts, "
         "name the machine's time zone, as in `Mon 21 Dec 17:38 CET`. Pass a time on with its zone, or in the user's "

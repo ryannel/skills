@@ -361,6 +361,16 @@ class WatchWording(Clean):
         text = agent_loop.watch_signs({**look, "limit": None})["ready_waiting WATER WP1"]["text"]
         self.assertIn("no number limits the builders", text)
 
+    def test_work_held_for_a_host_is_one_sign_naming_the_hosts(self):
+        look = {"stamp": 2000.0, "builds": [], "progress": {}, "proj": {}, "loops": [], "disk": None, "broken": [],
+                "since": {"ready_waiting": 1.0}, "limit": 8, "no_host": "antigravity: 5-hour window 0% left, resets "
+                "Mon 21 Dec 17:38 CET", "waiting": [{"module": "WATER", "work_package": "WP1"},
+                                                    {"module": "SKY", "work_package": "WP2"}]}
+        signs = agent_loop.watch_signs(look)
+        self.assertEqual([k for k in signs if k.startswith("ready_waiting")], ["ready_waiting no_host"])
+        self.assertIn("2 ready work packages held", signs["ready_waiting no_host"]["text"])
+        self.assertIn("resets Mon 21 Dec 17:38 CET", signs["ready_waiting no_host"]["text"])
+
 
 class StaleTemplateLines(Clean):
     """Skills 11: the prompts said the lead starts reviews, and repeated the escalation thresholds."""

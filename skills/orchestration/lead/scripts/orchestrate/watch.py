@@ -385,12 +385,20 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
     hosts.update(r["host"] for r in loops if r.get("host"))
     views = quotas.hosts_quota()
     warnings = quotas.quota_warnings([v for v in views if v["host"] in hosts])
+    no_host = None
+    if waiting and free > 0:
+        # Ready work with builder slots free usually means the supervisor isn't starting it. When routing has no open
+        # host, the supervisor holds the work on purpose, and the reason is the hosts, so that is what the lead hears.
+        picked = routing.try_route(prof, "build", worktree=worktree, supervised=True)
+        if picked and picked.get("all_out"):
+            no_host = "; ".join(f"{o['host']}: {o['why']}" for o in picked.get("others") or []) or picked["why"]
     return {"stamp": stamp, "tip": ref, "loops": loops, "builds": builds, "proj": proj, "steps": steps,
             "merge_waiting": merge_waiting, "merge_delay": merge_delay(folder, pending, stamp, since, prof.get("test_command")),
             "disk_reading": machine.disk_reading(disk, stamp, since),
             "running": running, "waiting": waiting, "limit": limit, "free": max(free, 0), "disk": disk,
             "broken": broken, "ahead": ahead, "since": since, "quiet": quiet, "held_by_quiet": held_by_quiet,
-            "progress": progress, "reset_plans": look_reset_plans(views), "quota_warnings": warnings}
+            "progress": progress, "reset_plans": look_reset_plans(views), "quota_warnings": warnings,
+            "no_host": no_host}
 
 
 def look_reset_plans(views: list[dict]) -> list[dict]:
@@ -449,7 +457,12 @@ def watch_signs(look: dict) -> dict:
             "text": f"banked reset: {p['say']} Propose a plan to the user (routing favours that host once they agree "
                     f"it with `quota --plan agree {p['id']} --said '<their words>'`); only the user redeems it"}
     first = look["since"].get("ready_waiting")
-    if not look.get("quiet") and look.get("limit") != 0 and first and stamp - first >= READY_IDLE_WARN_S:
+    if look.get("no_host") and first and stamp - first >= READY_IDLE_WARN_S:
+        signs["ready_waiting no_host"] = {
+            "seen": look["no_host"],
+            "text": f"{helpers.plural(len(look['waiting']), 'ready work package')} held, because no host in the Agents "
+                    f"table is open ({look['no_host']}); the supervisor starts them when one is"}
+    elif not look.get("quiet") and look.get("limit") != 0 and first and stamp - first >= READY_IDLE_WARN_S:
         waits = look["since"].get("ready_without_builder") or {}
         names = [f"{s['module']} {s.get('work_package') or ''}".strip() for s in look["waiting"]]
         slots = (f"fewer than the {look['limit']} builders allowed are running" if look["limit"] else
