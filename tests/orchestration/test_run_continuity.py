@@ -53,9 +53,10 @@ class Continuity(Repo):
         self.git("commit", "-qm", "WATER WP1: start", where=builder)
         catch_up, prompts = agent_loop.catch_up, []
 
-        def later(tree, prof, ref):
+        def later(tree, prof, ref, *work):
+            put(self.wt / "docs/plans/WATER/PLAN.md", "# WATER, replanned\n")
             pay("ready_for_review", ["WP1"])  # the script records another module's result before the branch is rebased
-            caught = catch_up(tree, prof, agent_loop.tip(tree, prof))
+            caught = catch_up(tree, prof, agent_loop.tip(tree, prof), *work)
             self.assertEqual(caught["result"], "rebased", caught)
             return caught
 

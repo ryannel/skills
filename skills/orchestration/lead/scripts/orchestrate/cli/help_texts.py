@@ -157,7 +157,8 @@ run   --module CORE --worktree PATH [--host H --why TEXT] [--model M] [--effort 
     "review": """\
 review --module CORE (--work-package WP2|design | --design) --worktree PATH [--brief TEXT] [--commit SHA] [--host H] [--model M] [--effort E]
       --kind design also selects a design review. --brief gives its product criteria, such as a reference and
-      what the product must do well. A design review waits for a running builder to finish its turn.
+      what the product must do well. For a work package it tells the reviewer something to judge the work by, such as a
+      main-branch check that fails since a commit of it landed. A design review waits for a running builder to finish its turn.
       When a Must Fix cites another module's plan files, the revision runs project-wide unless --one-step was given.
       --kind work-package selects a work package review and takes --work-package ID.
       Runs a fresh reviewer in a clean checkout of the commit that is Ready for Review (by default the one its
@@ -244,8 +245,6 @@ merge --worktree PATH [--no-check]
       subject with `<MODULE> <work package>:` (for example `ENGINE WP3: ...`), because the script reads it to find
       whose commit broke the main branch during a scheduled check. Branches waiting at the same time can merge
       as one batch. A passing batch lands, and a batch that fails twice is split to find what can land.
-      A second `merge` of the same commit from the same worktree, such as a restarted builder's, gets the first
-      one's answer, or takes over its place and its checks if the first has died.
       With a `Pre-queue check:` setting, that command runs first in this worktree, and a failure is FAILED with
       `pre_queue_check` (its result and output) before the branch joins the merge queue. --no-check skips it too,
       and is refused in a builder's session when the branch changes code (anything but the plans folder and the
@@ -725,9 +724,9 @@ main-check [NAME] [--worktree PATH] [--start] [--due] [--stop] [--hold WHY | --r
       failure or flake. Repeated disk failures are reported without a bisect. A command timeout (exit 124) counts
       as a failure and is recorded on the attempt.
       A planner is suggested only when the bisect found a regression that fails on the current
-      tip. When a work package that isn't Done landed the first failing commit, its reviewer is told of the failure
-      instead, so the work can go back to its builder with its items as they are. The lead hears of it again if the
-      check still fails once that work package is Done. Each flight uses a disposable checkout and keeps its attempt logs. A quiet window holds new flights.
+      tip. When the work package that landed the first failing commit is still Ready for Review, you can tell its
+      reviewer with `review --brief` instead, so the work goes back to its builder with its other items still passed.
+      Each flight uses a disposable checkout and keeps its attempt logs. A quiet window holds new flights.
       NAME --stop stops that check's run in flight (STOPPING, or NOTHING when none is), for when you judge its
       failures to be load rather than code; the run is recorded as unjudged. Each attempt records the machine's
       load average when it ended, in `load`.

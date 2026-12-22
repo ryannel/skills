@@ -40,7 +40,6 @@ from orchestrate import status_md
 from orchestrate.merge import landing
 from orchestrate.merge import merge_queue
 from orchestrate import what_next
-from orchestrate import routine_steps
 from orchestrate.results import emit
 from orchestrate import routine_runner
 from orchestrate.commands import plan_command
@@ -307,12 +306,6 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
     if design and getattr(a, "brief", None) and a.brief != (rec.get("design") or {}).get("brief"):
         changed = "The lead supplied new criteria. Review the parts of the design they reach, including unchanged parts."
     context = " ".join(x.strip() for x in (changed, tasks, rounds) if x.strip())
-    failures = [] if design else routine_steps.failures_for_review(
-        worktree, prof, ref, stem, mid, proj, registry.live_loops(
-            repository.repository_of(repository.git_common_dir(worktree)), clean=False, processes=False)[0])
-    for b in failures:
-        moved_note += prompts.main_check_note(mid, b, prof["main_checks"][b["check"]]["command"],
-                                              repository.is_ancestor(worktree, start, b["commit"]))
     prompt = prompts.review_prompt(host, prof, stem, mid, start, done_path, review_path,
                                    None if design else under_review, e_,
                                    feedback, judged, moved_note, context, design, tree, getattr(a, "brief", None))
@@ -585,8 +578,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
                                                 "items": {i["id"]: i.get("verdict", "") for i in reviewed["items"]},
                                                 **({"findings": found} if found else {}),
                                                 **({"summary": summary} if summary else {}),
-                                                **({"main_checks": [b["check"] for b in failures]} if failures else {}),
-                                                **launch, "at": helpers.now()})
+                                                **launch,
+                                                "at": helpers.now()})
             if passed:
                 e["done"] = {"by": "review", "commit": start, "review": review_path,
                                  "checked": record_file.ready_record(e).get("checked"), "at": helpers.now()}

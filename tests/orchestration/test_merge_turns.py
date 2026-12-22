@@ -271,12 +271,6 @@ class MergeTurns(Repo):
         path = agent_loop.queue_folder(self.wt) / f"{name}.json"
         agent_loop.write_atomic(path, {**agent_loop.read_json_file(path), **fields})
 
-    def ask_again(self, name, again, **fields):
-        """The request a restarted builder makes: the same commit, under a new id."""
-        folder = agent_loop.queue_folder(self.wt)
-        agent_loop.write_atomic(folder / f"{again}.json",
-                                {**agent_loop.read_json_file(folder / f"{name}.json"), "id": again, **fields})
-
     def kill(self, name):
         """The process that made request `name` has ended, as a stopped builder's `merge` has."""
         ended = subprocess.Popen([sys.executable, "-c", ""])
@@ -291,116 +285,6 @@ class MergeTurns(Repo):
         count.write_text("")
         self.use_test_command(f"echo x >> {count}; {script}")
         return lambda: len(count.read_text().splitlines())
-
-    def during_check(self, act):
-        """Runs `act` once, just after the next check ends and before its result is used."""
-        attempt, acted = agent_loop.merge_test_attempt, []
-
-        def record(tree, prof, runs):
-            result = attempt(tree, prof, runs)
-            if not acted:
-                acted.append(True)
-                act()
-            return result
-
-        return mock.patch.object(agent_loop, "merge_test_attempt", side_effect=record)
-
-    def test_a_restarted_builders_request_lands_on_the_check_the_first_one_passed(self):
-        checks = self.counted()
-        self.enqueue("a", "a.txt")
-        self.enqueue("b", "b.txt")
-
-        def restart():
-            self.ask_again("a", "c")
-            self.kill("a")
-
-        with self.during_check(restart):
-            self.turn()
-        self.assertFalse((agent_loop.queue_folder(self.wt) / "a.json").exists(), "the first request should be gone")
-        self.assertTrue(self.result("c")["ok"])
-        self.assertTrue(self.result("b")["ok"])
-        self.assertEqual(checks(), 1)
-        self.assertTrue(self.landed("a.txt"))
-
-    def test_a_request_that_differs_doesnt_inherit_the_pass(self):
-        for field, value in (("commit", None), ("check", False), ("building", {"module": "SKY", "work_package": "WP1"}),
-                             ("setup", {})):
-            with self.subTest(field=field):
-                one = {"id": "a", "worktree": "/w", "branch": "b", "commit": "c", "check": True, "setup": {"x": 1}}
-                two = {**one, "id": "c", field: value}
-                task = {"requests": [one], "attempts": [{"exit": 0}]}
-                agent_loop.turn_take_over({"tasks": [task]}, [two])
-                self.assertEqual(task["requests"], [one])
-
-    def test_a_pass_isnt_published_when_the_worktree_moved_with_the_restart(self):
-        checks = self.counted()
-        self.enqueue("a", "a.txt")
-        tree = Path(agent_loop.read_json_file(agent_loop.queue_folder(self.wt) / "a.json")["worktree"])
-
-        def restart():
-            self.ask_again("a", "c")
-            self.kill("a")
-            put(tree / "a.txt", "not committed")
-
-        with self.during_check(restart):
-            self.turn()
-        self.assertIn("uncommitted changes", self.finish("c")["detail"])
-        self.assertFalse(self.landed("a.txt"))
-        self.assertEqual(checks(), 1)
-
-    def test_an_inherited_pass_is_checked_again_when_main_gained_code(self):
-        checks = self.counted()
-        self.enqueue("a", "a.txt")
-
-        def restart():
-            self.ask_again("a", "c")
-            self.kill("a")
-            put(self.wt / "upstream", "x")
-            self.commit_all()
-
-        with self.during_check(restart):
-            self.turn()
-        self.assertTrue(self.finish("c")["ok"])
-        self.assertEqual(checks(), 2)
-
-    def test_a_repeated_request_waits_for_the_first_ones_answer(self):
-        checks = self.counted("test ! -f bad")
-        self.enqueue("a", "bad")
-        self.turn()
-        self.ask_again("a", "b")
-        self.turn()
-        self.assertEqual([[r["id"] for r in t["requests"]] for t in self.tasks()], [["a"]])
-        self.assertTrue(self.finish("a")["rejected"])
-        self.assertEqual(self.result("b"), self.result("a"))
-        self.assertEqual(checks(), 3)  # the branch twice and main once, with none for the repeat
-
-    def test_a_restarted_builder_keeps_the_failed_attempt_and_the_order_of_a_split(self):
-        checks = self.counted("test ! -f bad")
-        self.enqueue("a", "bad")
-        self.turn()
-        self.ask_again("a", "c")
-        self.kill("a")
-        self.assertTrue(self.finish("c")["rejected"])
-        self.assertEqual(checks(), 3)
-        old = {"id": "a", "worktree": "/w", "commit": "c"}
-        first, rest = {"requests": [old]}, {"requests": [], "after": ["a"]}
-        agent_loop.turn_take_over({"tasks": [first, rest]}, [{**old, "id": "d"}])
-        self.assertEqual((first["requests"][0]["id"], rest["after"]), ("d", ["d"]))
-
-    def test_a_check_that_died_with_its_driver_runs_again_in_its_place(self):
-        checks = self.counted()
-        self.enqueue("a", "a.txt")
-        with mock.patch.object(agent_loop, "merge_test_attempt", side_effect=RuntimeError("the driver was stopped")):
-            with self.assertRaisesRegex(RuntimeError, "driver was stopped"):
-                self.turn()
-        self.ask_again("a", "c")
-        self.kill("a")
-        arrived = self.tasks()[0]["arrived"]
-        with mock.patch.object(agent_loop, "turn_advance") as advance:
-            self.turn()
-        self.assertEqual(advance.call_args.args[4]["arrived"], arrived)
-        self.assertTrue(self.finish("c")["ok"])
-        self.assertEqual(checks(), 1)
 
     def stop_driver(self):
         """A turn whose process stops during the check."""

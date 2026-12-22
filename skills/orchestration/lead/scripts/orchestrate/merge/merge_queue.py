@@ -139,12 +139,6 @@ def waiting_requests(folder: Path) -> list[dict]:
     return out
 
 
-def same_request(a: dict, b: dict) -> bool:
-    """Whether two requests ask for the same thing: the same commit of the same worktree, under the same settings and
-    for the same work package. A builder that restarts while its merge waits asks again, so the queue holds both."""
-    return all(a.get(k) == b.get(k) for k in ("worktree", "branch", "commit", "check", "setup", "building"))
-
-
 def run_queue(worktree: Path, until: str, once: bool = False) -> None:
     """Advance durable FIFO turns. Queue callers yield their driver lock after one check."""
     while True:
@@ -403,32 +397,8 @@ def turn_keeps_place(task: dict) -> bool:
 
 
 def turn_result(folder: Path, requests: list[dict], result: dict) -> None:
-    """Answers `requests`, and any other request waiting for the same thing, since the answer is about the commit."""
     for request in requests:
         verification.verification_write(folder / f"{request['id']}.result", result)
-        for other in waiting_requests(folder):
-            if same_request(other, request):
-                verification.verification_write(folder / f"{other['id']}.result", result)
-
-
-def turn_take_over(state: dict, waiting: list[dict]) -> None:
-    """Gives the place of a request whose `merge` has died to one in no group yet that asks for the same thing, so a
-    restarted builder keeps its place and what its group has proved. The group's candidate holds the same commits, so
-    its verdict still applies, and every check before publishing is made on the new request."""
-    live = {r["id"] for r in waiting}
-    assigned = {r["id"] for task in state["tasks"] for r in task["requests"]}
-    spare = [r for r in waiting if r["id"] not in assigned]
-    for task in state["tasks"]:
-        for old in list(task["requests"]):
-            new = None if old["id"] in live else next((r for r in spare if same_request(r, old)), None)
-            if new is None:
-                continue
-            spare.remove(new)
-            task["requests"] = [new if r["id"] == old["id"] else r for r in task["requests"]]
-            task["built"] = [[new if r["id"] == old["id"] else r, prior, head]
-                             for r, prior, head in task.get("built", [])]
-            for other in state["tasks"]:
-                other["after"] = [new["id"] if rid == old["id"] else rid for rid in other.get("after", [])]
 
 
 def turn_unjudged(detail: str) -> dict:
@@ -528,7 +498,7 @@ def turn_recover_publication(worktree: Path, folder: Path, state: dict) -> bool:
         for row in intent["landed"]:
             request = row["request"]
             checkouts.note_landed(worktree, row["commits"], request.get("module"), request.get("building"))
-            turn_result(folder, [request], row["result"])
+            verification.verification_write(folder / f"{request['id']}.result", row["result"])
         state.setdefault("retired", []).extend([f"refs/orchestrate/merge-turns/{intent['task']}/{name}"
                                                 for name in ("base", "candidate")])
         state["tasks"] = [task for task in state["tasks"] if task["id"] != intent["task"]]
@@ -566,16 +536,8 @@ def turn_queue(worktree: Path) -> bool:
             repository.git(worktree, "update-ref", "-d", ref)
     waiting = waiting_requests(folder)
     live = {r["id"]: r for r in waiting}
-    turn_take_over(state, waiting)
     assigned = {r["id"] for task in state["tasks"] for r in task["requests"]}
-    claimed = [r for task in state["tasks"] for r in task["requests"] if r["id"] in live]
-    fresh = []
-    for r in waiting:
-        # One asking for the same thing as a live request waits for its answer, or for its place, instead of a check
-        # of its own.
-        if r["id"] not in assigned and not any(same_request(r, c) for c in claimed):
-            fresh.append(r)
-            claimed.append(r)
+    fresh = [r for r in waiting if r["id"] not in assigned]
     while fresh:
         first = fresh[0]
         group = [r for r in fresh if r["setup"] == first["setup"] and bool(r["check"]) == bool(first["check"])]
@@ -792,8 +754,7 @@ def turn_advance(worktree: Path, folder: Path, path: Path, state: dict, task: di
 
 def turn_publish(worktree: Path, tree: Path, folder: Path, path: Path, state: dict, task: dict, verdict: dict) -> None:
     prof = task["requests"][0]["setup"]
-    # A requester can disappear, be replaced by its restarted builder, or edit its work while the command runs.
-    turn_take_over(state, waiting_requests(folder))
+    # A requester can disappear or edit its work while the external command runs.
     if any(not (folder / f"{r['id']}.json").exists() or not processes.pid_alive(r.get("pid")) or request_problem(r)
            for r in task["requests"]):
         task["phase"] = "prepare"

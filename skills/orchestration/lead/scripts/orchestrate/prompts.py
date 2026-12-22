@@ -122,20 +122,6 @@ def review_notes(mid: str, prof: dict, stem: str, feedback: list | None, earlier
     return "".join(f"\n{p}\n" for p in parts)
 
 
-def main_check_note(mid: str, failure: dict, command: str, contained: bool) -> str:
-    """What a reviewer is told when a main-branch check fails since a commit the work package landed. `contained` is
-    whether the failing run was on a commit that holds the work under review."""
-    name = failure["check"]
-    return (f"\n{mid} landed {failure['culprit'][:12]}, and the main branch fails a slow check since that commit. "
-            f"The script reports: {failure['text']}. `python3 {config.LOOP} main-check {name}` lists each attempt's "
-            f"failing tests, time and load, and the check runs `{command}`. Judge whether {mid}'s work broke it. If it "
-            "did, that is a Must Fix outside the items, because the check passed before, and the builder can fix it "
-            "with the items as they are. If it didn't, say in the review what did, since the lead takes it up next. "
-            + ("" if contained else "The failing run was on an earlier commit than yours, so the builder may have "
-               "fixed it since: look at your own commit before you decide. ")
-            + "There is no need to wait for the check's next run.\n")
-
-
 def plan_prompt(worktree: Path, tree: Path, prof: dict, scope: str | None, host: str, task: str, kind: str) -> str:
     active = sorted({f"{r['module']} {r['work_package']}" for r in registry.active_builds(worktree)
                      if r.get("module") and r.get("work_package") and not r.get("checks_only")
@@ -391,7 +377,7 @@ def review_prompt(host: str, prof: dict, stem: str, mid: str, commit: str, done:
                            module_dir=str(Path(done).parent), graded=prof["graded_examples"],
                            skill=launching.skill_note("reviewer", host), glossary=layout.project_file(prof, "glossary"),
                            kind=kind_text("design" if design else "work-package", "reviewer"),
-                           answers=moved + review_notes(
+                           answers=(f"\nThe lead adds:\n\n{brief}\n" if brief and not design else "") + moved + review_notes(
                                mid, prof, stem, feedback,
                                [] if design else [r for r in counted_reviews(entry) if r.get("verdict") == "fail"],
                                judged))

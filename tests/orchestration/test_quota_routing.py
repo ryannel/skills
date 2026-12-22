@@ -158,6 +158,8 @@ class Launches(support.Repo):
         self.assertEqual({x["work"]: x["host"] for x in saved["reads_as"]["now"]}, {
             "planner": "claude", "builder": "claude", "reviewer": "claude", "design reviewer": "claude",
             "planner for demo": "codex", "reviewer for demo": "codex", "design reviewer for demo": "codex"})
+        now = self.cli("routing")
+        self.assertEqual((now["result"], now["now"]), ("ROUTING", saved["reads_as"]["now"]))
         planned = self.cli("plan", "--task", "plan PAY", "--label", "demo", "--one-step")
         self.assertEqual((planned["result"], planned["routed"]["host"]), ("PLANNED", "codex"), planned)
         prof = agent_loop.profile(self.wt)
@@ -169,6 +171,15 @@ class Launches(support.Repo):
             self.assertIn("demo", agent_loop.work_names(self.wt, prof, "PAY", work_package))
         plain = self.cli("plan", "--task", "plan PAY", "--module", "PAY", "--one-step")
         self.assertEqual(plain["routed"]["host"], "claude", plain)
+
+    def test_the_lead_can_tell_a_work_packages_reviewer_something(self):
+        self.write_done([support.work_package("WP1", "not_started", ["open"], inspect="captures")])
+        self.commit_all()
+        self.assertEqual(self.run_loop()["result"], "READY_FOR_REVIEW")
+        reviewed = self.cli("review", "--module", "WATER", "--work-package", "WP1", "--one-step",
+                            "--brief", "The gpu check fails since this landed")
+        self.assertEqual(reviewed["result"], "REVIEWED", reviewed)
+        self.assertIn("The lead adds:\n\nThe gpu check fails since this landed", self.prompt(self.calls()[-1]))
 
     def test_all_out_builder_leaves_the_message_for_its_next_turn(self):
         for host in ("codex", "claude"):

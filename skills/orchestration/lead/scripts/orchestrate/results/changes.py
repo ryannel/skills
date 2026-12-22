@@ -6,6 +6,16 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.15.2": [
+        "`routing` works; it stopped with an error in 3.15.0 and 3.15.1.",
+        "`review --brief` works for a work package too, so the lead can tell its reviewer something, such as that a "
+        "main-branch check fails since the work landed. The script no longer tells the reviewer by itself (3.14.20), and "
+        "the lead hears of every such failure.",
+        "`run` rebases a builder's branch only when the main branch changed that work package's plan, not whenever any "
+        "plan file changed.",
+        "A repeated `merge` of the same commit no longer takes over the place of one that died (3.14.19), since it "
+        "almost never could. A `merge` started with `background` outlives the turn, so its place isn't lost.",
+    ],
     "3.15.1": [
         "A merge whose checks passed now lands before the queue lets go of the merge lock. A planner's merge could get in "
         "between and throw the passed check away.",

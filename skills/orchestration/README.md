@@ -288,8 +288,8 @@ branch and gates no work package, because builders waiting for a slow check to c
 work packages idle for an hour or more, and builders carry on while it is red. A failure that holds is traced to the
 first commit that fails. Only a failure traced to a commit and still failing on the tip suggests a fix; a checkout,
 disk or timeout problem, or a flake, is reported for what it is. The lead then starts a planner on the fix or reverts
-that commit. When the work package that landed the commit is still Ready for Review, its reviewer is told instead and
-can send it back to its builder, because a planner's change to its items would clear the results of the others.
+that commit. When the work package that landed the commit is still Ready for Review, the lead can tell its reviewer
+instead, because a planner's change to its items would clear the results of the others.
 `lock --help` and `main-check --help` give the rest.
 
 Some measurements need the whole machine, such as a timing a busy CPU would spoil. The builder builds alongside

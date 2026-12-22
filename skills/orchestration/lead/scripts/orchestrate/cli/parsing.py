@@ -136,7 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--kind", choices=("work-package", "design"),
                         help="the kind of review (inferred from --work-package when omitted)")
     review.add_argument("--design", dest="kind", action="store_const", const="design", help="same as --kind design")
-    review.add_argument("--brief", action=Joined, help="criteria for judging the design's fitness")
+    review.add_argument("--brief", action=Joined, help="what the lead adds for the reviewer: criteria to judge a design by, "
+                        "or something a work package's reviewer should know")
     review.add_argument("--one-step", action="store_true", help="return the review result without starting a revision")
     review.add_argument("--commit", default=None,
                         help="the commit to review (default: the one the work package's Ready for Review record names)")
@@ -469,8 +470,6 @@ def main() -> None:
                 parser.error("review needs --work-package ID or --kind design")
             if args.kind and args.kind != ("design" if args.work_package == "design" else "work-package"):
                 parser.error("--kind and --work-package select different kinds of review")
-            if args.brief and args.work_package != "design":
-                parser.error("--brief is for a design review")
     except UsageError as e:
         command = commandline.argv_target(argv)["command"]
         sub = parser._subparsers._group_actions[0].choices.get(command)

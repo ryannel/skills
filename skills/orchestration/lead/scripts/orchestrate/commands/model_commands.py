@@ -15,6 +15,8 @@ from orchestrate import config
 from orchestrate import settings
 from orchestrate import cost
 from orchestrate.hosts import quotas
+from orchestrate.hosts import routing
+from orchestrate.results import emit
 
 
 def table_findings(prof: dict, cat: dict, cli: dict | None = None,

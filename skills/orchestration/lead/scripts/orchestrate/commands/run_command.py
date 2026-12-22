@@ -456,7 +456,7 @@ def cmd_run(a: argparse.Namespace) -> None:
         state_dir.mkdir(parents=True, exist_ok=True)
     caught = {}
     try:
-        if caught := worktrees.catch_up(worktree, prof, repository.tip(worktree, prof)):
+        if caught := worktrees.catch_up(worktree, prof, repository.tip(worktree, prof), stem, mid):
             runtime.EMIT_EXTRA["caught_up"] = caught
     except helpers.TipError:
         pass

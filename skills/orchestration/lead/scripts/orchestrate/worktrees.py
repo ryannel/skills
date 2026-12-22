@@ -317,9 +317,27 @@ def rebasing(tree: Path) -> bool:
     return False
 
 
-def catch_up(worktree: Path, prof: dict, ref: str) -> dict:
+def plan_moved(worktree: Path, prof: dict, base: str, ref: str, stem: str, mid: str) -> bool:
+    """Whether the main branch changed what this work package is built from: its entry in the done-when file, which a
+    review changes too, or another of the module's plan files. The module's record and log say nothing new to build,
+    and other modules' files change many times an hour."""
+    folder = f"{prof['plans'].rstrip('/')}/{stem}/"
+    done, record, log = (folder + layout.MODULE_FILES[k] for k in ("done", "record", "log"))
+
+    def entry(at: str) -> dict | None:
+        try:
+            doc = json.loads(repository.show(worktree, at, done) or "{}")
+            return next((m for m in doc.get("work_packages") or [] if m.get("id") == mid), None)
+        except (ValueError, AttributeError):
+            return None
+    changed = set(repository.git(worktree, "diff", "--name-only", base, ref, "--", folder).stdout.splitlines())
+    return bool(changed - {done, record, log}) or done in changed and entry(base) != entry(ref)
+
+
+def catch_up(worktree: Path, prof: dict, ref: str, stem: str, mid: str) -> dict:
     """Rebases a clean worktree whose branch has its own commits onto the main branch's tip, when the tip has changed
-    the plan files since they parted, so a builder never resumes against plans a planner has replaced. A conflict in
+    this work package's plan since they parted, so a builder never resumes against a plan a planner has replaced. Any
+    other change waits for the builder's merge, which rebases anyway. A conflict in
     the plans folder is settled for the tip: its definitions and records, with the builder's proof kept on items whose
     definitions didn't change (`merged_done`) and both sides' LOG.md entries kept. A conflict anywhere else is the
     builder's to settle, so the rebase is undone and the worktree left as it was, except a handoff committed before
@@ -333,7 +351,7 @@ def catch_up(worktree: Path, prof: dict, ref: str) -> dict:
     plans = prof["plans"].rstrip("/") + "/"
     changed = [f for f in repository.git(worktree, "diff", "--name-only", base, ref, "--",
                                          plans).stdout.splitlines() if f]
-    if not base or not changed:
+    if not base or not changed or not plan_moved(worktree, prof, base, ref, stem, mid):
         return {}
     before = repository.head_commit(worktree)
     # Conflict resolution can replace obsolete plan text. Keep that text and its commits reachable.
