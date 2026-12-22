@@ -87,10 +87,14 @@ def _run_turn(host: str, prof: dict, model: str, effort: str, worktree: Path, pr
     watch = headless_turns.HeadlessWatch(host, session or new_id) if host in config.APP_HOSTS else None
 
     def yield_turn() -> bool:
-        if not (watch and watch.open_call()) and quiet_window.quiet_for_builder(worktree, role):
-            registry.loop_note(quiet_interrupted=True)
-            return True
-        return False
+        if not quiet_window.quiet_for_builder(worktree, role):
+            return False
+        # A host without a watch doesn't show its tool calls. A queued `merge` may be one it has open, and stopping
+        # the turn would take the merge out of the queue.
+        if watch.open_call() if watch else registry.merge_waiting(worktree):
+            return False
+        registry.loop_note(quiet_interrupted=True)
+        return True
 
     stop = {"stop": yield_turn} if role == "build" and runtime.LIVE else {}
     if role == "build":

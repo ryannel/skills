@@ -461,6 +461,26 @@ class MergeTurns(Repo):
         self.kill("a")
         self.assertFalse(seen[0](), "its process has ended")
 
+    def test_a_quiet_window_leaves_a_turn_whose_tool_calls_the_script_cant_see_while_its_merge_is_queued(self):
+        folder = self.enqueue("a", "a.txt")
+        tree = Path(agent_loop.read_json_file(folder / "a.json")["worktree"])
+        stops = []
+
+        def turn(args, cwd, timeout_s, **kw):
+            stops.append(kw["stop"])
+            return 0, "said", ""
+        prof = agent_loop.profile(self.wt)
+        with mock.patch.dict(agent_loop.LIVE, {"pid": os.getpid(), "started_at": 1.0}), \
+                mock.patch.object(agent_loop, "loop_note"), \
+                mock.patch.object(agent_loop, "quiet_for_builder", return_value={"pid": 1}), \
+                mock.patch.object(agent_loop, "run_proc", side_effect=turn):
+            for host in ("antigravity", "claude"):
+                agent_loop.run_turn(host, prof, "m", "medium", tree, "go", None, 30, "build")
+            self.assertFalse(stops[0](), "stopping it would take its merge out of the queue")
+            self.assertTrue(stops[1](), "it has no tool call open, so its merge is a background job")
+            agent_loop.write_atomic(folder / "a.result", {"ok": True})
+            self.assertTrue(stops[0](), "the merge has its answer")
+
     def test_all_reset_paths_respect_a_surviving_attempt(self):
         base = agent_loop.head_commit(self.wt)
         batch = agent_loop.verify_tree(self.wt, agent_loop.BATCH_TREE, base)

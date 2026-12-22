@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.25": [
+        "A quiet window (`lock quiet`) no longer stops an Antigravity builder while its `merge` waits in the merge "
+        "queue, which took the merge out of the queue. The window waits for that builder, as it does for a Claude or "
+        "Codex builder in a tool call, so it may end without starting (exit 124) while merges are queued.",
+    ],
     "3.14.24": [
         "When the process running a merge group's check stops, such as a builder you pause, the other branches in the "
         "group keep their place and the check runs again. Before, they all ended unjudged and had to merge again.",

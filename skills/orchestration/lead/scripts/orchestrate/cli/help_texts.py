@@ -650,7 +650,8 @@ lock [--worktree PATH] quiet [--wait DURATION] -- COMMAND...
 
       Use `lock quiet` in the foreground for a timing pair or capture that needs the machine to itself. It holds
       new builder turns, reviews, plans, main-branch checks and background jobs in this repository. Builders
-      yield between tool calls where their host permits it. Reviews, planners, main checks and background jobs
+      yield between tool calls. Where the host doesn't show its tool calls, as with Antigravity, a builder yields
+      at once, unless its `merge` is waiting in the merge queue. Reviews, planners, main checks and background jobs
       already at work can finish. The builder taking the measurement stays in its tool call.
       --wait bounds the time allowed for work to drain (default {helpers.limit_text(quiet_window.QUIET_DRAIN_S)}). Exit 124 means
       the drain or the command hit its limit. The project hold limit starts when COMMAND starts. Exit 75 means
