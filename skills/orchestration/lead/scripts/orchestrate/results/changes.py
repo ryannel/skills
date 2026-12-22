@@ -6,6 +6,10 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.15.1": [
+        "A merge whose checks passed now lands before the queue lets go of the merge lock. A planner's merge could get in "
+        "between and throw the passed check away.",
+    ],
     "3.15.0": [
         "A routing plan, the settings' `## Routing` table, says where work goes now and until when: one host until its "
         "quota runs out and then another, an even split, a host left out until a date, or a model for one kind of "

@@ -617,6 +617,10 @@ def turn_queue(worktree: Path) -> bool:
             guard.close()  # the queue driver lock covers preparation until the child inherits its lease
             try:
                 turn_advance(worktree, folder, path, state, task, lease_path)
+                # A group that passed lands before the lock is let go. The script's records land during most checks, so
+                # it often has to be rebased first, and a planner's merge in between would throw the check away.
+                while task["phase"] == "publish" and task in state["tasks"]:
+                    turn_advance(worktree, folder, path, state, task, lease_path)
             except locks.LockWaitExpired as error:
                 turn_result(folder, task["requests"], landing.merge_lock_wait_result(error))
                 turn_finish(worktree, state, task)

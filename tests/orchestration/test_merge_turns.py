@@ -172,7 +172,7 @@ class MergeTurns(Repo):
         self.assertTrue(self.result("a")["ok"], "a went behind c after main threw its check away")
         self.assertIsNone(self.result("c"))
 
-    def test_a_passed_group_waiting_to_publish_goes_before_a_later_arrival(self):
+    def test_a_passed_group_lands_before_the_merge_lock_is_let_go(self):
         self.use_test_command("true")
         self.enqueue("a", "a.txt")
         attempt = agent_loop.merge_test_attempt
@@ -184,12 +184,9 @@ class MergeTurns(Repo):
             return result
 
         with mock.patch.object(agent_loop, "merge_test_attempt", side_effect=record):
-            self.turn()
-        self.assertIsNone(self.result("a"))
-        self.enqueue("b", "b.txt")
-        self.turn()
-        self.assertTrue(self.result("a")["ok"])
-        self.assertIsNone(self.result("b"))
+            self.turn()  # a record landed during the check; a planner's merge could take the lock after this turn
+        self.assertTrue((self.result("a") or {}).get("ok"))
+        self.assertTrue(self.landed("a.txt"))
 
     def test_a_failed_fetch_leaves_the_requests_queued(self):
         self.use_test_command("true")
