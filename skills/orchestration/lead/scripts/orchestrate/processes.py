@@ -53,9 +53,25 @@ def stop_leftovers(pgid: int) -> None:
                 return
 
 
+class TimeLimit:
+    """A limit of `seconds` from now that leaves out the time `uncounted` answers true, asked at each look."""
+
+    def __init__(self, seconds: float, uncounted=None):
+        self.looked, self.uncounted = time.time(), uncounted
+        self.deadline = self.looked + seconds
+
+    def passed(self) -> bool:
+        now = time.time()
+        if self.uncounted and self.uncounted():
+            self.deadline += now - self.looked
+        self.looked = now
+        return now > self.deadline
+
+
 def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
              env: dict | None = None, tick=None, watch=None, stop=None,
-             admission_wait_s: float | None = None, admission_metrics: dict | None = None) -> tuple[int, str, str]:
+             admission_wait_s: float | None = None, admission_metrics: dict | None = None,
+             uncounted=None) -> tuple[int, str, str]:
     """Runs a command in its own process group, so a timeout or a pause stops everything it started. 124 means it
     timed out, 130 that it was stopped, 127 that the command couldn't start. `tick` is called about once a second
     while it runs.
@@ -64,7 +80,8 @@ def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
     after its turn had finished, and the run waited on the pipe, holding the work package, until the lead killed it.
     So the run ends when the command exits, and whatever of its group is left is stopped. `watch` gets each new
     piece of output, about once a second, and a non-empty answer ends the run as finished, with the answer noted
-    in stderr: it is for a host whose turn is over while its process hasn't exited."""
+    in stderr: it is for a host whose turn is over while its process hasn't exited. Time while `uncounted` answers
+    true doesn't count toward the timeout."""
     if admission_wait_s is not None:
         return verification.run_verification(args, cwd, timeout_s, admission_wait_s, shell, env,
                                              lambda: runtime.STOP.is_set() or bool(stop and stop()), admission_metrics)
@@ -80,7 +97,7 @@ def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
         def output() -> tuple[str, str]:
             return (out_path.read_text(errors="replace"), err_path.read_text(errors="replace"))
 
-        deadline, seen = time.time() + timeout_s, 0
+        limit = TimeLimit(timeout_s, uncounted)
         with open(out_path, "r", errors="replace") as reader:
             while True:
                 try:
@@ -98,7 +115,7 @@ def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
                     out, err = output()
                     return 0, out, err + f"\n({ended})"
                 stopping = runtime.STOP.is_set() or bool(stop and stop())
-                if stopping or time.time() > deadline:
+                if limit.passed() or stopping:
                     kill_group(proc)
                     stop_leftovers(proc.pid)
                     out, err = output()
@@ -106,7 +123,7 @@ def run_proc(args, cwd: Path | None, timeout_s: float, shell: bool = False,
 
 
 def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | None = None,
-               stop=None) -> tuple[int, str, str]:
+               stop=None, uncounted=None) -> tuple[int, str, str]:
     """`run_proc` for a CLI that writes nothing unless its output is a terminal: the command gets a pseudo-terminal
     for stdout and stderr, both read back as one stream. Lines that parse as JSON are the stdout; the rest is
     returned as stderr. Same exit codes as `run_proc`."""
@@ -120,7 +137,7 @@ def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | 
         os.close(slave)
         return 127, "", f"couldn't start {args[0]}: {e}"
     os.close(slave)
-    chunks, deadline, code = [], time.time() + timeout_s, None
+    chunks, limit, code = [], TimeLimit(timeout_s, uncounted), None
     import select
     while True:
         ready, _, _ = select.select([master], [], [], RUN_POLL_S)
@@ -136,7 +153,7 @@ def run_in_pty(args: list[str], cwd: Path | None, timeout_s: float, env: dict | 
             code = proc.returncode
             break
         stopping = runtime.STOP.is_set() or bool(stop and stop())
-        if stopping or time.time() > deadline:
+        if limit.passed() or stopping:
             kill_group(proc)
             code = 130 if stopping else 124
             break

@@ -13,6 +13,7 @@ from relay import claude as relay_claude
 from orchestrate import config
 from orchestrate import helpers
 from orchestrate import runtime
+from orchestrate import processes
 from orchestrate import registry
 from orchestrate import quiet_window
 from orchestrate.hosts import codex_desktop
@@ -71,7 +72,8 @@ def codex_visible_turn(prof: dict, model: str, effort: str, worktree: Path, prom
         return 1, thread, "", f"the Codex app path failed: {type(e).__name__}: {e}", None
 
     began = time.time()
-    deadline, running, started, quiet, woken = began + timeout_s, set(), False, began, 0
+    limit = processes.TimeLimit(timeout_s, (lambda: registry.merge_waiting(worktree)) if role == "build" else None)
+    running, started, quiet, woken = set(), False, began, 0
     message, error, aborted = "", "", False
     quiet_stop = quiet_paused_goal = False
     quiet_requested = None
@@ -137,7 +139,7 @@ def codex_visible_turn(prof: dict, model: str, effort: str, worktree: Path, prom
             quiet_stop = codex_desktop.codex_interrupt(thread)
         hung = watch.hung()
         # A visible turn the app won't interrupt still counts as active until the app reports its end.
-        if (hung or time.time() > deadline) and not (claim and started and running):
+        if (limit.passed() or hung) and not (claim and started and running):
             if not started:
                 codex_desktop.codex_unqueue(thread)
             goal = codex_desktop.goal_status(thread)

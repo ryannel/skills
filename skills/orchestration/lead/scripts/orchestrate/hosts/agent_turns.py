@@ -93,6 +93,10 @@ def _run_turn(host: str, prof: dict, model: str, effort: str, worktree: Path, pr
         return False
 
     stop = {"stop": yield_turn} if role == "build" and runtime.LIVE else {}
+    if role == "build":
+        # A builder may run `merge` in the foreground, so stopping its turn would take the merge out of the queue.
+        # The wait is the queue's and says nothing about the builder, so the turn limit leaves it out.
+        stop["uncounted"] = lambda: registry.merge_waiting(worktree)
     code, stdout, stderr = processes.run_proc(args, worktree, timeout_s, env=env, watch=watch, **stop)
     if host == "antigravity":
         if code == 0 and not stdout.strip():

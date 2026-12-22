@@ -405,6 +405,28 @@ class MergeTurns(Repo):
         self.assertTrue(self.finish("c")["ok"])
         self.assertEqual(checks(), 1)
 
+    def test_a_builders_turn_isnt_stopped_while_its_merge_is_queued(self):
+        folder = self.enqueue("a", "a.txt")
+        tree = Path(agent_loop.read_json_file(folder / "a.json")["worktree"])
+        self.assertTrue(agent_loop.merge_waiting(tree))
+        self.assertFalse(agent_loop.merge_waiting(self.wt), "another worktree's merge")
+        seen = {}
+
+        def turn(args, cwd, timeout_s, **kw):
+            seen[len(seen)] = kw.get("uncounted")
+            return 0, "", ""
+        prof = agent_loop.profile(self.wt)
+        with mock.patch.object(agent_loop, "run_proc", side_effect=turn):
+            agent_loop.run_turn("claude", prof, "m", "medium", tree, "go", None, 30, "build")
+            agent_loop.run_turn("claude", prof, "m", "medium", tree, "go", None, 30, "review")
+        self.assertTrue(seen[0]())
+        self.assertIsNone(seen[1])
+        agent_loop.write_atomic(folder / "a.result", {"ok": True})
+        self.assertFalse(seen[0](), "it has its answer")
+        (folder / "a.result").unlink()
+        self.kill("a")
+        self.assertFalse(seen[0](), "its process has ended")
+
     def test_all_reset_paths_respect_a_surviving_attempt(self):
         base = agent_loop.head_commit(self.wt)
         batch = agent_loop.verify_tree(self.wt, agent_loop.BATCH_TREE, base)

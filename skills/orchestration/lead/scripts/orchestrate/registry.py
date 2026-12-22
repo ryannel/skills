@@ -98,6 +98,20 @@ def run_holder_info(worktree: Path, name: str) -> dict:
             "since": helpers.iso(rec.get("started_at"))}
 
 
+MERGE_QUEUE = "merge-queue"  # the folder of waiting merge requests, in the loop folder
+
+
+def merge_waiting(worktree: Path) -> bool:
+    """Whether a `merge` of this worktree is running and waiting for the merge queue's answer."""
+    here = worktree.resolve()
+    for path in (repository.loop_dir(worktree) / MERGE_QUEUE).glob("*.json"):
+        request = helpers.read_json_file(path) or {}
+        if Path(request.get("worktree") or "-").resolve() == here and processes.pid_alive(request.get("pid")) and \
+                not path.with_suffix(".result").exists():
+            return True
+    return False
+
+
 def active_builds(worktree: Path) -> list[dict]:
     return [r for r in live_loops(repository.repository_of(repository.git_common_dir(worktree)), clean=False,
                                   processes=False)[0]

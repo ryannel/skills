@@ -165,7 +165,7 @@ def repeated_findings(before: dict, after: dict) -> list[str]:
 def pending_merges(folder: Path) -> dict[str, float]:
     """The oldest live merge request in each worktree, including requests from older scripts."""
     merging: dict[str, float] = {}
-    for path in (folder / merge_queue.MERGE_QUEUE).glob("*.json"):
+    for path in (folder / registry.MERGE_QUEUE).glob("*.json"):
         req = helpers.read_json_file(path)
         if (req and req.get("worktree") and not path.with_suffix(".result").exists()
             and processes.pid_alive(req.get("pid"))):

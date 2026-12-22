@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.21": [
+        "The time a builder's `merge` waits in the merge queue no longer counts toward its turn limit. Before, a "
+        "builder that ran `merge` in the foreground was stopped at the limit while it waited, which took its request "
+        "out of the queue.",
+    ],
     "3.14.20": [
         "When a main-branch check fails since a commit that a Ready for Review work package landed, the package's "
         "reviewer is told, and can send it back to its builder with its items and their results as they are. You "

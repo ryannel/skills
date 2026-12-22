@@ -29,7 +29,6 @@ from orchestrate.merge import landing
 # most one check attempt; passing groups publish immediately and failed groups retain applicable diagnosis.
 # Record landings keep their separate lane. The queue lock chooses a driver; attempt leases protect checkouts
 # after that driver dies. Publication intents reconcile uncertain pushes before dead-request cleanup.
-MERGE_QUEUE = "merge-queue"
 QUEUE_POLL_S = 0.5  # how often a waiting `merge` looks for its result, or for the queue to run
 QUEUE_REPORT_S = 60  # how often a waiting `merge` looks at its place in the queue, printing it when it changes
 
@@ -45,7 +44,7 @@ def queue_position(folder: Path, rid: str) -> str:
 
 
 def queue_folder(worktree: Path) -> Path:
-    path = repository.loop_dir(worktree) / MERGE_QUEUE
+    path = repository.loop_dir(worktree) / registry.MERGE_QUEUE
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -109,7 +108,7 @@ def queue_merge(worktree: Path, prof: dict, check: bool, base: str) -> dict:
             if not request.exists():
                 return {"ok": False, "detail": "your merge request left the queue without a result, which happens "
                                                "only when someone removes it by hand; run merge again"}
-            handle = locks.take_file_lock(repository.loop_dir(worktree) / f"{MERGE_QUEUE}.lock")
+            handle = locks.take_file_lock(repository.loop_dir(worktree) / f"{registry.MERGE_QUEUE}.lock")
             if handle is None:
                 time.sleep(QUEUE_POLL_S)
                 continue

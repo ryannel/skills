@@ -86,7 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--effort", help="default: the settings' line for this kind of agent on the host, else high for a "
                                         "planner, else the settings' Effort, else medium")
         p.add_argument("--turn-timeout-hours", type=float, default=commandline.TURN_TIMEOUT_HOURS,
-                       help="stop a turn that runs longer than this and count it as failed (default %(default)g)")
+                       help="stop a turn that runs longer than this and count it as failed; the time a builder's "
+                            "`merge` waits in the merge queue doesn't count (default %(default)g)")
 
     run = sub.add_parser("run", help="build a module's next work package with a builder, then check and review it")
     run.add_argument("--module", required=True)
