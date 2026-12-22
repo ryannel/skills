@@ -42,6 +42,32 @@ class Continuity(Repo):
         self.git("worktree", "add", "-q", "-b", name, str(branch), ref)
         return branch
 
+    def test_a_status_main_gained_as_the_run_started_isnt_blamed_on_the_builder(self):
+        def pay(status, ready=()):
+            self.write_done([work_package("WP1", status, ["pass"])], module="PAY", ready=ready)
+            self.commit_all()
+        pay("in_progress")
+        builder = self.builder()
+        put(builder / "src.txt", "the builder's work")
+        self.git("add", "-A", where=builder)
+        self.git("commit", "-qm", "WATER WP1: start", where=builder)
+        catch_up, prompts = agent_loop.catch_up, []
+
+        def later(tree, prof, ref):
+            pay("ready_for_review", ["WP1"])  # the script records another module's result before the branch is rebased
+            caught = catch_up(tree, prof, agent_loop.tip(tree, prof))
+            self.assertEqual(caught["result"], "rebased", caught)
+            return caught
+
+        def turn(host, prof, model, effort, tree, prompt, session, timeout, **kwargs):
+            prompts.append(prompt)
+            return 0, "s1", "BLOCKED needs_context: no trace", "", model
+        with mock.patch.object(agent_loop, "catch_up", side_effect=later), \
+                mock.patch.object(agent_loop, "run_turn", side_effect=turn):
+            self.run_loop(worktree=str(builder))
+        self.assertEqual(len(prompts), 1)
+        self.assertNotIn("haven't merged yet set", prompts[0])
+
     def test_message_joins_the_next_prompt_after_a_session_change(self):
         prompts = []
 

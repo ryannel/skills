@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.22": [
+        "A run no longer tells its builder to undo a status the script set. When the main branch gained a Ready for "
+        "Review or Done while a run was starting, the builder was told its own commits had set it, and to put another "
+        "module's work package back to in_progress.",
+    ],
     "3.14.21": [
         "The time a builder's `merge` waits in the merge queue no longer counts toward its turn limit. Before, a "
         "builder that ran `merge` in the foreground was stopped at the limit while it waited, which took its request "

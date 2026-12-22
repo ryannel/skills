@@ -871,7 +871,8 @@ def cmd_run(a: argparse.Namespace) -> None:
         script_note = not_ready_message(state["not_ready_reasons"],
                                         repository.loop_dir(worktree) / "verify" / stem.upper() if ran else None)
     else:
-        base = repository.git(worktree, "merge-base", "HEAD", start_tip).stdout.strip()
+        # The branch may have been rebased since `start_tip` was read, onto a tip with newer records of the script's.
+        base = repository.git(worktree, "merge-base", "HEAD", repository.base_ref(prof)).stdout.strip()
         if base and (found := item_checks.states_set(worktree, prof, base)):
             # a branch from before 2.1.0: its builder set the status in a commit that hasn't merged
             script_note = item_checks.state_refusal(found, old_branch=True)
