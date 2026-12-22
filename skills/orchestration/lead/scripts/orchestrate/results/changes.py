@@ -6,6 +6,10 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.24": [
+        "When the process running a merge group's check stops, such as a builder you pause, the other branches in the "
+        "group keep their place and the check runs again. Before, they all ended unjudged and had to merge again.",
+    ],
     "3.14.23": [
         "When `run` rebases a builder's branch onto new plan files, work packages the branch never changed are taken "
         "from the main branch as they are. Before, results that a review or a planner had cleared since the branch "

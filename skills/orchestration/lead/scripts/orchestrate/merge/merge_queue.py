@@ -378,6 +378,9 @@ TURN_VERSION = 1
 # How many times the main branch may move under a group before its requests end unjudged. A displaced group keeps its
 # place in line, so this many in a row means main is moving faster than the check runs, and the lead should know.
 FRESHNESS_BUDGET = 12
+# How many times the process running a group's check may stop during it before the group ends unjudged. A stopped
+# builder says nothing about the group, so the check runs again; a check that itself stops its process has to end.
+DRIVER_STOPS = 3
 
 
 def turn_task(requests: list[dict], budget: int = FRESHNESS_BUDGET, after: list | None = None,
@@ -416,8 +419,6 @@ def turn_take_over(state: dict, waiting: list[dict]) -> None:
     assigned = {r["id"] for task in state["tasks"] for r in task["requests"]}
     spare = [r for r in waiting if r["id"] not in assigned]
     for task in state["tasks"]:
-        if task.get("inflight") and len(task["requests"]) > 1:
-            continue  # its driver died during the check, so the group ends unjudged; the new request starts afresh
         for old in list(task["requests"]):
             new = None if old["id"] in live else next((r for r in spare if same_request(r, old)), None)
             if new is None:
@@ -428,8 +429,6 @@ def turn_take_over(state: dict, waiting: list[dict]) -> None:
                              for r, prior, head in task.get("built", [])]
             for other in state["tasks"]:
                 other["after"] = [new["id"] if rid == old["id"] else rid for rid in other.get("after", [])]
-            if task.pop("inflight", None):  # the check died with its driver: the place is kept, and it runs again
-                task.update(phase="prepare", attempts=[], baseline=[])
 
 
 def turn_unjudged(detail: str) -> dict:
@@ -687,11 +686,14 @@ def turn_advance(worktree: Path, folder: Path, path: Path, state: dict, task: di
     prof = task["requests"][0]["setup"]
     tip = repository.tip(worktree, prof)
     partition_after_rebuild = False
-    if task.get("inflight"):
-        turn_result(folder, task["requests"], turn_unjudged(
-            f"The previous merge driver stopped during a check. Retained evidence: {path.parent}"))
-        turn_finish(worktree, state, task)
-        return
+    if task.pop("inflight", None):  # the process running this group's check stopped before the check ended
+        task["driver_stops"] = task.get("driver_stops", 0) + 1
+        if task["driver_stops"] >= DRIVER_STOPS:
+            turn_result(folder, task["requests"], turn_unjudged(
+                f"The process running this check stopped during it {DRIVER_STOPS} times. Retained evidence: "
+                f"{path.parent}"))
+            turn_finish(worktree, state, task)
+            return
     if task["phase"] != "prepare" and tip != task["base"]:
         changed = repository.git(worktree, "diff", "--name-only", task["base"], tip, "--", ".",
                                  f":(exclude){prof.get('plans') or 'docs/plans'}/").stdout.strip()

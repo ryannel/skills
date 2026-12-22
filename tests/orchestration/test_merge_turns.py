@@ -405,6 +405,40 @@ class MergeTurns(Repo):
         self.assertTrue(self.finish("c")["ok"])
         self.assertEqual(checks(), 1)
 
+    def stop_driver(self):
+        """A turn whose process stops during the check."""
+        with mock.patch.object(agent_loop, "merge_test_attempt", side_effect=RuntimeError("stopped")):
+            with self.assertRaisesRegex(RuntimeError, "stopped"):
+                self.turn()
+
+    def test_a_group_keeps_its_place_when_the_process_running_its_check_stops(self):
+        checks = self.counted()
+        for name in "abc":
+            self.enqueue(name, f"{name}.txt")
+        self.stop_driver()
+        self.kill("a")  # a's builder ran the check, and was stopped
+        self.enqueue("later", "later.txt")
+        self.turn()
+        self.assertEqual([self.result(n) and self.result(n)["ok"] for n in ("b", "c", "later")], [True, True, None])
+        self.assertFalse(self.landed("a.txt"))
+        self.assertEqual(checks(), 1)
+
+    def test_a_failure_before_the_process_stopped_still_counts(self):
+        checks = self.counted("test ! -f bad")
+        self.enqueue("a", "bad")
+        self.turn()
+        self.stop_driver()
+        self.assertTrue(self.finish("a")["rejected"])
+        self.assertEqual(checks(), 3)  # the branch twice and main once
+
+    def test_a_check_that_keeps_stopping_its_process_ends_unjudged(self):
+        self.counted()
+        self.enqueue("a", "a.txt")
+        for _ in range(agent_loop.DRIVER_STOPS):
+            self.stop_driver()
+        self.assertIn("stopped during it 3 times", self.finish("a")["detail"])
+        self.assertFalse(self.landed("a.txt"))
+
     def test_a_builders_turn_isnt_stopped_while_its_merge_is_queued(self):
         folder = self.enqueue("a", "a.txt")
         tree = Path(agent_loop.read_json_file(folder / "a.json")["worktree"])
