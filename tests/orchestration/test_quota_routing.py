@@ -150,6 +150,26 @@ class Launches(support.Repo):
         self.assertTrue(paused["routing_unavailable"], paused)
         self.assertEqual(len(self.calls()), before)
 
+    def test_a_label_carries_from_the_planner_to_its_work_packages_and_design_review(self):
+        said = ("--said", "Codex may do the demo's plans and reviews")
+        saved = self.cli("settings", "--set", "Routing", "Everything | claude |\nPlanner, Reviewer for demo | codex |",
+                         *said)
+        self.assertEqual(saved["result"], "SAVED", saved)
+        self.assertEqual({x["work"]: x["host"] for x in saved["reads_as"]["now"]}, {
+            "planner": "claude", "builder": "claude", "reviewer": "claude", "design reviewer": "claude",
+            "planner for demo": "codex", "reviewer for demo": "codex", "design reviewer for demo": "codex"})
+        planned = self.cli("plan", "--task", "plan PAY", "--label", "demo", "--one-step")
+        self.assertEqual((planned["result"], planned["routed"]["host"]), ("PLANNED", "codex"), planned)
+        prof = agent_loop.profile(self.wt)
+        record = json.loads(agent_loop.show(self.wt, agent_loop.base_ref(prof), agent_loop.record_rel(prof, "PAY")))
+        self.assertEqual(record["tasks"][-1]["label"], "demo")
+        self.assertEqual({e.get("label") for e in record["work_packages"].values()}, {"demo"})
+        first = next(iter(record["work_packages"]))
+        for work_package in (first, "design"):
+            self.assertIn("demo", agent_loop.work_names(self.wt, prof, "PAY", work_package))
+        plain = self.cli("plan", "--task", "plan PAY", "--module", "PAY", "--one-step")
+        self.assertEqual(plain["routed"]["host"], "claude", plain)
+
     def test_all_out_builder_leaves_the_message_for_its_next_turn(self):
         for host in ("codex", "claude"):
             self.reading(host, 100)

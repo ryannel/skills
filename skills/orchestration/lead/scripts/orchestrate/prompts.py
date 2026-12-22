@@ -332,7 +332,8 @@ def binding(prof: dict, role: str, mid: str = "", work_package: dict | None = No
                 "them uncommitted, because the script checks what you changed and merges it itself.")
     else:
         text = (f"Every item of {mid} has to pass with evidence, and the work has to be "
-                f"merged with `python3 {config.LOOP} merge --worktree .`. In {done}, change only {mid}'s items' "
+                f"merged with `python3 {config.LOOP} background -- python3 {config.LOOP} merge --worktree .`, which "
+                f"keeps its place in the merge queue if your turn ends first. In {done}, change only {mid}'s items' "
                 "`builder_result` and `evidence`; the script sets the status.")
         if not lead_spoke:
             for line in [*needs_rules(work_package, headless), access_rule(prof)]:

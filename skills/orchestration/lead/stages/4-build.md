@@ -41,6 +41,12 @@ by itself once the quota is back. A host whose program keeps failing to start ag
 again, because the cause, such as a signed-out program, may need you or the user to fix it. When every host is out,
 the result says so, and the choice to wait or to add a host is the user's.
 
+When the user says where work should go, such as "use Antigravity until it runs out, then Claude", save it as the
+routing plan and leave the Agents table alone, so each model's setup is there when they want it back. `routing --help`
+shows the rows. Then tell them, from the result, where work goes now and what changes next, because a phrase like
+"until Wednesday" can be read two ways. When one request needs a rule of its own, give its planner a `--label` that a
+row can name, and the work packages it adds follow that row wherever they land.
+
 A banked reset is a reset of a usage window that Codex or Claude gives the user to redeem when they choose, and it
 expires. Only the user redeems one, so never try to. What you do is plan for it: when one nears its expiry and the
 pace of the work leaves it worth little, a wake carries its plan (`reset_plans` in `flow` and `quota`), with what it

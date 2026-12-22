@@ -57,7 +57,9 @@ in the work package's `quality_bar`, or an `ask`, a question a reviewer answers 
    sees the same files there, so leave evidence uncommitted. Commit the code, the plan files you change, and
    anything a test or a check reads.
 2. The work is merged with `merge --worktree .`, with the work package's `status` left `in_progress`. `merge` is the
-   only way into the main branch, because it tests your work on top of every other builder's before it goes in.
+   only way into the main branch, because it tests your work on top of every other builder's before it goes in. That
+   can take longer than your turn may, so start it with `background`, which keeps its place in the queue, and `wait`
+   for its answer.
 3. `LOG.md` has an entry of a few lines on what you did, with what you verified kept apart from what you think is
    probably true. Longer notes go in the working folder, linked from the entry. Leave status out of the plan files,
    because the script writes it to the user's status page.

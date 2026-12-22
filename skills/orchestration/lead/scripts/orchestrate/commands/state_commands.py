@@ -324,6 +324,7 @@ def settings_set(a: argparse.Namespace, worktree: Path) -> None:
     its own carrying the user's words, merged as the script merges plan files (pushed under `Merge: push`). Settings
     are the user's choices, so it refuses inside a session the script started, and wants their words."""
     label, value = a.set
+    shown = "; ".join(line.strip() for line in value.splitlines() if line.strip())
     if os.environ.get("ORCHESTRATE_ROLE"):
         raise SystemExit("error: settings --set records the user's choice, so the lead runs it, not a session the "
                          "script started")
@@ -346,13 +347,15 @@ def settings_set(a: argparse.Namespace, worktree: Path) -> None:
             raise settings.SettingRefused(str(e)) from None
         if check := re.fullmatch(r"main-branch check (\S+)", label.strip(), re.IGNORECASE):
             reads.update(now["main_checks"].get(check.group(1)) or {})
+        elif label.strip().lower() == "routing":
+            reads.update(routing.routing_now(now, worktree))
         elif (line := evidence.profile_value(after, label)) is not None and line != value.strip():
             reads["value"] = line
         return [config.PROFILE_FILE]
 
     try:
         ok, detail = landing.loop_write(worktree, prof, "_settings", change,
-                                        f"Settings: {label}: {value}"[:200] + f"\n\nThe user said: {a.said.strip()}",
+                                        f"Settings: {label}: {shown}"[:200] + f"\n\nThe user said: {a.said.strip()}",
                                         trailer=False)
     except settings.SettingRefused as e:
         main_branch_checks.own_status("REFUSED", 1, label=label, value=value, problems=[str(e)])

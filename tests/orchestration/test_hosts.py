@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta
 from unittest import mock
 from pathlib import Path
 
@@ -383,6 +384,111 @@ class Routing(QuotaDir):
             self.assertEqual(agent_loop.route(self.prof, "build", worktree=Path("."))["host"], "claude")
             row["stderr"] = "Authentication failed. Please log in."
             self.assertEqual(agent_loop.route(self.prof, "build", worktree=Path("."))["host"], "codex")
+
+    def plan(self, rows, **caps):
+        """Routes over an Agents table with every cell filled, by a routing plan of these rows."""
+        text = agent_loop.set_routing("""## Agents
+| Role | Codex | Claude | Antigravity |
+|---|---|---|---|
+| Planner | gpt-6.3-astra high | claude-fable-5-2 high | gemini-4-carbon high |
+| Builder | gpt-6.3-astra low | claude-opus-5-6 low | gemini-4-neon medium |
+| Reviewer | gpt-6.3-astra high | claude-opus-5-6 high | gemini-4-carbon high |
+""", rows)
+        problems = []
+        hosts = set(agent_loop.BUILT_IN_HOSTS)
+        self.prof["agents_table"] = agent_loop.agents_table(text, hosts, problems)
+        self.prof["roles"] = agent_loop.merge_roles({}, self.prof["agents_table"])
+        self.prof["routing_plan"] = agent_loop.routing_plan(text, hosts, self.prof["agents_table"], problems)
+        self.prof["builders_by_host"] = caps
+        return problems
+
+    def goes(self, role="build", **kw):
+        return agent_loop.route(self.prof, role, **kw)["host"]
+
+    def readings(self, **used):
+        for host in agent_loop.BUILT_IN_HOSTS:
+            self.reading(host, used.get(host, 10), 100)
+
+    def test_one_host_until_it_is_finished_then_the_next_and_none_on_a_blocked_one(self):
+        day = lambda n: (datetime.now() + timedelta(days=n)).strftime("%Y-%m-%d %H:%M")
+        rows = "Everything | antigravity, then claude, then codex |\nEverything | not codex | until "
+        self.assertEqual(self.plan(rows + day(1)), [])
+        self.readings(antigravity=90)
+        for role in ("plan", "build", "review", "design"):
+            self.assertEqual(self.goes(role), "antigravity")
+        self.readings(antigravity=97)
+        self.assertEqual(self.goes(), "claude")
+        self.assertEqual(self.goes(stick="antigravity"), "claude")
+        self.assertEqual(self.goes(pinned="codex"), "codex", "--host still sends one run by hand")
+        self.readings(antigravity=97, claude=97)
+        out = agent_loop.route(self.prof, "build")
+        self.assertIsNone(out["host"])
+        self.assertIn("antigravity, then claude", out["why"])
+        self.assertEqual(agent_loop.hosts_in_use(self.prof), {"antigravity", "claude"})
+        self.plan(rows + day(-1))
+        self.assertEqual(self.goes(), "codex", "the block has ended")
+        self.readings()
+        self.assertEqual(self.goes(stick="claude"), "claude", "work stays where it began")
+
+    def test_an_even_split_takes_turns_and_named_models_plan_and_review(self):
+        self.assertEqual(self.plan("Everything | antigravity and claude evenly |\nPlanner | claude-fable-5-2 |\n"
+                                   "Reviewer | gemini-4-carbon |"), [])
+        self.readings(claude=90)
+        self.enterContext(mock.patch.object(agent_loop, "loop_dir", return_value=hq.STATE_DIR))
+        got = [self.goes(worktree=Path("."), piece=f"WATER WP{n}") for n in range(4)]
+        self.assertEqual(sorted(got[:2]), ["antigravity", "claude"])
+        self.assertEqual(got[:2], got[2:])
+        self.assertEqual(self.goes(worktree=Path("."), piece="WATER WP2"), got[2], "a restart is the same piece")
+        self.assertEqual(self.goes(worktree=Path(".")), self.goes(worktree=Path(".")), "a look takes no turn")
+        self.assertEqual([self.goes(r) for r in ("plan", "review", "design")], ["claude", "antigravity", "antigravity"])
+        self.readings(claude=97)
+        self.assertEqual({self.goes(worktree=Path("."), piece=f"FOG WP{n}") for n in range(3)}, {"antigravity"})
+        self.assertIsNone(self.goes("plan"), "with no second choice, planning waits for Fable")
+
+    def test_a_lower_row_overrides_and_a_name_limits_it(self):
+        self.assertEqual(self.plan("Everything | claude |\nPlanner, Reviewer for demo, FOG WP2 | antigravity, then codex |"), [])
+        self.readings(antigravity=97)
+        self.assertEqual(self.goes("review"), "claude")
+        self.assertEqual(self.goes("review", work={"fog", "fog wp1", "demo"}), "codex")
+        self.assertEqual(self.goes("review", work={"fog", "fog wp2"}), "codex")
+        self.assertEqual(self.goes("build", work={"demo"}), "claude")
+
+    def test_a_block_alone_leaves_the_rest_to_the_quota(self):
+        self.assertEqual(self.plan("Everything | not claude |"), [])
+        self.readings(claude=0, codex=60)
+        self.assertEqual(self.goes(), "antigravity")
+
+    def test_work_waits_for_a_busy_host_instead_of_spending_the_next_ones_quota(self):
+        self.plan("Everything | antigravity, then claude |", antigravity=1)
+        self.readings()
+        with mock.patch.object(agent_loop, "builders_on", return_value={"antigravity": 1}):
+            got = agent_loop.route(self.prof, "build")
+        self.assertIsNone(got["host"])
+        self.assertIn("cap of 1", got["why"])
+
+    def test_a_launch_that_cant_read_quota_keeps_to_the_plan(self):
+        self.plan("Everything | antigravity |")
+        self.prof.update(models=dict(agent_loop.DEFAULT_MODELS), default_host="claude")
+        a = argparse.Namespace(host=None, model=None, effort=None, why=None, worktree=None)
+        with mock.patch.object(agent_loop, "route", side_effect=RuntimeError("broken")):
+            self.assertEqual(agent_loop.resolve(a, self.prof, "build")[0], "antigravity")
+
+    def test_a_row_that_cant_work_says_why(self):
+        for row, why in (("Everything | gemni |", "'gemni' isn't a host"), ("Bilder | claude |", "Work is Everything"),
+                         ("Builder | gemini-4-carbon |", "builder cell"), ("Everything | |", "names no host"),
+                         ("Everything | claude | until Wednesday", "2026-12-23 00:00")):
+            [problem] = self.plan(row)
+            self.assertIn(why, problem)
+
+    def test_setting_the_rows_replaces_them_and_a_dash_removes_them(self):
+        base = "# S\n\n## Agents\n\n| Role | Claude |\n|---|---|\n| Builder | m |\n\n## Targets\nweb\n"
+        once = agent_loop.set_setting_line(base, "Routing", "Everything | claude |")
+        twice = agent_loop.set_setting_line(once, "Routing", "Builder | claude | until 2027-01-01")
+        self.assertIn("## Routing\n\n| Work    | Goes to | When             |\n", twice)
+        self.assertNotIn("Everything", twice)
+        self.assertLess(twice.index("## Routing"), twice.index("## Targets"))
+        self.assertEqual(agent_loop.set_setting_line(twice, "Routing", "-"), base)
+        self.assertEqual(agent_loop.set_setting_line(base, "Routing", "-"), base)
 
 
 class Catalogue(Clean):

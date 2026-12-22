@@ -409,7 +409,8 @@ def fill_builders(worktree: Path, prof: dict, look: dict, started: dict) -> list
         recovered_host = False
         if (last or {}).get("routing_unavailable"):
             role = {"ready_for_review": "review", "design_not_approved": "design"}.get(status, "build")
-            picked = routing.try_route(prof, role, worktree=worktree, supervised=True)
+            picked = routing.try_route(prof, role, worktree=worktree, supervised=True, work=routing.work_names(
+                worktree, prof, stem, "design" if role == "design" else step.get("work_package")))
             recovered_host = bool((picked or {}).get("host"))
         if not (routine_steps.routine_start(last, stem,
                                             prof) or recovered_main
@@ -490,6 +491,9 @@ def fill_planners(worktree: Path, prof: dict, look: dict, started: dict) -> list
         later = step.get("later") or [step.get("work_package")]
         if tried.get(stem) == later:
             continue
+        if (routing.try_route(prof, "plan", worktree=worktree, supervised=True,
+                              work=routing.work_names(worktree, prof, stem)) or {}).get("all_out"):
+            continue  # it is planned once a host opens
         tried[stem] = later
         main = repository.main_checkout(worktree)
         argv = [sys.executable, str(config.LOOP), "plan", "--worktree", str(main),

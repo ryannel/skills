@@ -147,15 +147,7 @@ def merge_times(worktree: Path, start: float) -> dict:
                 continue
             rows.append({"asked_s": float(j["started_s"]), "done_s": ended, "ok": code == 0})
     minutes = [(float(r["done_s"]) - float(r["asked_s"])) / 60 for r in rows]
-    # Which tests failed merges, counted once per merge, so a lead can see a failure worth catching before the queue.
-    tests: dict = {}
-    for r in rows:
-        if not r.get("ok"):
-            for name in {item_checks.failure_test_name(t) for t in r.get("failed_tests") or []}:
-                tests[name] = tests.get(name, 0) + 1
-    common = sorted(tests.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
     return {"source": source, **helpers.spread(minutes), "failed": sum(not r.get("ok") for r in rows),
-            **({"failed_tests": [{"test": t, "merges": n} for t, n in common]} if common else {}),
             "conflicts": sum(bool(r.get("conflicts")) for r in rows),
             "main_broken": sum(bool(r.get("main_broken")) for r in rows),
             "batched": sum(int(r.get("batch") or 1) > 1 for r in rows)}
@@ -224,7 +216,6 @@ LOW_PASS_RATE = 1 / 3  # fewer reviews than this share passing is a sign; about 
 LOW_PASS_MIN_REVIEWS = 4  # fewer reviews than this say too little about the rate
 PLANNING_CHURN_RATIO = 1.0  # planner and design-review turns at least this many times the builder turns is a sign
 PLANNING_CHURN_MIN_TURNS = 6  # fewer planning turns than this is a module or two being planned, not churn
-QUEUE_FAILURE_MERGES = 3  # a test that failed this many merges in the window is a sign
 
 
 def flow_signs(f: dict) -> list[str]:
@@ -244,12 +235,6 @@ def flow_signs(f: dict) -> list[str]:
     if m.get("count") and (m["failed"] / m["count"]) >= 0.25:
         out.append(f"{m['failed']} of {m['count']} merges failed ({m['conflicts']} on conflicts, "
                    f"{m['main_broken']} on a main branch that failed on its own)")
-    if (top := (m.get("failed_tests") or [None])[0]) and top["merges"] >= QUEUE_FAILURE_MERGES:
-        # Each failed merge costs a turn of the test command and sends the builder back. A failure the queue keeps
-        # finding is often cheap to find in the builder's own worktree first.
-        out.append(f"`{top['test']}` failed {top['merges']} of the {m['failed']} failed merges; if a quick command "
-                   "finds it, the `Pre-queue check:` setting can run it in the builder's worktree before the branch "
-                   "joins the queue")
     if t.get("count") and t["p90_min"] >= 15:
         out.append(f"the test command is slow: a median {t['median_min']} min, 90th percentile {t['p90_min']} min, "
                    f"over {t['count']} runs, and every merge waits for it")

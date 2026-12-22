@@ -155,6 +155,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="limit the planner to one module's folder in the plans folder, and the files outside the "
                            "plans folder and the project files beside the module folders, so it runs beside planners "
                            "of other modules. Without it, the planner may change any file and runs alone")
+    plan.add_argument("--label", help="a name for this request, which the work packages it adds keep, so a row of the "
+                      "routing plan can say where they go")
     plan.add_argument("--merge-kept", metavar="BRANCH",
                       help="merge the plan an earlier turn on this task left on BRANCH, without a new planner turn, "
                            "when it couldn't merge only because the main branch failed its test command on its own")
@@ -295,6 +297,9 @@ def build_parser() -> argparse.ArgumentParser:
     quota.add_argument("--budget", type=float, default=120.0, help="seconds to spend reading rollouts")
     quota.add_argument("--json", action="store_true", help="the full report, as JSON")
     quota.set_defaults(func=model_commands.cmd_quota)
+    route = sub.add_parser("routing", help="where each kind of new work goes now and why, and what changes next")
+    route.add_argument("--worktree", default=".")
+    route.set_defaults(func=model_commands.cmd_routing)
     models = sub.add_parser("models", help="show the model catalogue: what each model is for, its efforts and list "
                             "price, and what in the Agents table is out of date")
     models.add_argument("--worktree", help="also check this project's Agents table against the catalogue")

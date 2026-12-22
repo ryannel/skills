@@ -245,7 +245,8 @@ def cmd_run(a: argparse.Namespace) -> None:
                 previous.get("thread") and not a.fresh else None
             unavailable = None
             try:
-                host, model, effort = launching.resolve(a, prof, "build", stick=stick)
+                host, model, effort = launching.resolve(a, prof, "build", stick=stick, module=stem,
+                                                        work_package=step.get("work_package"))
             except routing.NoRoute as e:
                 # Local checks and reviews can proceed while every builder is unavailable.
                 unavailable = e.fields
@@ -541,7 +542,7 @@ def cmd_run(a: argparse.Namespace) -> None:
     resumable = host in config.BUILT_IN_HOSTS
 
     def routed_away() -> str | None:
-        return routing.failover_host(prof, "build", host, worktree)
+        return routing.failover_host(prof, "build", host, worktree, routing.work_names(worktree, prof, stem, mid))
 
     def floor_next(moved: str | None, refused_model: bool = False) -> dict:
         failed = (f"{host} refused the model {model}" if refused_model else

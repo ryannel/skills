@@ -95,6 +95,15 @@ def cmd_models(a: argparse.Namespace) -> None:
     print("\n".join(lines))
 
 
+def cmd_routing(a: argparse.Namespace) -> None:
+    worktree = Path(a.worktree).resolve()
+    prof = settings.profile(worktree, strict=True)
+    if not prof["agents_table"]:
+        emit.emit("REFUSED", problems=["routing chooses among the cells of the settings' Agents table, and this project "
+                                       "has none"])
+    emit.emit("ROUTING", **routing.routing_now(prof, worktree))
+
+
 def cmd_quota(a: argparse.Namespace) -> None:
     if a.plan:
         action, rid = a.plan

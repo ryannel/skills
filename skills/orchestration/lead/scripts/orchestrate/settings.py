@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import delivery_history
@@ -139,6 +140,88 @@ def agents_table(text: str, hosts: set, problems: list) -> dict:
     if "design" not in out["allowed"] and "review" in out["allowed"]:
         out["allowed"]["design"] = list(out["allowed"]["review"])
     return out
+
+
+ROUTING_SECTION = re.compile(r"^##[ \t]+Routing[ \t]*$(.*?)(?=^##[ \t]|\Z)", re.M | re.S)
+ROUTING_KINDS = {"everything": ("plan", "build", "review", "design"), "planner": ("plan",), "builder": ("build",),
+                 "reviewer": ("review", "design"), "design reviewer": ("design",)}
+
+
+def routing_plan(text: str, hosts: set, table: dict, problems: list) -> list[dict]:
+    """The settings' `## Routing` table, which says where work goes now, while the Agents table says how each model is
+    used. Each row is {"row": its text, "roles", "names": the modules, work packages or labels it is limited to, "from"
+    and "until": times or None}, with either "not": the hosts it keeps work off, or "order": the hosts in turn, each
+    step {"hosts": {role: [host]}, "evenly"}. A blank Agents cell still keeps that kind of agent off that host."""
+    section = ROUTING_SECTION.search(text)
+    out = []
+    for line in (section.group(1).splitlines() if section else []):
+        cells = [re.sub(r"\*\(.*?\)\*", "", c).replace("`", "").strip() for c in line.strip().strip("|").split("|")]
+        if not line.strip().startswith("|") or cells[0].lower() == "work" or set("".join(cells)) <= set("-: ") or \
+                evidence.PLACEHOLDER.search(line):
+            continue
+        work, goes, when = (cells + ["", ""])[:3]
+        row = {"row": f"{work}: {goes}" + (f", {when}" if when else ""), "from": None, "until": None}
+        wrong = lambda why: problems.append(f"Routing: {row['row']!r}: {why}")
+        kinds, _, names = re.sub(r"\s+", " ", work).partition(" for ")
+        kinds = [re.sub(r"s$", "", k.strip().lower()) for k in re.split(r",| and ", kinds) if k.strip()]
+        if not kinds or any(k not in ROUTING_KINDS for k in kinds):
+            wrong("Work is Everything, or Planner, Builder, Reviewer or Design reviewer, and may go on to name modules, "
+                  "work packages or labels, as in `Reviewer for WATERS, LIGHTING WP3`")
+            continue
+        row["roles"] = sorted({r for k in kinds for r in ROUTING_KINDS[k]})
+        row["names"] = [n.strip().casefold() for n in names.split(",") if n.strip()]
+        times = re.fullmatch(r"(?:from (.+?))?\s*(?:until (.+))?", when, re.IGNORECASE)
+        try:
+            for key, value in zip(("from", "until"), times.groups()):
+                row[key] = datetime.fromisoformat(value.strip()).timestamp() if value else None
+        except (AttributeError, ValueError):
+            wrong("When is empty, or `from` a time, `until` a time or both, each written as 2026-12-23 00:00 in this "
+                  "computer's time zone")
+            continue
+
+        def cells_for(name: str, role: str) -> list[str]:
+            """The hosts `name`, a host or a model, stands for in this kind of agent's row of the Agents table."""
+            models = (table.get("roles") or {}).get(role) or (table.get("roles") or {}).get("review") or {}
+            return [h for h in (table.get("allowed") or {}).get(role, [])
+                    if name == h or name == models["hosts"][h]["model"].lower()]
+        listed = lambda part: [n.strip().lower() for n in re.split(r",|\band\b|\bor\b", part) if n.strip()]
+        known = hosts | {c["model"].lower() for r in (table.get("roles") or {}).values() for c in r["hosts"].values()}
+        blocked = re.fullmatch(r"not (.+)", goes, re.IGNORECASE)
+        steps = [blocked.group(1)] if blocked else re.split(r",?\s*\bthen\b", goes, flags=re.IGNORECASE)
+        parts = [(listed(re.sub(r"\bevenly\b", "", s, flags=re.IGNORECASE)), "evenly" in s.lower()) for s in steps]
+        if unknown := [n for names_, _ in parts for n in names_ if n not in (hosts if blocked else known)]:
+            wrong(f"{unknown[0]!r} isn't a host" + ("" if blocked else " or a model in the Agents table"))
+        elif not all(names_ for names_, _ in parts):
+            wrong("Goes to names no host")
+        elif blocked:
+            out.append({**row, "not": parts[0][0]})
+        else:
+            row["order"] = [{"hosts": {r: [h for n in names_ for h in cells_for(n, r)] for r in row["roles"]},
+                             "evenly": evenly} for names_, evenly in parts]
+            if empty := [r for r in row["roles"] if not any(s["hosts"][r] for s in row["order"])]:
+                wrong(f"none of these hosts has a {ROLE_NAMES[empty[0]]} cell in the Agents table")
+            else:
+                out.append(row)
+    return out
+
+
+def set_routing(text: str, value: str) -> str:
+    """ORCHESTRATE.md with its Routing table replaced by the rows in `value`, one to a line as `Work | Goes to | When`.
+    An empty value or `-` removes the section, and routing goes by the Agents table alone."""
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in value.splitlines() if line.strip()]
+    rows = [(r + ["", ""])[:3] for r in rows if r[0].lower() != "work" and not set("".join(r)) <= set("-: ")]
+    section = ROUTING_SECTION.search(text)
+    if not section and not rows:
+        return text
+    start, end = section.span() if section else [agents.end() if (agents := AGENTS_SECTION.search(text)) else len(text)] * 2
+    before, after = text[:start].rstrip("\n") + "\n\n", text[end:]
+    if not rows:
+        return before + after
+    rows.insert(0, ["Work", "Goes to", "When"])
+    widths = [max(len(r[i]) for r in rows) for i in range(3)]
+    lines = ["| " + " | ".join(c.ljust(w) for c, w in zip(r, widths)) + " |" for r in rows]
+    lines.insert(1, "|" + "|".join("-" * (w + 2) for w in widths) + "|")
+    return before + "## Routing\n\n" + "\n".join(lines) + "\n" + ("\n" + after if after else "")
 
 
 ROLE_NAMES = {"plan": "planner", "build": "builder", "review": "reviewer", "design": "design reviewer"}
@@ -297,6 +380,7 @@ def profile(worktree: Path, strict: bool = False, missing_ok: bool = False, flat
             out["hosts"][name] = command
     out["roles"] = role_lines(text, {*config.BUILT_IN_HOSTS, *out["hosts"]}, problems)
     out["agents_table"] = agents_table(text, {*config.BUILT_IN_HOSTS, *out["hosts"]}, problems)
+    out["routing_plan"] = routing_plan(text, {*config.BUILT_IN_HOSTS, *out["hosts"]}, out["agents_table"], problems)
     conflicts: list = []
     out["roles"] = merge_roles(out["roles"], out["agents_table"], conflicts)
     runtime.WARNINGS.extend(c for c in conflicts if c not in runtime.WARNINGS)
@@ -579,6 +663,14 @@ SETTINGS_TEMPLATE = """\
 
 *(script: optional; the lead agrees it with the user before the first build, from `models`. A column is a host the project may use and a cell the model and effort one kind of agent runs on it; `-` or a blank keeps that kind of agent off that host. Every filled cell in a row is a choice the user has agreed to, so a launch that names no host is routed: to the host that would otherwise lose the most quota at its next reset, or one the user agreed a banked-reset plan for. Add `backup` after a cell's model and effort to use it for new work only when no unmarked cell can take the work. Routing skips exhausted windows, recent launch failures, missing CLIs and builder caps. An available builder can resume its session on either a primary or backup host. `run --host` and `plan --host` need `--why` where the table can route; the pin still yields when that launch is unavailable. Drop the columns of hosts the user doesn't use; one column runs everything there, as before. `settings --set 'Agents Builder Codex' 'gpt-6.2-sol high'` sets one cell)*
 
+## Routing
+
+| Work       | Goes to                    | When |
+|------------|----------------------------|------|
+| Everything | <antigravity, then claude> |      |
+
+*(script: optional; where work goes now, when the user wants something other than the host that would lose the most quota. The Agents table stays filled in for the hosts this leaves out. A lower row overrides the ones above it, and a `not` row holds whatever the others say. `routing --help` gives what each column can say)*
+
 ## Starting from a clean clone
 <how a new worktree gets to a running product: the setup command, seed data and test accounts, the services it
 needs, where secrets come from, and how two worktrees avoid sharing a port or a database>
@@ -697,8 +789,10 @@ def set_agents_cell(text: str, role: str, host: str, value: str) -> str:
 def set_setting_line(text: str, label: str, value: str) -> str:
     """ORCHESTRATE.md with its `label` line set to `value`, adding the line after the last settings line if it has
     none. A note in *(...)* after the old value is dropped with it. `Agents <Role> <Host>`, such as `Agents Builder
-    Codex`, sets one cell of the Agents table instead, and so does `<Host> <role>`, such as `Antigravity builder`, when
+    Codex`, sets one cell of the Agents table instead, `Routing` replaces the routing plan's rows, and so does `<Host> <role>`, such as `Antigravity builder`, when
     the settings have an Agents table."""
+    if label.strip().lower() == "routing":
+        return set_routing(text, value)
     if m := AGENTS_CELL.match(label.strip()):
         return set_agents_cell(text, m.group(1), m.group(2), value)
     if (m := HOST_ROLE_LINE.match(label.strip())) and AGENTS_SECTION.search(text):

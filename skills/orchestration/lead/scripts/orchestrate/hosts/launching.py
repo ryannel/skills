@@ -142,7 +142,8 @@ def check_host_pin(a: argparse.Namespace, prof: dict, role: str) -> None:
 
 
 def resolve(a: argparse.Namespace, prof: dict, role: str, preferred: str | None = None,
-            avoid: str | None = None, stick: str | None = None) -> tuple[str, str, str]:
+            avoid: str | None = None, stick: str | None = None, module: str | None = None,
+            work_package: str | None = None) -> tuple[str, str, str]:
     """The host, model and effort for this launch. Each is the first of these that is set: what the lead passed; the
     settings line for this kind of agent on this host; for the effort, its line for this kind of agent on any host;
     the settings' line for the host (`Codex model`) or for every agent (`Effort`); the built-in default. A planner's
@@ -152,10 +153,13 @@ def resolve(a: argparse.Namespace, prof: dict, role: str, preferred: str | None 
     prior = preferred or (prof.get("planner_host") if role == "plan" else None)
     why = (getattr(a, "why", None) or "").strip()
     table = settings.route_role(prof, role)
+    work = routing.work_names(Path(a.worktree), prof, module, work_package,
+                              getattr(a, "label", None)) if table and getattr(a, "worktree", None) else set()
+    row, places = routing.routing_steps(prof, role, work) if table else (None, {})
     if explicit and why == commandline.FAILOVER_WHY and table and \
-            explicit not in (prof.get("agents_table") or {}).get("allowed", {}).get(table, []):
-        # A failover names the host the table allowed when the launch failed; if the user has since taken it out of
-        # the table, the launch routes among the hosts the table allows now.
+            explicit not in places:
+        # A failover names the host the settings allowed when the launch failed; if the user has since kept work off
+        # it, the launch routes among the hosts they allow now.
         explicit = ""
         a = argparse.Namespace(**{**vars(a), "host": None})
     check_host_pin(a, prof, role)
@@ -163,15 +167,17 @@ def resolve(a: argparse.Namespace, prof: dict, role: str, preferred: str | None 
         runtime.EMIT_EXTRA["host_pin"] = {"host": explicit, "model": a.model or routing.launch_model(prof, role,
                                                                                                      explicit),
                                           "why": why}
-    routed = routing.routed_host(a, prof, role, explicit, avoid, stick=stick)
+    # a work package is one piece of work however often its run restarts; each planner and review is its own
+    piece = f"{module} {work_package}" if role == "build" else str(os.getpid())
+    routed = routing.routed_host(a, prof, role, explicit, avoid, stick=stick, work=work, piece=piece)
     if routed is not None:
         host = routed["host"]
     else:
-        default = routing.default_host(prof)
-        allowed = (prof.get("agents_table") or {}).get("allowed", {}).get(settings.route_role(prof, role)) or []
+        default = None if row else routing.default_host(prof)
+        prior, allowed = None if row else prior, list(places)
         host = explicit or next((h for h in (stick if allowed else None, prior, default, *allowed)
                                  if h and (not allowed or (h in allowed and quotas.host_installed(h)))), None)
-        if not host and allowed:
+        if not host and table:
             raise routing.NoRoute({"why": "routing could not read availability and no configured host is installed"})
     if not host:
         raise routing.NoRoute(routed)

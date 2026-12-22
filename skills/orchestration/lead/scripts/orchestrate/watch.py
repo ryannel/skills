@@ -383,9 +383,10 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
             logs = ((Path(r["worktree"]) / layout.log_rel(prof, r["module"]),)
                     if r.get("worktree") and r.get("module") else ())
             progress[r["pid"]] = run_progress(r, folder / "evidence", logs)
-    roles = (prof.get("agents_table") or {}).get("allowed") or {}
-    hosts = {h for allowed in roles.values() for h in allowed} | {routing.default_host(prof)}
-    hosts.update(h for h in (prof.get("planner_host"), prof.get("review_host")) if h in config.BUILT_IN_HOSTS)
+    hosts = routing.hosts_in_use(prof)
+    if not prof.get("routing_plan"):
+        hosts.add(routing.default_host(prof))
+        hosts.update(h for h in (prof.get("planner_host"), prof.get("review_host")) if h in config.BUILT_IN_HOSTS)
     hosts.update(r["host"] for r in loops if r.get("host"))
     views = quotas.hosts_quota()
     warnings = quotas.quota_warnings([v for v in views if v["host"] in hosts])
@@ -393,7 +394,8 @@ def watch_look(worktree: Path, prof: dict, since: dict, fetch: bool) -> dict:
     if waiting and free > 0:
         # Ready work with builder slots free usually means the supervisor isn't starting it. When routing has no open
         # host, the supervisor holds the work on purpose, and the reason is the hosts, so that is what the lead hears.
-        picked = routing.try_route(prof, "build", worktree=worktree, supervised=True)
+        picked = routing.try_route(prof, "build", worktree=worktree, supervised=True, work=routing.work_names(
+            worktree, prof, waiting[0]["module"], waiting[0].get("work_package")))
         if picked and picked.get("all_out"):
             no_host = "; ".join(f"{o['host']}: {o['why']}" for o in picked.get("others") or []) or picked["why"]
     return {"stamp": stamp, "tip": ref, "loops": loops, "builds": builds, "proj": proj, "steps": steps,
@@ -464,8 +466,8 @@ def watch_signs(look: dict) -> dict:
     if look.get("no_host") and first and stamp - first >= READY_IDLE_WARN_S:
         signs["ready_waiting no_host"] = {
             "seen": look["no_host"],
-            "text": f"{helpers.plural(len(look['waiting']), 'ready work package')} held, because no host in the Agents "
-                    f"table is open ({look['no_host']}); the supervisor starts them when one is"}
+            "text": f"{helpers.plural(len(look['waiting']), 'ready work package')} held, because no host the "
+                    f"settings send them to is open ({look['no_host']}); the supervisor starts them when one is"}
     elif not look.get("quiet") and look.get("limit") != 0 and first and stamp - first >= READY_IDLE_WARN_S:
         waits = look["since"].get("ready_without_builder") or {}
         names = [f"{s['module']} {s.get('work_package') or ''}".strip() for s in look["waiting"]]
@@ -653,6 +655,7 @@ def watch_summary(worktree: Path, prof: dict, look: dict, since_s: float,
            "open_asks": record_file.active_asks(record_file.lead_records(worktree), look["proj"]),
            "held_work": [s for s in look["steps"].values() if s.get("reason") == "held_on_purpose"],
            "host_pins": launching.recent_host_pins(worktree, since),
+           **({"routing": routing.routing_now(prof, worktree)} if prof.get("routing_plan") else {}),
            "model_usage": quotas.quota_model_usage(worktree, since),
            "quota_warnings": look.get("quota_warnings", []),
            "design_approvals": {e["stem"]: approval for e in look["proj"].values()

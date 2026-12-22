@@ -45,6 +45,8 @@ def plan_flags(a: argparse.Namespace, on: str | None = None) -> list[str]:
         out += ["--model", a.model]
     if getattr(a, "effort", None):
         out += ["--effort", a.effort]
+    if getattr(a, "label", None):
+        out += ["--label", a.label]
     hours = getattr(a, "turn_timeout_hours", None)
     if hours is not None and hours != TURN_TIMEOUT_HOURS:
         out += ["--turn-timeout-hours", f"{hours:g}"]

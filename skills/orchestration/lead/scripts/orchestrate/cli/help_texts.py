@@ -573,6 +573,30 @@ models [--worktree PATH] [--host H] [--json]
       catalogue's IDs, efforts and retirement dates. If a CLI cannot be queried, say so. `--host` limits the
       check to that host. Model discovery sends no turns. Prints text, or JSON with --json.
 """,
+    "routing": """\
+routing [--worktree PATH]
+      ROUTING: for each kind of agent, the host and model new work goes to now, the row that decided it, the other hosts
+      and why each is open or not, and what the plan changes next. REFUSED when the project has no Agents table.
+
+      The routing plan is the settings' `## Routing` table. The Agents table says how each model is used, and stays
+      filled in for hosts that get no work now. With no routing plan, work goes where the most quota would be lost.
+      `settings --set Routing 'ROWS' --said TEXT` replaces the rows, one to a line, and answers with where work then
+      goes; '-' removes them.
+        Everything | antigravity, then claude | from 2026-12-23 00:00
+        Everything | antigravity and claude evenly |
+        Planner | claude-fable-5-2 |
+        Reviewer for WATERS, LIGHTING WP3, demo | gemini-4-carbon, then codex |
+        Everything | not codex | until 2026-12-23 00:00
+      Work    Everything, or kinds of agent. Reviewer covers design reviews. `for` limits the row to modules, work
+              packages, or the label a request was planned with (`plan --label`).
+      Goes to hosts, or models in the Agents table. `then` moves on when a host has under 5% of its quota left or
+              can't start agents, and back when that ends. `evenly` takes turns. Hosts joined with `and` alone share
+              by the quota they would lose. With no `then`, work waits for the hosts named.
+      When    empty, `from`, `until` or both, in this computer's time zone.
+      The lowest row that fits decides, so exceptions go under the rule they change. A `not` row holds whatever the
+      others say. A work package stays on the host that started it while its quota lasts and the plan allows it.
+      `--host` with `--why` still sends one planner or builder anywhere.
+""",
     "quota": """\
 quota [--worktree PATH] [--host H] [--refresh] [--budget 120] [--json]
 quota --plan agree|withdraw RESET_ID [--said '<the user's words>']
@@ -650,8 +674,7 @@ lock [--worktree PATH] quiet [--wait DURATION] -- COMMAND...
 
       Use `lock quiet` in the foreground for a timing pair or capture that needs the machine to itself. It holds
       new builder turns, reviews, plans, main-branch checks and background jobs in this repository. Builders
-      yield between tool calls. Where the host doesn't show its tool calls, as with Antigravity, a builder yields
-      at once, unless its `merge` is waiting in the merge queue. Reviews, planners, main checks and background jobs
+      yield between tool calls where their host permits it. Reviews, planners, main checks and background jobs
       already at work can finish. The builder taking the measurement stays in its tool call.
       --wait bounds the time allowed for work to drain (default {helpers.limit_text(quiet_window.QUIET_DRAIN_S)}). Exit 124 means
       the drain or the command hit its limit. The project hold limit starts when COMMAND starts. Exit 75 means
@@ -835,8 +858,7 @@ flow --worktree PATH [--since HOURS] [--check-details]
       wake before the latest one, and any work since, or the last 24 hours when there has been no wake. The flow figures use the last 24 hours. --since sets both
       windows in hours. See what moved, what is waiting and how to act, delivery and review rates, and time
       spent on merges, checks, locks and jobs. Open asks, held work and current approvals at the design-review
-      round limit have their own fields. Merge pressure shows builders waiting to merge and recent merge times, and `merges.failed_tests` the tests
-      that failed merges most often, each with the number of merges.
+      round limit have their own fields. Merge pressure shows builders waiting to merge and recent merge times.
       The disk reading includes hours left when free space is falling. The machine section shows load, core count, memory pressure,
       and the top CPU users, including how much CPU is in this project's run trees. Code run by the Codex
       desktop server appears under Codex. Readings the system can't supply are left out.

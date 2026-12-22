@@ -64,6 +64,7 @@ editing them by hand can turn a local fault into lost or falsely approved work.
 | `builders` | To set how many builders run at once, within the user's most, from what the machine and the work can take |
 | `history`, `dashboard`, `cost` | For delivery history, cost and recurring problems that affect this product |
 | `report`, `quota` | When the user asks how it's going, or where each host's quota and banked resets stand |
+| `routing` | When the user says which hosts or models should take the work, for how long or in what order, or asks where work is going |
 | `models` | To propose or update the Agents table: what each model is for and what it costs |
 | `main-check`, `locks` | When the settings have main-branch checks or locks, and one of them is holding work back, or the machine can't take a check now |
 | `cleanup` | When the disk fills or the build ends. `--apply` clears the script's own disposable copies; anything else, such as builders' proof, goes only with the user's consent, recorded with `human consent` when they want it cleared from now on |

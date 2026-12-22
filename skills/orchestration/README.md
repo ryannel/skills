@@ -522,7 +522,15 @@ host. The lead agrees it with you before the first build, from what `models` say
 names no host, the script picks one from the row: of the hosts that are installed, have at least 5% left in every
 usage window, haven't failed to start an agent in the last few minutes and are under their builder cap, the one with
 most quota that would otherwise go unused at its next reset. A cell marked `backup` is used only when no other cell
-in the row can take the work, for a host you want kept in reserve. A work package stays on its host while that host
+in the row can take the work, for a host you want kept in reserve.
+
+When you want something else, say so in your own words: "use Antigravity till it's finished, then Claude", "no Codex
+until Wednesday", "split it evenly, with Fable planning". The lead saves it as the `## Routing` table, the routing plan,
+and tells you where work goes now and what changes next. The Agents table stays as it is, because it only says how each
+model is used. The lower of two rows wins, as in `.gitignore`, so there is one rule to know when they overlap. An even
+split takes turns by pieces of work, because Antigravity rarely reports the tokens a turn used.
+
+A work package stays on its host while that host
 has quota, so its session can be resumed, and moves to another host in the row when it runs out. The lead can name a
 host with `--host`, giving its reason with `--why` so `flow` shows it, and even then the work moves when that host
 can't take it. `quota` forecasts, at the recent pace, when each window will run out, and the lead is woken before it

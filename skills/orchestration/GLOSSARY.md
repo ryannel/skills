@@ -660,6 +660,20 @@ Avoid: scheduling, load balancing
 Stored as: `route` in the script; the `routed` field of a result
 Proposed: by Claude, 2026-11-26. Not yet agreed by the user.
 
+**Routing plan**
+The `## Routing` section of the project settings: which work goes to which hosts now, in what order or share, and until
+when. The Agents table says how each model is used, whether or not work goes to it.
+Avoid: routing rules, schedule
+Stored as: `routing_plan` in `settings --json`; `--set Routing`
+Proposed: by Claude, 2026-12-22. Not yet agreed by the user.
+
+**Label**
+A name the lead gives a request when starting its planner, kept by the work packages that planner adds, so a row of the
+routing plan can name them.
+Avoid: tag
+Stored as: `label` on a work package and a planner's task; `plan --label`
+Proposed: by Claude, 2026-12-22. Not yet agreed by the user.
+
 **Backup host**
 A host used for a kind of agent when none of its primary hosts can take the work.
 Stored as: `backup` at the end of an Agents table cell
@@ -731,6 +745,7 @@ there is one, says which of a result's causes it was.
 | `READY` | `ready` | What each module's next work package is waiting for, grouped |
 | `ESCALATION` | `next` | What the counts call for after a failed review, with the command |
 | `SETTINGS` | `settings` | The settings as the script reads them, with the loader checks |
+| `ROUTING` | `routing` | Where each kind of new work goes now, the row of the routing plan that decided it, and what changes next |
 | `QUOTA_PLAN` | `quota --plan` | The user's agreement to a banked reset's plan was recorded, or withdrawn; routing favours that host while it stands. Nothing was redeemed |
 | `QUOTA_BANKED` | `quota --bank` | A banked reset the user told the lead about was recorded, for a host whose resets the script can't read |
 | `QUOTA_REDEEMED` | `quota --redeemed` | The user redeemed a banked reset they had told the lead about, and it was marked used |

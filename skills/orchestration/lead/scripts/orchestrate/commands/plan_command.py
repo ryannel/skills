@@ -361,8 +361,15 @@ def cmd_plan(a: argparse.Namespace) -> None:
         except helpers.TipError:
             pass
     prof = settings.profile(worktree, missing_ok=True)  # a first plan may still need a test command
+    if a.label:
+        if not any(a.label.casefold() in row["names"] for row in prof["routing_plan"]):
+            runtime.WARNINGS.append(f"no row of the routing plan names the label {a.label!r}, so it changes nothing yet")
+    elif diagnosis := re.match(r"Diagnose ([A-Za-z0-9_.-]+) ([A-Za-z0-9_.-]+)\.", a.task):
+        a.label = routing.label_of(worktree, prof, *diagnosis.groups())
+    elif a.kind == "revise":
+        a.label = routing.label_of(worktree, prof, a.module, "design")
     try:
-        host, model, effort = launching.resolve(a, prof, "plan")
+        host, model, effort = launching.resolve(a, prof, "plan", module=a.module)
     except routing.NoRoute as e:
         emit.emit("HOST_FAILED", module=getattr(a, "module", None), merged=False, **e.fields)
     launching.preflight(host, worktree, "plan")
@@ -412,7 +419,7 @@ def cmd_plan(a: argparse.Namespace) -> None:
         emit.emit("PAUSED", **info, merged=False, reason="stopped while waiting for a quiet window to end")
     if settings.route_role(prof, "plan"):
         try:
-            refreshed = launching.resolve(a, prof, "plan")
+            refreshed = launching.resolve(a, prof, "plan", module=a.module)
         except routing.NoRoute as e:
             emit.emit("HOST_FAILED", module=scope, merged=False, **e.fields)
         if refreshed != (host, model, effort):
@@ -489,7 +496,8 @@ def cmd_plan(a: argparse.Namespace) -> None:
         if result in ("HOST_FAILED", "WRONG_MODEL_OR_EFFORT"):
             if needs_preservation(tree, start, kept):
                 return {"next": preserve_before_retry(tree)}
-            moved = routing.failover_host(prof, "plan", host, worktree) if settings.route_role(prof, "plan") else None
+            moved = routing.failover_host(prof, "plan", host, worktree, routing.work_names(
+                worktree, prof, a.module, label=a.label)) if settings.route_role(prof, "plan") else None
             if result == "HOST_FAILED" and not moved and settings.route_role(prof, "plan") and routing.launch_failure(
                     out.get("stderr") or "", out.get("exit_code")):
                 return {k: v for k, v in routing.NoRoute({"why": out["reason"]}).fields.items() if k != "reason"}
@@ -792,7 +800,9 @@ def cmd_plan(a: argparse.Namespace) -> None:
                 d = record["design"]
                 d["items_owed"] = sorted(set(d.get("items_owed") or []) | review_items)
             # Keep the whole task for later planners. A check fix stays pending while these definitions are open.
-            task = {"task": a.task, "at": helpers.now()}
+            task = {"task": a.task, "at": helpers.now(), **({"label": a.label} if a.label else {})}
+            for name in added if a.label else ():
+                record["work_packages"][name]["label"] = a.label
             if a.task.startswith("[check-failure:"):
                 task["work_packages"] = {m["id"]: old_names.definitions(m) for m in doc["work_packages"]
                                          if m["id"] not in previous

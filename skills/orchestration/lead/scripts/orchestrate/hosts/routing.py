@@ -2,19 +2,24 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
 from relay import quota as host_quota
 
 from orchestrate import config
+from orchestrate import helpers
 from orchestrate import runtime
 from orchestrate import commandline
 from orchestrate import repository
+from orchestrate.plans import layout
 from orchestrate import settings
+from orchestrate import locks
 from orchestrate import registry
 from orchestrate import cost
 from orchestrate.hosts import quotas
@@ -49,12 +54,12 @@ def launch_model(prof: dict, role: str, host: str) -> str:
 
 
 def routed_host(a: argparse.Namespace, prof: dict, role: str, pinned: str | None = None,
-                avoid: str | None = None, stick: str | None = None) -> dict | None:
+                avoid: str | None = None, stick: str | None = None, work=(), piece: str | None = None) -> dict | None:
     worktree = Path(a.worktree) if getattr(a, "worktree", None) else None
     picked = try_route(prof, role, worktree=worktree, stick=stick, pinned=pinned,
-                       model_override=a.model, avoid=avoid)
+                       model_override=a.model, avoid=avoid, work=work, piece=piece)
     if picked:
-        runtime.EMIT_EXTRA["routed"] = {k: picked.get(k) for k in ("host", "model", "effort", "why", "others")
+        runtime.EMIT_EXTRA["routed"] = {k: picked.get(k) for k in ("host", "model", "effort", "why", "others", "row")
                                         if picked.get(k) is not None}
     return picked
 
@@ -197,16 +202,87 @@ def recent_launch_failures(worktree: Path | None, supervised: bool = False) -> d
     return failures
 
 
+def label_of(worktree: Path, prof: dict, module: str | None, work_package: str | None) -> str | None:
+    """The label the lead gave this work with `plan --label`: a work package keeps its planner's, and a design (work
+    package `design`) has the one of the module's last planner."""
+    if not module or not work_package:
+        return None
+    try:
+        stem = layout.stem_at_tip(worktree, prof, module)
+        record = json.loads(repository.show(worktree, repository.base_ref(prof), layout.record_rel(prof, stem)) or "{}")
+    except (ValueError, OSError, SystemExit):
+        return None
+    if work_package == "design":
+        return ((record.get("tasks") or [{}])[-1]).get("label")
+    return ((record.get("work_packages") or {}).get(work_package) or {}).get("label")
+
+
+def work_names(worktree: Path, prof: dict, module: str | None, work_package: str | None = None,
+               label: str | None = None) -> set[str]:
+    """The names a row of the routing plan can give this work: its module, its work package and its label."""
+    if not any(row["names"] for row in prof.get("routing_plan") or []):
+        return set()
+    names = (module, module and work_package and f"{module} {work_package}",
+             label or label_of(worktree, prof, module, work_package))
+    return {n.casefold() for n in names if n}
+
+
+def routing_row(prof: dict, role: str, work=()) -> tuple[dict | None, set[str]]:
+    """The row of the routing plan that decides where this work goes now, or None, and the hosts it is kept off."""
+    now = time.time()
+    rows = [r for r in prof.get("routing_plan") or [] if role in r["roles"] and
+            (not r["names"] or set(r["names"]) & set(work)) and
+            (r["from"] or 0) <= now < (r["until"] or float("inf"))]
+    return (next((r for r in reversed(rows) if "order" in r), None),
+            {h for r in rows for h in r.get("not", ())})
+
+
+def routing_steps(prof: dict, role: str, work=()) -> tuple[dict | None, dict[str, int]]:
+    """The deciding row, and each host this work may go to with its place in the row's order, best first. With no row
+    to decide, every filled cell of the Agents table is in first place."""
+    row, off = routing_row(prof, role, work)
+    places: dict[str, int] = {}
+    for n, hosts in enumerate([s["hosts"][role] for s in row["order"]] if row else
+                              [(prof.get("agents_table") or {}).get("allowed", {}).get(settings.route_role(prof, role), [])]):
+        for host in hosts:
+            if host not in off:
+                places.setdefault(host, n)
+    return row, places
+
+
+TURNS_FILE = "routing-turns.json"  # under <git common dir>/orchestrate: who got the last pieces of work shared evenly
+
+
+def take_turn(worktree: Path | None, role: str, piece: str, hosts: list[str], launch: bool) -> str:
+    """The one of `hosts` that had its last piece of this kind of work longest ago. A piece already given to one of them
+    keeps it. `launch` records the choice, under a lock because the supervisor starts several builders at once."""
+    if worktree is None:
+        return hosts[0]
+    path = repository.loop_dir(worktree) / TURNS_FILE
+    with locks.file_lock(path.with_suffix(".lock")):
+        turns = helpers.read_json_file(path) or {}
+        had = turns.get(role) or []
+        last = {host: n for n, (_, host) in enumerate(had)}
+        pick = next((h for p, h in had if p == piece and h in hosts), None) or \
+            min(hosts, key=lambda h: last.get(h, -1))
+        if launch and [piece, pick] not in had:
+            helpers.write_atomic(path, {**turns, role: [t for t in had if t[0] != piece][-49:] + [[piece, pick]]})
+    return pick
+
+
 def route(prof: dict, role: str, exclude=(), worktree: Path | None = None,
           stick: str | None = None, refresh: bool = False, pinned: str | None = None,
-          model_override: str | None = None, avoid: str | None = None, supervised: bool = False) -> dict | None:
-    """Choose among the Agents table cells. Prefer a usable pin, then the current host, then a primary cell.
-    When all cells are unavailable, return the reasons without selecting a host."""
+          model_override: str | None = None, avoid: str | None = None, supervised: bool = False,
+          work=(), piece: str | None = None) -> dict | None:
+    """Choose among the Agents table cells the routing plan allows for `work` (its `work_names`). Prefer a usable pin,
+    then the current host, then the plan's order, then a primary cell. When all cells are unavailable, return the
+    reasons without selecting a host. A launch gives its `piece` of work, so an even split counts it."""
     table = prof.get("agents_table") or {}
     r = settings.route_role(prof, role)
     if r is None:
         return None
-    allowed = [h for h in table["allowed"][r] if h not in exclude]
+    row, places = routing_steps(prof, role, work)
+    allowed = [h for h in places if h not in exclude]
     # An intentional override can name a host outside the row. Failover still uses the agreed cells.
     if pinned and pinned not in allowed and pinned not in exclude:
         allowed.insert(0, pinned)
@@ -230,7 +306,7 @@ def route(prof: dict, role: str, exclude=(), worktree: Path | None = None,
                                   f"CLI failed at {failed}. Retry after {HOST_RETRY_S // 60} minutes."})
             continue
         if host != pinned and role == "build" and host in caps and running.get(host, 0) >= caps[host]:
-            others.append({"host": host, "open": False, "why": f"at its cap of {caps[host]} builders"})
+            others.append({"host": host, "open": False, "why": f"at its cap of {caps[host]} builders", "busy": True})
             continue
         try:
             reading = quotas.host_reading(host, refresh)
@@ -251,16 +327,31 @@ def route(prof: dict, role: str, exclude=(), worktree: Path | None = None,
                 pull = max(pull, PLAN_WEIGHT + gap)
                 why += f"; agreed plan for the banked reset expiring {host_quota.when_text(p.get('expires_at'))}"
         views.append({"host": host, "model": model, "effort": effort, "open": open_, "known": known,
-                      "score": lost + pull, "why": why, "order": order, "backup": backup})
+                      "score": lost + pull, "why": why, "order": order, "backup": backup and not row,
+                      "place": places.get(host, 0)})
     open_views = [v for v in views if v["open"]]
     others += [{k: v[k] for k in ("host", "model", "open", "why")} for v in views if not v["open"]]
+    decided = {"row": row["row"]} if row else {}
     if not open_views:
-        return {"host": None, "why": "every host in the Agents table is out or unavailable",
-                "others": others, "all_out": True}
-    open_views.sort(key=lambda v: (v["host"] != pinned, v["host"] != stick, v["backup"],
+        rule = f"the routing plan's row `{row['row']}`" if row else \
+            "the routing plan" if prof.get("routing_plan") else "the Agents table"
+        return {"host": None, "why": f"every host {rule} allows is out or unavailable",
+                "others": others, "all_out": True, **decided}
+    open_views.sort(key=lambda v: (v["host"] != pinned, v["host"] != stick, v["place"], v["backup"],
                                    v["host"] == avoid, not v["known"], -v["score"], v["order"]))
     pick = open_views[0]
-    why = pick["why"]
+    if row and pick["host"] not in (pinned, stick):
+        # The plan's order says whose quota to spend first. A host at its builder cap still has quota, so work waits.
+        if full := next((o for o in others if o.get("busy") and places[o["host"]] < pick["place"]), None):
+            return {"host": None, "why": f"{full['host']} is {full['why']}, and the routing plan's row `{row['row']}` "
+                                         "sends this work there until its quota runs out",
+                    "others": others, "all_out": True, **decided}
+        share = [v["host"] for v in open_views if v["place"] == pick["place"] and v["host"] != avoid]
+        if row["order"][pick["place"]]["evenly"] and share:
+            turn = take_turn(worktree, role, piece or "", share, bool(piece))
+            open_views.sort(key=lambda v: v["host"] != turn)
+            pick = open_views[0]
+    why = (f"routing plan row `{row['row']}`; " if row and pick["host"] in places else "") + pick["why"]
     if pinned and pick["host"] != pinned:
         why = f"{pinned} is unavailable; {why}"
     if pick["backup"] and pick["host"] != pinned:
@@ -268,7 +359,7 @@ def route(prof: dict, role: str, exclude=(), worktree: Path | None = None,
     if stick == pick["host"] and stick != pinned:
         why = f"stays on {stick} to resume its session; {why}"
     others += [{k: v[k] for k in ("host", "model", "open", "why", "backup")} for v in open_views[1:]]
-    return {"host": pick["host"], "model": pick["model"], "effort": pick["effort"], "why": why, "others": others}
+    return {"host": pick["host"], "model": pick["model"], "effort": pick["effort"], "why": why, "others": others, **decided}
 
 
 def try_route(prof: dict, role: str, **kwargs) -> dict | None:
@@ -279,14 +370,38 @@ def try_route(prof: dict, role: str, **kwargs) -> dict | None:
         return None
 
 
-def failover_host(prof: dict, role: str, host: str, worktree: Path) -> str | None:
+def failover_host(prof: dict, role: str, host: str, worktree: Path, work=()) -> str | None:
     """The host a failed launch moves to, chosen from the settings as they are now: a turn can run for hours, and the
     user may have taken a host out of the Agents table meanwhile."""
     try:
         prof = settings.profile(worktree)
     except (Exception, SystemExit):
         pass
-    return (try_route(prof, role, exclude={host}, worktree=worktree) or {}).get("host")
+    return (try_route(prof, role, exclude={host}, worktree=worktree, work=work) or {}).get("host")
+
+
+def routing_now(prof: dict, worktree: Path) -> dict:
+    """Where new work of each kind goes now and why, for all work and for the work each limited row names, and what the
+    routing plan's rows change next."""
+    plan, now = prof.get("routing_plan") or [], time.time()
+    out = []
+    for names in [[], *{tuple(r["names"]): r["names"] for r in plan if r["names"]}.values()]:
+        for role in ("plan", "build", "review", "design"):
+            if names and not any(r["names"] == names and role in r["roles"] for r in plan):
+                continue
+            if picked := try_route(prof, role, worktree=worktree, supervised=True, work=set(names)):
+                out.append({"work": settings.ROLE_NAMES[role] + (f" for {', '.join(names)}" if names else ""),
+                            **{k: v for k, v in picked.items() if k != "all_out"}})
+    changes = sorted((r[key], f"`{r['row']}` {verb} {host_quota.when_text(r[key])}") for r in plan
+                     for key, verb in (("from", "starts"), ("until", "ends")) if r[key] and r[key] > now)
+    return {"plan": [r["row"] for r in plan], "now": out, **({"next_changes": [t for _, t in changes]} if changes else {})}
+
+
+def hosts_in_use(prof: dict) -> set[str]:
+    """Every host work can go to now, for the quota the lead is told about."""
+    names = {n for r in prof.get("routing_plan") or [] for n in r["names"]}
+    return {h for role in ("plan", "build", "review", "design") for work in [set(), *({n} for n in names)]
+            for h in routing_steps(prof, role, work)[1]}
 
 
 def other_host(host: str, prof: dict | None = None, role: str = "build") -> str:

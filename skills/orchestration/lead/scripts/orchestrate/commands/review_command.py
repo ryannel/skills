@@ -112,7 +112,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
         if prof.get("review_host") == "other":
             avoid = author
     try:
-        host, model, effort = launching.resolve(a, prof, role, preferred, avoid)
+        host, model, effort = launching.resolve(a, prof, role, preferred, avoid, module=a.module,
+                                                work_package=a.work_package)
     except routing.NoRoute as e:
         return _result("HOST_FAILED", module=a.module, work_package=a.work_package, **e.fields)
     before = list(runtime.WARNINGS)
@@ -404,7 +405,8 @@ def review_turn(a: argparse.Namespace, locked: bool, undo: list) -> dict:
             out.update(plan_command.keep_leftovers(tree, prof, f"{stem} {mid}", actor="reviewer"))
             if plan_command.needs_preservation(tree, start, out):
                 out["next"] = plan_command.preserve_before_retry(tree)
-            elif moved := routing.failover_host(prof, role, host, worktree):
+            elif moved := routing.failover_host(prof, role, host, worktree,
+                                                routing.work_names(worktree, prof, a.module, a.work_package)):
                 then = commandline.loop_cmd("review", "--module", stem, "--work-package", mid, "--worktree",
                                             str(worktree),
                                             *([] if design else ["--commit", a.commit]), "--host", moved,

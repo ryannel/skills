@@ -6,6 +6,20 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.15.0": [
+        "A routing plan, the settings' `## Routing` table, says where work goes now and until when: one host until its "
+        "quota runs out and then another, an even split, a host left out until a date, or a model for one kind of "
+        "agent. The Agents table only says how each model is used, so keep it filled in for hosts that get no work "
+        "now. `routing --help` shows the rows, `settings --set Routing` saves them and `routing` says where work goes. "
+        "Without a routing plan nothing changes.",
+        "`plan --label NAME` names a request, so a row of the routing plan can say where its work goes. The work "
+        "packages the planner adds and the design review keep the label.",
+        "A builder is now told to start `merge` with `background`, so a turn that ends at its limit or for a quiet window "
+        "no longer takes the merge out of the queue. That replaces 3.14.25's exception for Antigravity.",
+        "A bisect stops instead of passing over a commit that didn't compile when the main branch's tip fails a test, "
+        "because the broken build could hide that failure and the wrong commit would be blamed.",
+        "`flow` no longer has `merges.failed_tests` (3.14.14): most merge failures name no test, so it rarely helped.",
+    ],
     "3.14.25": [
         "A quiet window (`lock quiet`) no longer stops an Antigravity builder while its `merge` waits in the merge "
         "queue, which took the merge out of the queue. The window waits for that builder, as it does for a Claude or "

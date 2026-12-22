@@ -407,6 +407,11 @@ def main_check_bisect(tree: Path, prof: dict, name: str, spec: dict, folder: Pat
         # none of the tip's failures failed for the first, so the bisect looks past it for the one the tip has.
         names = {item_checks.failure_test_name(t) for t in judged.get("failed_tests") or []}
         if failing and names and not names & failing:
+            compiled = lambda name: not name.startswith("COMPILE ")
+            if any(map(compiled, failing)) and not all(map(compiled, names)):
+                return False, {"bisect": "stopped", "bisect_runs": tried, "bisect_why": (
+                    f"{commit[:12]} didn't compile, so whether it fails the tip's tests isn't known, and neither is the "
+                    "first failing commit")}
             elsewhere.append(commit)
             return False, None
         return True, None
