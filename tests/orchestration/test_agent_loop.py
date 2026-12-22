@@ -4387,6 +4387,7 @@ class FirstRuns(Repo):
             claim = self.run_loop(**({"message": "FINDINGS"} if n else {}))
             os.environ.update(FAKE_REVIEW="fail")
             results.append(self.review(commit=claim["commit"]))
+        self.assertEqual([r["result"] for r in results], ["REVIEWED"] * 3, results)
         # round 2 fails the same item with a new name and no `different`: a repeat; round 3 says how the finding
         # differs, which keeps the finding new, but the same item failed again, so the review still counts as a repeat
         self.assertEqual([(r["failed_reviews_with_repeat"], r["failed_reviews"]) for r in results], [(0, 1), (1, 2), (2, 3)])
@@ -7031,6 +7032,8 @@ class Versions(Clean):
         market = json.loads((SCRIPTS.parents[3] / ".claude-plugin/marketplace.json").read_text())
         self.assertEqual(next(p["version"] for p in market["plugins"] if p["name"] == "orchestrate"),
                          agent_loop.VERSION)
+        package = json.loads((SCRIPTS.parents[3] / "package.json").read_text())
+        self.assertEqual(package["version"], agent_loop.VERSION, "CI publishes this version to npm")
 
     def test_a_newer_installed_copy_is_found_beside_a_cached_one(self):
         with tempfile.TemporaryDirectory() as tmp:

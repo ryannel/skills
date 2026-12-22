@@ -220,7 +220,7 @@ class Required(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(install.with_required(["orchestrate"]),
-                             ["orchestrate", "prompting-agents", "domain-language"])
+                             ["orchestrate", "prompting-agents", "domain-language", "agent-relay"])
             self.assertEqual(install.with_required(["skill-creator"]), ["skill-creator", "prompting-agents"])
         self.assertIn("needs prompting-agents", out.getvalue())
 
@@ -230,7 +230,7 @@ class Required(unittest.TestCase):
 
     def test_nothing_is_added_twice(self):
         self.assertEqual(install.with_required(["prompting-agents", "domain-language", "orchestrate", "skill-creator"]),
-                         ["prompting-agents", "domain-language", "orchestrate", "skill-creator"])
+                         ["prompting-agents", "domain-language", "orchestrate", "skill-creator", "agent-relay"])
 
 
 

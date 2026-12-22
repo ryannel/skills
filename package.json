@@ -1,6 +1,6 @@
 {
   "name": "@ryannel/orchestrate",
-  "version": "2.0.0",
+  "version": "3.15.2",
   "description": "Install the orchestrate plugin from github.com/ryannel/skills, with prompting-agents, for Claude Code and Codex",
   "bin": {
     "ryannel-orchestrate": "bin/orchestrate.cjs"
@@ -10,6 +10,7 @@
     "install.py",
     ".claude-plugin/marketplace.json",
     "skills/orchestration/",
+    "skills/agent-relay/",
     "!**/__pycache__/**"
   ],
   "license": "MIT",

@@ -446,12 +446,13 @@ def state_at(worktree: Path, commit: str, rel: str, mid: str) -> str | None:
 def ready_current(entry: dict | None) -> bool:
     """Whether the work package's Ready for Review record belongs to its current round: there is one, and no failed
     review came after it. A failed review leaves the old record in place, so a work package set Ready for Review again
-    without the script's checks would otherwise look checked."""
+    without the script's checks would otherwise look checked. The times are in whole seconds, and no review ends in the
+    second its work was recorded, so a tie means the record is the later one."""
     ready = ready_record(entry)
     if not ready:
         return False
     last = ((entry or {}).get("reviews") or [{}])[-1]
-    return not (last.get("verdict") == "fail" and (last.get("at") or "") >= (ready.get("at") or ""))
+    return not (last.get("verdict") == "fail" and (last.get("at") or "") > (ready.get("at") or ""))
 
 
 def read_project(worktree: Path, prof: dict) -> tuple[str, dict]:

@@ -550,6 +550,7 @@ class SupervisorLife(Repo):
         self.addCleanup(session.close)
         agent_loop.write_private(self.folder / agent_loop.LEAD_FILE,
                                  {"host": "claude", "session": "s1", "socket": session.path, "token": "t"})
+        os.environ["FAKE_SLEEP"] = "2"  # the supervisor looks every 5 s, and a quicker run could end between two looks
         self.assertTrue(agent_loop.ensure_supervisor(self.wt))
         self.assertTrue(self.until(lambda: any("BUILD_FINISHED" in t for t in session.texts()), limit=150),
                         session.texts() or (self.folder / "supervisor.log").read_text())
