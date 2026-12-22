@@ -468,7 +468,9 @@ def cmd_run(a: argparse.Namespace) -> None:
         # tip's done-when file, with its proof kept where the definitions held, and rebases first. In Thrum `run`
         # stopped INVALID here and sent the lead to `adopt` and a hand rebase.
         mine = json.dumps(done) if "work_packages" in done else at_tip
-        if asks(tip_done := json.loads(worktrees.merged_done(at_tip, mine))) == authorised_hash:
+        base = repository.git(worktree, "merge-base", "HEAD", start_tip).stdout.strip()
+        at_base = repository.show(worktree, base, layout.done_rel(prof, stem)) if base else None
+        if asks(tip_done := json.loads(worktrees.merged_done(at_tip, mine, at_base))) == authorised_hash:
             done = tip_done
             conflicts = [f for f in caught.get("conflicts") or [] if not f.startswith(prof["plans"].rstrip("/") + "/")]
             behind = (f"Before anything else, bring this branch onto {repository.base_ref(prof)}. A planner has "

@@ -280,13 +280,17 @@ def prepare_build_tree(worktree: Path, prof: dict, stem: str, mid: str, ref: str
 ITEM_PROOF = ("builder_result", "evidence")  # what a builder writes on an item
 
 
-def merged_done(tip_text: str, builder_text: str) -> str:
+def merged_done(tip_text: str, builder_text: str, base_text: str | None) -> str:
     """A done-when file that is the tip's, with the builder's proof kept: an item's `builder_result` and `evidence`
     where the tip asks the same of that item and has no proof of its own, and a work package the builder started still
-    In Progress. The tip's definitions, statuses and records win, because the script and the planner wrote them."""
+    In Progress. The tip's definitions, statuses and records win, because the script and the planner wrote them.
+    `base_text` is the copy the branch started from. A work package the branch left as it was there holds no proof of
+    the builder's, only what the main branch said then, so the tip's is taken whole: a review or a planner may have
+    cleared it since."""
     try:
         tip_doc, mine = json.loads(tip_text), json.loads(builder_text)
-        theirs = {m.get("id"): m for m in mine.get("work_packages") or []}
+        was = {m.get("id"): m for m in json.loads(base_text or "{}").get("work_packages") or []}
+        theirs = {m.get("id"): m for m in mine.get("work_packages") or [] if m != was.get(m.get("id"))}
         for m in tip_doc.get("work_packages") or []:
             b = theirs.get(m.get("id"))
             if not b:
@@ -299,7 +303,7 @@ def merged_done(tip_text: str, builder_text: str) -> str:
                 same = old and all(old.get(k) == item.get(k) for k in terms.DEFINITION_KEYS if k not in terms.RUN_KEYS)
                 if same and item.get("builder_result", "open") == "open" and not item.get("evidence"):
                     item.update({k: old[k] for k in ITEM_PROOF if k in old})
-        return json.dumps(tip_doc, indent=2) + "\n"
+        return tip_text if tip_doc == json.loads(tip_text) else json.dumps(tip_doc, indent=2) + "\n"
     except (json.JSONDecodeError, AttributeError, TypeError):
         return tip_text
 
@@ -379,7 +383,7 @@ def settle_rebase(worktree: Path, prof: dict, ref: str, base: str, before: str, 
                 repository.git(worktree, "rm", "-q", "--", f)
                 continue
             elif f.endswith("/" + layout.MODULE_FILES["done"]) and builder_side.returncode == 0:
-                text = merged_done(tip_side.stdout, builder_side.stdout)
+                text = merged_done(tip_side.stdout, builder_side.stdout, stage(1).stdout)
             elif f.endswith("/" + layout.MODULE_FILES["log"]) and builder_side.returncode == 0:
                 with tempfile.TemporaryDirectory() as tmp:
                     paths = [Path(tmp) / n for n in ("tip", "base", "builder")]
@@ -408,7 +412,7 @@ def settle_rebase(worktree: Path, prof: dict, ref: str, base: str, before: str, 
             mine = repository.git(worktree, "show", f"{before}:{f}")
             theirs = repository.git(worktree, "show", f"{ref}:{f}")
             if mine.returncode == 0 and theirs.returncode == 0:
-                text = merged_done(theirs.stdout, mine.stdout)
+                text = merged_done(theirs.stdout, mine.stdout, repository.show(worktree, base, f))
                 if text != (worktree / f).read_text():
                     (worktree / f).write_text(text)
                     repository.git(worktree, "add", "--", f)

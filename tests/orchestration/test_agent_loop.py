@@ -2022,13 +2022,13 @@ class WhatTheLeadSees(Repo):
         with mock.patch.object(agent_loop, "QUOTA_WORKTREE", [self.wt]):
             first = self.call(lambda a: agent_loop.emit("NOTHING"))
             second = self.call(lambda a: agent_loop.emit("NOTHING"))
-        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.13", "3.14.14", "3.14.15", "3.14.16", "3.14.17", "3.14.18", "3.14.19", "3.14.2", "3.14.20", "3.14.21", "3.14.22", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(first["changed"]), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.13", "3.14.14", "3.14.15", "3.14.16", "3.14.17", "3.14.18", "3.14.19", "3.14.2", "3.14.20", "3.14.21", "3.14.22", "3.14.23", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         self.assertIn("From before 2.6.0", first["changed"]["2.5.0"][0])
         self.assertNotIn("changed", second)
         note.write_text('{"version": "2.0.0"}')
         self.assertIn("2.5.0", agent_loop.version_change(self.wt))
         note.write_text('{"version": "2.5.0"}')
-        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.13", "3.14.14", "3.14.15", "3.14.16", "3.14.17", "3.14.18", "3.14.19", "3.14.2", "3.14.20", "3.14.21", "3.14.22", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
+        self.assertEqual(sorted(agent_loop.version_change(self.wt)), ["2.10.0", "2.10.1", "2.11.0", "2.11.1", "2.11.2", "2.11.3", "2.11.4", "2.12.0", "2.12.1", "2.12.2", "2.12.3", "2.12.4", "2.13.0", "2.14.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0", "2.9.0", "3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.0.5", "3.0.6", "3.0.7", "3.0.8", "3.1.0", "3.10.0", "3.11.0", "3.12.0", "3.12.1", "3.12.2", "3.12.3", "3.13.0", "3.13.1", "3.13.2", "3.13.3", "3.14.0", "3.14.1", "3.14.11", "3.14.12", "3.14.13", "3.14.14", "3.14.15", "3.14.16", "3.14.17", "3.14.18", "3.14.19", "3.14.2", "3.14.20", "3.14.21", "3.14.22", "3.14.23", "3.14.3", "3.14.4", "3.14.5", "3.14.6", "3.14.7", "3.14.8", "3.14.9", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.5.2", "3.6.0", "3.6.1", "3.6.2", "3.7.0", "3.7.1", "3.7.2", "3.7.3", "3.7.4", "3.8.0", "3.9.0", "3.9.1", "3.9.2", "3.9.3"])
         note.write_text('{"version": "2.9.0"}')
         (line, *_) = agent_loop.version_change(self.wt)["2.10.0"]
         self.assertIn("Read the lead skill again", line)
@@ -7438,6 +7438,37 @@ class CatchUp(Repo):
         self.assertEqual((builder / "src.txt").read_text(), "the builder's work\n")
         self.assertEqual(agent_loop.catch_up(builder, prof, agent_loop.tip(builder, prof)), {})  # nothing more to do
 
+    def test_a_rebase_leaves_other_work_packages_as_the_main_branch_has_them(self):
+        """The branch's copy of a file it never changed is an old one of the main branch's, not the builder's proof."""
+        def pay(status, result):
+            self.write_done([work_package("WP1", status, [result], evidence="old.log" if result == "pass" else "")],
+                            module="PAY")
+
+        def water(second, result):
+            self.write_done([work_package("WP1", "not_started", ["open"]),
+                             work_package("WP2", second, [result], evidence="old.log" if result == "pass" else "")])
+        pay("in_progress", "pass")
+        water("in_progress", "pass")
+        self.commit_all()
+        builder = self.root / "builder"
+        self.git("worktree", "add", "-q", "-b", "build/water", str(builder), "origin/main")
+        path = builder / "docs/plans/WATER/DONE.json"
+        mine = json.loads(path.read_text())
+        mine["work_packages"][0]["status"] = "in_progress"
+        mine["work_packages"][0]["items"][0].update(builder_result="pass", evidence="WP1.log")
+        path.write_text(json.dumps(mine))
+        self.git("commit", "-qam", "WATER WP1: foam", where=builder)
+        pay("not_started", "open")  # a planner's change cleared both
+        water("not_started", "open")
+        self.commit_all()
+        prof = agent_loop.profile(builder)
+        self.assertEqual(agent_loop.catch_up(builder, prof, agent_loop.tip(builder, prof))["result"], "rebased")
+        self.assertEqual(self.git("diff", "--name-only", "origin/main", "HEAD", where=builder).stdout.split(),
+                         ["docs/plans/WATER/DONE.json"])
+        first, second = json.loads(path.read_text())["work_packages"]
+        self.assertEqual((first["status"], first["items"][0]["builder_result"]), ("in_progress", "pass"))
+        self.assertEqual((second["status"], second["items"][0]["builder_result"]), ("not_started", "open"))
+
     def test_a_conflict_outside_the_plans_folder_is_left_for_the_builder(self):
         (self.wt / "src.txt").write_text("main\n")
         self.commit_all()
@@ -7500,10 +7531,10 @@ class CatchUp(Repo):
         tip_doc = done(work_package("WP1", "not_started", ["open", "open"]))
         tip_doc["work_packages"][0]["items"][1]["statement"] = "WP1.2 works, redefined"
         mine = done(work_package("WP1", "in_progress", ["pass", "pass"], check="true", evidence="e.log"))
-        out = json.loads(agent_loop.merged_done(json.dumps(tip_doc), json.dumps(mine)))["work_packages"][0]
+        out = json.loads(agent_loop.merged_done(json.dumps(tip_doc), json.dumps(mine), json.dumps(tip_doc)))["work_packages"][0]
         self.assertEqual(out["status"], "in_progress")
         self.assertEqual([i["builder_result"] for i in out["items"]], ["pass", "open"])
-        self.assertEqual(agent_loop.merged_done("{bad", json.dumps(mine)), "{bad")
+        self.assertEqual(agent_loop.merged_done("{bad", json.dumps(mine), None), "{bad")
 
 
 class Recovery(Repo):

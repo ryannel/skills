@@ -6,6 +6,11 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.14.23": [
+        "When `run` rebases a builder's branch onto new plan files, work packages the branch never changed are taken "
+        "from the main branch as they are. Before, results that a review or a planner had cleared since the branch "
+        "started, in any module, were written back as passes and merged with the builder's work.",
+    ],
     "3.14.22": [
         "A run no longer tells its builder to undo a status the script set. When the main branch gained a Ready for "
         "Review or Done while a run was starting, the builder was told its own commits had set it, and to put another "
