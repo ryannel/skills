@@ -192,7 +192,8 @@ plan  --worktree PATH --task TEXT [--kind KIND] [--module CORE] [--host H --why 
       repository and the lead's worktree is left as it is; a first plan, before ORCHESTRATE.md exists, runs in
       --worktree itself, which must be clean. A planner with no --module runs alone; planners limited to different
       modules run side by side. One whose scope clashes with a running planner waits for it (listed in `runs` with
-      `waiting_for`), in the order they were started, then plans from the tip the first one merged.
+      `waiting_for`), in the order they were started, then plans from the tip the first one merged. Planners started after
+      a waiting one with no --module wait behind it, whatever their module.
       The Planner row takes precedence over `Planner host`. When the row can route, --host needs --why, recorded
       in `flow`. An unavailable pinned host yields to another available cell. A chained plan retries a host failure
       on an available host when the script can preserve the failed attempt's files.
@@ -607,7 +608,8 @@ quota --bank HOST --expires DATE [--title T]  |  quota --redeemed RESET_ID
       through the CLI's get_usage request and per-turn rate-limit events, Antigravity through `agy -p /usage`.
       The script
       never redeems a banked reset; the user does, where the plan says. `--plan agree` records the user's agreement
-      to a plan, after which routing favours that host until the reset is worth redeeming. `--bank` records a reset
+      to a plan, after which routing favours that host until the reset is worth redeeming, and the plan is raised
+      again only when it is. `--bank` records a reset
       the user tells the lead about, for a host whose resets the script can't read. Each of these prints one line:
       QUOTA_PLAN (the agreement recorded or withdrawn), QUOTA_BANKED (the reset recorded) or QUOTA_REDEEMED (a told
       reset marked used). --json gives the Codex forecast's fields, as before, with `hosts` and `reset_plans` added.

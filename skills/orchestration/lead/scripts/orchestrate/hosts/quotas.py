@@ -356,9 +356,10 @@ def hosts_quota(refresh: bool = False, hosts=None, codex_rate: float | None = No
 def reset_plans_due(views: list[dict] | None = None) -> list[dict]:
     """The banked-reset plans to raise with the user now: a reset expiring within a week that the current pace
     leaves short of worth redeeming, or one worth redeeming now. Each is a proposal; the user decides, and only the
-    user redeems."""
+    user redeems. Once they have agreed the plan, all that is left to raise is the moment to redeem."""
     views = hosts_quota() if views is None else views
-    return [p for v in views for p in v.get("plans") or [] if p.get("raise_with_user")]
+    return [p for v in views for p in v.get("plans") or []
+            if p.get("raise_with_user") and (not p.get("agreed") or p.get("status") == "redeem_now")]
 
 
 def host_quota_text(views: list[dict]) -> str:

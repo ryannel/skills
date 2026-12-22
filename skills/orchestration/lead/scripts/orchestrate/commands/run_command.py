@@ -347,7 +347,8 @@ def cmd_run(a: argparse.Namespace) -> None:
     if a.work_package and step.get("work_package") != a.work_package:
         emit.emit("WAITING", module=stem, work_package=a.work_package,
                   why=f"{a.work_package} isn't the module's next work package; that is {step.get('work_package')} "
-                    f"({step['status']}), and work packages in a module run in order",
+                    f"({step['status']}), and work packages in a module run in order. To build {a.work_package} "
+                    f"first, have a planner move it ahead with `plan --module {stem} --kind change`",
                   next=what_next.next_for(step, worktree, prof, proj))
     if step["status"] != "can_start":
         emit.emit(RUN_RESULTS[step["status"]], **step, **unlanded(what_next.next_for(step, worktree, prof, proj)))

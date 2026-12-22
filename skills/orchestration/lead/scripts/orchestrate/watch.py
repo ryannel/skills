@@ -453,11 +453,14 @@ def watch_signs(look: dict) -> dict:
     for w in look.get("quota_warnings") or []:
         signs[f"quota {w['host']} {w['window']}"] = {"seen": f"{w['status']} {w['resets_at']}", "text": w["text"]}
     for p in look.get("reset_plans") or []:
-        # a banked reset is the user's to redeem: the lead proposes a plan, and wakes again when its status changes
-        signs[f"reset_plan {p['id']}"] = {
-            "seen": f"{p['status']} {p.get('agreed')}",
-            "text": f"banked reset: {p['say']} Propose a plan to the user (routing favours that host once they agree "
-                    f"it with `quota --plan agree {p['id']} --said '<their words>'`); only the user redeems it"}
+        # A banked reset is the user's to redeem, so the lead brings them each status once. The status is in the key
+        # because it follows the measured pace, and can pass back and forth over a threshold.
+        signs[f"reset_plan {p['id']} {p['status']}"] = {
+            "seen": p["status"],
+            "text": f"banked reset: {p['say']} " + (
+                "The user agreed this plan, so tell them it's time; only they redeem it" if p.get("agreed") else
+                f"Propose a plan to the user (routing favours that host once they agree it with `quota --plan agree "
+                f"{p['id']} --said '<their words>'`); only the user redeems it")}
     first = look["since"].get("ready_waiting")
     if look.get("no_host") and first and stamp - first >= READY_IDLE_WARN_S:
         signs["ready_waiting no_host"] = {
@@ -529,11 +532,12 @@ def seen_quota_warning(value: str) -> tuple[str, float | None]:
 
 
 def watch_new_signs(told: dict, signs: dict, stamp: float) -> tuple[dict, dict]:
-    """Keep the highest quota warning already reported for a window, even while its forecast clears."""
+    """Keep the highest quota warning already reported for a window, even while its forecast clears, and each status
+    already reported for a banked reset."""
     kept, seen = {}, {}
     for key, value in told.items():
         if not key.startswith("quota "):
-            if key in signs:
+            if key in signs or key.startswith("reset_plan "):
                 kept[key] = value
             continue
         status, reset = seen_quota_warning(value)

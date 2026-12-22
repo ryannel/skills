@@ -97,6 +97,24 @@ class QuotaWarnings(fixtures.QuotaDir):
         _, wake = watch(told, "running_short", reset + 7 * 24 * H, reset + 2 * H)
         self.assertEqual(wake, [key])
 
+    def test_a_banked_reset_wakes_the_lead_once_a_status_and_after_agreement_only_to_redeem(self):
+        def watch(told, status, agreed=False):
+            plan = {"id": "r1", "status": status, "agreed": agreed, "say": status, "raise_with_user": status != "on_track"}
+            look = {"stamp": 1.0, "builds": [], "proj": {}, "loops": [], "broken": [], "since": {},
+                    "reset_plans": agent_loop.look_reset_plans([{"plans": [plan]}])}
+            told, new = agent_loop.watch_new_signs(told, agent_loop.watch_signs(look), 1.0)
+            return {**told, **{k: v["seen"] for k, v in new.items()}}, [v["text"] for v in new.values()]
+
+        told, wake = watch({}, "behind")
+        self.assertIn("Propose a plan", wake[0])
+        for status, agreed in (("on_track", False), ("behind", False), ("behind", True), ("will_be_lost", True)):
+            told, wake = watch(told, status, agreed)
+            self.assertEqual(wake, [], (status, agreed))
+        told, wake = watch(told, "redeem_now", True)
+        self.assertIn("tell them it's time", wake[0])
+        told, wake = watch(told, "behind", True)
+        self.assertEqual((wake, watch(told, "redeem_now", True)[1]), ([], []))
+
     def test_codex_outlook_uses_recent_pace_instead_of_wide_package_costs(self):
         rate = agent_loop.quota_rate(80, 12, {"runs": [0, 20, 200], "other": [0, 0, 0], "hours": 2})
         summary = agent_loop.quota_summary({"rate": rate, "used_percent": 80, "resets_at": "2026-12-01T22:00:00Z",

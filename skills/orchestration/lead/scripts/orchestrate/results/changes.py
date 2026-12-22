@@ -6,6 +6,12 @@ from __future__ import annotations
 # so a project coming from any older version gets it once. In Thrum the lead guessed what 2.0.0 fixed, guessed wrong,
 # and told the user so.
 CHANGES = {
+    "3.15.3": [
+        "The supervisor wakes you once for each status of a banked reset, and once the user has agreed its plan, only "
+        "when it's time to redeem it. Before, the same warning came back whenever the pace changed.",
+        "A planner with no `--module` holds up every planner started after it while it waits its turn. When a change "
+        "splits cleanly by module, start one planner for each with `--module`.",
+    ],
     "3.15.2": [
         "`routing` works; it stopped with an error in 3.15.0 and 3.15.1.",
         "`review --brief` works for a work package too, so the lead can tell its reviewer something, such as that a "

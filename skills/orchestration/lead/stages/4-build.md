@@ -21,9 +21,10 @@ another host. It also starts the planner for a module's next stretch, because th
 background, and again when it ends, or a stopped run waits until you next look.
 
 Start a planner as soon as you know one is needed. `plan` waits its own turn: planners for different modules run
-side by side, a planner for the whole project waits for them, and `runs` shows which are waiting. The script queues
-and watches every agent it starts, so a loop of your own around its commands only duplicates that, and can't see the
-script's queue.
+side by side, a planner for the whole project waits for them, and `runs` shows which are waiting. Every planner started
+after a waiting whole-project one waits behind it, so when a change splits cleanly by module, start one planner for each
+with `--module`. The script queues and watches every agent it starts, so a loop of your own around its commands only
+duplicates that, and can't see the script's queue.
 
 When the user changes how the agents work, such as the most builders they allow, save it with `settings --set` and
 their words, so every later command follows it.
