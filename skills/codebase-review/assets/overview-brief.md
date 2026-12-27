@@ -20,7 +20,30 @@ Use the same cause across symptoms when one change would address them. Label `me
 
 $note
 
-Write `$findings_file` as JSON with a `findings` array. Each entry has `file` (repository-relative path),
-`line` (one-based), `quote` (exact text at that line), `focus_area` (the relevant slug from the assignment),
-`title`, `cause`, `scenario`, `fix`, `method` and `evidence`. Include any other locations under `related` as objects with
-`file`, `line` and `quote`. Reply with the count and any limits on coverage.
+Write `$findings_file` as JSON with a `findings` array, plus top-level `sampled` (array of strings) and `limits` (a string), in this shape:
+
+```json
+{
+  "sampled": ["src/billing — retry handling and its callers"],
+  "limits": "No live service or concurrency tests",
+  "findings": [
+    {
+      "file": "src/billing/invoice.py",
+      "line": 42,
+      "quote": "total = sum(item.price for item in items)",
+      "related": [
+        {"file": "src/checkout/totals.py", "line": 140, "quote": "vat = 0"}
+      ],
+      "focus_area": "correctness",
+      "title": "One line naming the problem",
+      "cause": "Component and rule that failed",
+      "scenario": "What triggers it and what goes wrong",
+      "fix": "What you would change, and where",
+      "method": "trace",
+      "evidence": "What you traced or ran, and what you couldn't settle"
+    }
+  ]
+}
+```
+
+Reply with the count and any limits on coverage.

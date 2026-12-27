@@ -545,6 +545,8 @@ def normalise_result(data):
     files = data.get("files")
     sampled = data.get("sampled", [])
     limits = data.get("limits", "")
+    if isinstance(limits, list) and all(isinstance(x, str) for x in limits):
+        limits = " ".join(x.strip() for x in limits if x.strip())
     if not isinstance(sampled, list) or not all(isinstance(x, str) for x in sampled) or not isinstance(limits, str):
         return None
     return {"sampled": [x.strip() for x in sampled if x.strip()], "limits": limits.strip(),

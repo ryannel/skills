@@ -167,3 +167,15 @@ class Combined(Repo):
         second = self.run_script("plan", "--scope", "all", "--depth", "overview")
         self.assertIn("one commit", self.run_script("summary", "--id", first["run"], "--id", second["run"],
                                                    ok=False).stderr)
+
+    def test_limits_list_is_normalised_to_string(self):
+        plan = self.load_plan(self.run_script("plan", "--scope", "all", "--depth", "overview", "--focus", "design"))
+        review = plan["reviews"][0]
+        Path(review["findings_file"]).write_text(json.dumps({
+            "sampled": ["src/save.py — write path"],
+            "limits": ["Offline only.", "No GPU run."],
+            "findings": [],
+        }))
+        collected = self.run_script("collect", "--id", plan["id"])
+        self.assertEqual(collected["reviews_invalid"], [])
+        self.assertEqual(collected["missing_sampling_notes"], [])
