@@ -1052,11 +1052,11 @@ def preview_text(result):
     inv = result["inventory"]
     items = ", ".join(f"{d['lines']:,} {k}" for k, d in inv.items() if d["lines"] and k != "data")
     where = ", ".join(result["paths"]) or "whole repository"
-    history = f"last review at `{result['last_review']}`" if result["last_review"] else "first review"
+    prior = f"last review at `{result['last_review']}`" if result["last_review"] else "first review"
     if not result["last_review"] and result["scope"] == "changed":
-        history = "no previous reading to compare"
+        prior = "no previous reading to compare"
     lines = [f"## {Path(result['repository']).name} · `{result['head']}`", "",
-             f"Selection · {where} · {result['scope']} · {history}", "",
+             f"Selection · {where} · {result['scope']} · {prior}", "",
              f"Path inventory in lines · {items or 'none'}",
              (f"Repository exclusions · {result['excluded']['vendored']:,} vendored files, "
               f"{result['excluded']['generated']:,} marked generated. Data in selection · {inv['data']['files']:,} files."), "",

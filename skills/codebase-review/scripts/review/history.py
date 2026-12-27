@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .repo import Fail
+from .repo import Fail, is_catalog_manifest
 
 ROOT = Path(".codebase-review")
 WORK = ROOT / "work"
@@ -54,11 +54,9 @@ def catalogs(git):
     for name in sorted(set(filter(None, paths.split("\0")))):
         path = Path(name)
         data = read(path)
-        key = data.get("id")
-        if not (isinstance(key, str) and re.fullmatch(r"[\w-]+", key) and valid_commit(data.get("commit"))
-                and isinstance(data.get("count"), int) and isinstance(data.get("files"), dict)
-                and all(part.endswith(".jsonl") for part in data["files"])):
+        if not is_catalog_manifest(data):
             continue
+        key = data["id"]
         folder = path.parent
         report = folder / "README.md"
         item = read(folder / "review.json")

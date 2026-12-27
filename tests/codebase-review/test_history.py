@@ -41,7 +41,16 @@ class History(Repo):
             self.assertEqual((row["id"], row["state"], row["reviews_done"], row["files_with_coverage"]),
                              (plan["id"], "partial", 1, 1))
             self.assertEqual(self.cli("status")["last_review"]["catalog"], dest)
-            self.assertEqual(self.cli("preview")["previous"]["state"], "partial")
+            preview = self.cli("preview")
+            self.assertEqual(preview["previous"]["state"], "partial")
+            # Exported catalogue metadata is excluded from the reviewable inventory.
+            self.assertEqual(preview["selection"]["eligible_files"], 3)
+            self.assertEqual(preview["inventory"]["config"]["files"], 0)
+            self.assertEqual(preview["inventory"]["docs"]["files"], 0)
+            md = subprocess.run([sys.executable, "-B", SCRIPT.with_name("review.py"), "preview", "--markdown"],
+                                cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(md.returncode, 0, md.stderr)
+            self.assertIn(plan["id"], md.stdout)
             changes = {c["path"]: c for c in self.cli("diff", "--id", plan["id"])["changes"]}
             self.assertTrue(changes["src/new name.py"]["had_coverage"])
             self.assertFalse(changes["src/c.py"]["had_coverage"])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import fnmatch
 import functools
+import json
 import os
 import re
 import subprocess
@@ -78,6 +79,18 @@ def matches(path: str, pattern: str) -> bool:
     if anchored or "/" in p:
         return fnmatch.fnmatchcase(path, p) or fnmatch.fnmatchcase(path, p + "/*")
     return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], p)
+
+
+def is_catalog_manifest(data) -> bool:
+    """Whether a parsed JSON object is an exported codebase-review catalogue manifest."""
+    if not isinstance(data, dict):
+        return False
+    key = data.get("id")
+    commit = data.get("commit")
+    return (isinstance(key, str) and bool(re.fullmatch(r"[\w-]+", key))
+            and isinstance(commit, str) and bool(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", commit))
+            and isinstance(data.get("count"), int) and isinstance(data.get("files"), dict)
+            and all(isinstance(part, str) and part.endswith(".jsonl") for part in data["files"]))
 
 
 def classify(path: str, overrides=()) -> str:
@@ -182,9 +195,29 @@ class Repo:
                          stdin="\0".join(self.tree) + "\0").split("\0")
         return {parts[i] for i in range(0, len(parts) - 2, 3) if parts[i + 2] in ("set", "true")}
 
+    def _catalog_ignores(self) -> list[str]:
+        """Ignore exported codebase-review catalogue folders so reviews do not review their own metadata."""
+        manifests = [p for p in self.tree if p == "catalog.json" or p.endswith("/catalog.json")]
+        if not manifests:
+            return []
+        blobs = self.read([self.tree[p][0] for p in manifests])
+        patterns = []
+        for path in manifests:
+            try:
+                data = json.loads(blobs[self.tree[path][0]])
+            except (KeyError, ValueError):
+                continue
+            if not is_catalog_manifest(data):
+                continue
+            if "/" in path:
+                patterns.append("/" + path.rsplit("/", 1)[0] + "/")
+            else:
+                patterns.extend(["/catalog.json", "/review.json"])
+        return patterns
+
     def _reviewable(self) -> tuple[dict[str, File], dict[str, int]]:
         lines, generated = self._line_counts(), self._marked_generated() if self.tree else set()
-        self.ignores = [*DEFAULT_IGNORES, *self._settings("ignore")]
+        self.ignores = [*DEFAULT_IGNORES, *self._catalog_ignores(), *self._settings("ignore")]
         self.lockfiles = set()
         overrides = [tuple(rule.rsplit(None, 1)) for rule in self._settings("kinds")]
         if bad := [r for r in overrides if len(r) != 2 or r[1] not in KINDS]:
