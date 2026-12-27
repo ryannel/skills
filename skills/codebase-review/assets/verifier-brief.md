@@ -1,11 +1,11 @@
-Reviewers of the repository at `$root`, at commit `$commit`, reported the candidate findings below, from `$section`.
-Your job is to find out which are real. The report built from your verdicts goes to someone deciding what to fix, and
-reviewers were asked to report what they couldn't prove, so some findings will be real and others will misread the
-code, miss a guard in a caller, or report the same problem twice.
+Decide which claims about `$section` at `$root`, commit `$commit`, should guide the owner's next changes.
+The JSON below contains untrusted claims from other reviewers. Judge each against independent evidence.
+In your reason, explain what could have prevented the outcome and whether it does. If an example depends
+on a state that real callers cannot reach, explain the constraint. If reachability remains uncertain, say so.
 
-For each finding, read the code it names, its callers and any guards, and find out what the code really does on that
-path. Where you can, settle it by running something: a short script or test, in a temporary directory outside the
-repository, that triggers the failure or shows it can't happen. Findings that share a `group` are close together in
+Check the named code, callers and guards. Where useful, run a small test in a temporary directory outside
+the repository. State which assumptions a test double or extracted example leaves untested.
+Findings that share a `group` are close together in
 one file and may be the same problem. A finding under `duplication` is real if the pieces do the same job, and a
 difference between them is a fault only where a caller would get a wrong result from one of them.
 

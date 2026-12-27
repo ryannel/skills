@@ -805,6 +805,28 @@ class Code(Project):
 
 
 class Health(Code):
+    def test_uncached_offline_tools_do_not_earn_a_perfect_rank(self):
+        self.write("src/a.rs", "fn a() {}\n")
+        self.commit()
+        env = self.fake_uvx()
+        (self.home / "bin" / "uvx").write_text("#!/bin/sh\necho 'unavailable offline' >&2\nexit 1\n")
+        found = self.scan("--only", "code,copies,health", env=env)
+        for step in ("code", "copies"):
+            self.assertIn("unavailable offline", found["not_measured"][step][0])
+        self.assertNotIn("complexity_rank", found["health"]["parts"][0])
+        self.assertNotIn("**Complexity:", self.summary)
+
+    def test_only_parts_with_measured_functions_get_complexity_ranks(self):
+        self.write("src/a.rs", "fn a() {}\n")
+        self.write("other/b.rs", "fn b() {}\n")
+        self.commit()
+        table = "1,1,9,0,1,l,./src/a.rs,a,a( ),1,1"
+        found = self.scan("--only", "code,health", env=self.fake_uvx(lizard=table))
+        parts = {p["part"]: p for p in found["health"]["parts"]}
+        self.assertEqual(parts["everything"]["complexity_rank"], "++")
+        self.assertNotIn("complexity_rank", parts["other"])
+        self.assertIsNone(parts["other"]["tangled_percent"])
+
     def at(self, day, subject="change"):
         """Commit as if on that day."""
         self.git("add", "-A")
@@ -818,7 +840,7 @@ class Health(Code):
         for band, rank in (((0, 0, 0), "++"), ((26, 0, 0), "+"), ((0, 5, 0), "+"), ((0, 10, 0), "o"), ((0, 0, 1), "-"),
                            ((50, 15, 5), "-"), ((0, 16, 0), "--"), ((0, 0, 6), "--")):
             table = "\n".join(f"{lines},{complexity},9,0,1,l,./src/a.rs,f,f( ),1,1"
-                              for lines, complexity in zip(band, (11, 21, 51)) if lines)
+                              for lines, complexity in zip((*band, 100 - sum(band)), (11, 21, 51, 1)) if lines)
             whole = self.scan("--only", "code,health", env=self.fake_uvx(lizard=table))["health"]["parts"][0]
             self.assertEqual(whole["complexity_rank"], rank, band)
 

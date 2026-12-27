@@ -8,6 +8,9 @@ Commands, in the order a review uses them:
   preview   read-only comparison of depths, focus areas, paths and initial reviewer counts
   status    the last review, what has changed since, any unfinished run, and the size of each scope
   plan      split a scope into sections and reviews, find repeated code, and write the plan and the briefs
+  progress  checkpoint partial findings and show what remains without changing any assignments
+  issues    search, claim and resolve verified findings in a local SQLite queue
+  workers   set parallelism and reserve or release reviewer and verifier slots
   collect   gather the findings and verdicts, check each finding's quote, and write the verifier briefs
   summary   reconcile verified findings from one or more runs and draft a chat summary
   report    write the skeleton of the report: the counts, the findings in order, and what was covered
@@ -27,16 +30,18 @@ Examples:
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
 import string
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review import rollup  # noqa: E402
+from review import issues, progress, rollup, workers  # noqa: E402
 from review.rollup import method_label  # noqa: E402
 from review.agent_setup import INSTRUCTIONS  # noqa: E402
 from review.checks import CONFIGS  # noqa: E402
@@ -51,6 +56,7 @@ ASSETS = SKILL_DIR / "assets"
 SCOPES = ("all", "changed", "outstanding")
 DEFAULT_APPLIES = ("source",)
 DEFAULT_MAX_LINES = 2000
+INLINE_FINDINGS = 25
 DESIGN, DUPLICATION = "design", "duplication"
 ACROSS = (DESIGN, DUPLICATION)  # reviewed once across the whole codebase, not section by section
 VERIFY_BATCH = 5           # findings per verifier, at most, unless one group is larger
@@ -187,7 +193,8 @@ def focus_areas(extended=False):
     areas, current = [], None
     content = src.read_text()
     if extended and src != project:
-        content += "\n" + (ASSETS / "areas.md").read_text()
+        extra = (ASSETS / "areas.md").read_text()
+        content += "\n" + extra[extra.index("## "):]
     for line in content.splitlines():
         m = re.match(r"^##\s+(.+?)\s*$", line)
         applies = re.match(r"^\s*applies to:\s*(.*?)\.?\s*$", line, re.I)
@@ -523,13 +530,15 @@ def normalise_result(data):
         data = {"findings": data}
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         return None
+    if any(not isinstance(item, dict) for item in data["findings"]):
+        return None
     files = data.get("files")
     sampled = data.get("sampled", [])
     limits = data.get("limits", "")
     if not isinstance(sampled, list) or not all(isinstance(x, str) for x in sampled) or not isinstance(limits, str):
         return None
     return {"sampled": [x.strip() for x in sampled if x.strip()], "limits": limits.strip(),
-            "findings": [i for i in data["findings"] if isinstance(i, dict)],
+            "findings": data["findings"],
             "files": {str(k): str(v).strip().lower() for k, v in files.items()} if isinstance(files, dict) else None}
 
 
@@ -664,9 +673,26 @@ def group_findings(findings):
     return groups
 
 
+def candidate_version(finding):
+    """IDs use list positions. A retry can reuse a position for different evidence."""
+    content = {k: finding[k] for k in SHOWN_TO_VERIFIER if k in finding and k != "group"}
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+def verification_inputs(work):
+    path = work / "verification-inputs.json"
+    if not path.exists():
+        return {}  # Earlier runs kept only the briefs.
+    data, error = read_json(path)
+    if error or not isinstance(data, dict):
+        raise Fail(f"cannot check verifier inputs at {path}: {error or 'expected an object'}")
+    return data
+
+
 def read_verdicts(work, findings):
-    verdicts, bad = {}, []
-    known = {f["id"] for f in findings}
+    verdicts, bad, sources = {}, [], {}
+    known = {f["id"]: candidate_version(f) for f in findings}
+    inputs = verification_inputs(work)
     for vf in sorted((work / "verdicts").glob("*.json")):
         data, err = read_json(vf)
         items = data if isinstance(data, list) else data.get("verdicts") if isinstance(data, dict) else None
@@ -674,7 +700,14 @@ def read_verdicts(work, findings):
             bad.append({"file": str(vf), "error": err or "expected {\"verdicts\": [...]}"})
             continue
         for v in items:
-            if not isinstance(v, dict) or v.get("finding") not in known:
+            versions = inputs.get(vf.stem, {})
+            if not isinstance(v, dict) or not isinstance(v.get("finding"), str):
+                problem = "needs the id of a finding in this run in 'finding'"
+            elif versions and v["finding"] not in versions:
+                problem = "finding was not assigned to this verifier"
+            elif v["finding"] in versions and versions[v["finding"]] != known.get(v["finding"]):
+                continue  # Preserve the old verdict on disk, but verify the replacement independently.
+            elif v["finding"] not in known:
                 problem = "needs the id of a finding in this run in 'finding'"
             elif v.get("verdict") not in VERDICTS:
                 problem = f"needs a 'verdict' from {', '.join(VERDICTS)}"
@@ -686,6 +719,7 @@ def read_verdicts(work, findings):
                 problem = f"needs a 'severity' from {', '.join(SEVERITIES)}"
             else:
                 verdicts[v["finding"]] = v
+                sources[v["finding"]] = vf.stem
                 continue
             bad.append({"file": str(vf), "entry": v, "error": problem})
     for key, verdict in list(verdicts.items()):
@@ -694,13 +728,21 @@ def read_verdicts(work, findings):
             if not isinstance(primary, str) or primary not in known or primary == key:
                 bad.append({"finding": key, "error": "duplicate needs another finding in this run"})
                 del verdicts[key]
-    return verdicts, bad
+    batches = {sources[key] for key, v in verdicts.items() if v["verdict"] not in STANDING or v.get("method")}
+    return verdicts, bad, sorted(batches)
 
 
 def gather(plan):
     """Every finding of the run, with its quote checked, its group and its verdict."""
+    snapshot_ns = time.time_ns()
     results, missing, invalid = review_results(plan)
-    findings, cache = [], {}
+    # A long run checks the same evidence many times. Read committed files in one git process.
+    cited = {str(f.get("file")) for res in results.values() for f in res["findings"]}
+    blobs = {f["path"]: f["blob"] for s in plan["sections"] for f in s["files"]
+             if f["path"] in cited and f["path"] not in plan.get("uncommitted", [])}
+    texts = read_blobs(blobs.values())
+    cache = {path: texts[blob] for path, blob in blobs.items() if blob in texts}
+    findings = []
     for r in plan["reviews"]:
         for n, item in enumerate(results.get(r["id"], {}).get("findings", []), 1):
             f = dict(item)
@@ -711,10 +753,11 @@ def gather(plan):
             f["quote_check"] = check_quote(f, plan, cache) or "ok"
             findings.append(f)
     group_findings(findings)
-    verdicts, bad = read_verdicts(Path(plan["work_dir"]), findings)
+    verdicts, bad, batches = read_verdicts(Path(plan["work_dir"]), findings)
     for f in findings:
         f["verdict"] = verdicts.get(f["id"])
-    return {"results": results, "missing": missing, "invalid": invalid, "findings": findings, "bad_verdicts": bad}
+    return {"snapshot_ns": snapshot_ns, "results": results, "missing": missing, "invalid": invalid, "findings": findings,
+            "bad_verdicts": bad, "verification_batches": batches}
 
 
 def verdict_of(f):
@@ -1252,10 +1295,114 @@ def write_plan(root, commit, all_files, left_out, selection, a, every_area, sour
     }
 
 
+def checkpoint(plan, g):
+    return progress.write(plan, g, head(), sampling(plan, g["results"]), unread_files(plan, g["results"]))
+
+
+def cmd_issues(a):
+    if a.merges:
+        a.merges = a.merges.resolve()
+    if a.action in ("import", "export") and not a.catalog:
+        raise Fail("provide --catalog for import or export")
+    if a.catalog:
+        a.catalog = a.catalog.resolve()
+    if a.local:
+        if a.action == "import":
+            out(issues.import_catalog(a.local, a.catalog, a.id))
+            return
+        if a.action == "export":
+            raise Fail("export from the original review")
+        with issues.database(a.local) as db:
+            if dict(db.execute("SELECT key, value FROM meta")).get("id") != a.id:
+                raise Fail("local queue belongs to a different run")
+        result = issues.run(a.local, a)
+        out(result)
+        if a.action == "check" and result["remaining"]:
+            raise Fail("catalog follow-up still outstanding")
+        return
+    if a.action == "import":
+        raise Fail("specify --local for the imported queue")
+    enter_repo()
+    plan = load_plan(a.id)
+    if a.action == "export":
+        out(issues.export_catalog(plan["work_dir"], a.catalog, plan))
+        return
+    if a.action == "check":
+        gathered = gather(plan)
+        status = checkpoint(plan, gathered)
+        result = issues.run(plan["work_dir"], a)
+        result["review_phase"] = status["phase"]
+        result["complete"] = (status["phase"] in ("ready for synthesis", "recorded")
+                              and not status["missing"] and not status["issues"] and not result["remaining"]
+                              and not status["workers"]["active"] and result["total"] == status["candidates"])
+        if result["complete"]:
+            # Duplicate chains must terminate at a standing finding.
+            rollup.reconcile({f"{plan['id']}/{f['id']}": f for f in gathered["findings"]}, {})
+        out(result)
+        if not result["complete"]:
+            raise Fail("review or issue follow-up still outstanding")
+    else:
+        out(issues.run(plan["work_dir"], a))
+
+
+def cmd_workers(a):
+    enter_repo()
+    plan = load_plan(a.id)
+    work = Path(plan["work_dir"])
+    if a.start:
+        if head() != plan["commit"]:
+            raise Fail("checkout changed since planning")
+        known = any(r["id"] == a.start for r in plan["reviews"])
+        if not known and a.start not in verification_inputs(work):
+            raise Fail(f"{a.start} is not an assignment in this run")
+        folder = "findings" if known else "verdicts"
+        if (work / folder / f"{a.start}.json").exists():
+            raise Fail("response already exists; inspect progress before retrying")
+    out(workers.slots(work, limit=a.limit, start=a.start, finish=a.finish))
+
+
+def response_stamp(work):
+    """Detect in-place writes as well as replaced responses between watch ticks."""
+    paths = [work / "verification-inputs.json"]
+    for folder in ("findings", "verdicts"):
+        paths.extend((work / folder).glob("*.json"))
+    stamp = {}
+    for path in paths:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        stamp[path] = (info.st_ino, info.st_size, info.st_mtime_ns)
+    return stamp
+
+
+def cmd_progress(a):
+    enter_repo()
+    plan = load_plan(a.id)
+    if a.watch is not None and a.watch < 1:
+        raise Fail("--watch needs a positive interval in seconds")
+    previous = last_stamp = None
+    while True:
+        # Reuse committed quote checks while only the clock or worker pool changes.
+        stamp = response_stamp(Path(plan["work_dir"])) if a.watch else None
+        if previous is None or stamp != last_stamp or plan.get("uncommitted"):
+            gathered = gather(plan)
+            last_stamp = stamp
+        status = checkpoint(plan, gathered)
+        if status != previous:
+            print(json.dumps(status), flush=True)
+            previous = status
+        if not a.watch or status["phase"] in ("recorded", "checkout changed", "ready for synthesis"):
+            return
+        time.sleep(a.watch)
+
+
 def cmd_collect(a):
     enter_repo()
     plan = load_plan(a.id)
     work = Path(plan["work_dir"])
+    if any(job.startswith("verify-") for job in workers.slots(work)["active"]):
+        raise Fail("wait for active verifiers before rewriting briefs, or use progress for a snapshot")
     g = gather(plan)
     findings = g["findings"]
 
@@ -1263,6 +1410,7 @@ def cmd_collect(a):
     sec_names = {s["id"]: s["name"] for s in plan["sections"]}
     sec_names["across"] = "across the codebase"
     taken = {p.stem for p in (work / "verdicts").glob("*.json")}
+    inputs = verification_inputs(work)
     batches = []
     # A whole-area reader and a section reader may quote the same code. Keep
     # their reports together for verification without changing coverage.
@@ -1286,6 +1434,7 @@ def cmd_collect(a):
             while f"verify-{sid}-{k}" in taken:
                 k += 1
             bid = f"verify-{sid}-{k}"
+            inputs[bid] = {f["id"]: candidate_version(f) for f in chunk}
             shown = [{key: f[key] for key in SHOWN_TO_VERIFIER if key in f} for f in chunk]
             brief = work / "briefs" / f"{bid}.md"
             verdicts_file = work / "verdicts" / f"{bid}.json"
@@ -1295,10 +1444,17 @@ def cmd_collect(a):
             batches.append({"id": bid, "brief": str(brief), "verdicts_file": str(verdicts_file),
                             "findings": len(chunk)})
 
-    merged = work / "findings.json"
+    progress.replace(work / "verification-inputs.json", json.dumps(inputs, indent=1))
     samples = sampling(plan, g["results"])
-    merged.write_text(json.dumps({"run": plan["id"], "commit": plan["commit"], "findings": findings,
-                                  "samples": samples}, indent=1))
+    merged = work / "findings.json"
+    export = a.export_json or len(findings) <= INLINE_FINDINGS
+    if export:
+        progress.replace(merged, json.dumps({"run": plan["id"], "commit": plan["commit"], "findings": findings,
+                                             "samples": samples}, indent=1))
+    elif merged.exists():
+        # Leave a pointer in place of a stale small-run snapshot when the run grows.
+        progress.replace(merged, json.dumps({"run": plan["id"], "database": "issues.sqlite",
+                                             "export": "collect --export-json"}, indent=1))
 
     mismatched = [f for f in findings if f["quote_check"] != "ok"]
     unread = unread_files(plan, g["results"])
@@ -1311,7 +1467,8 @@ def cmd_collect(a):
                                      and not f["verdict"].get("method")],
         "reviews_missing": g["missing"],
         "reviews_invalid": g["invalid"],
-        "files_not_read": dict(list(unread.items())[:20]),
+        "files_not_read": unread,
+        "progress": checkpoint(plan, g),
         "findings": len(findings),
         "groups": len({f["group"] for f in findings}),
         "quote_not_found": {"count": len(mismatched),
@@ -1321,7 +1478,8 @@ def cmd_collect(a):
         "bad_verdicts": g["bad_verdicts"][:10],
         "standing_by_severity": standing_by_severity(findings),
         "verify_batches": batches,
-        "findings_file": str(merged),
+        "findings_file": str(merged) if export else None,
+        "issue_database": str(work / "issues.sqlite"),
     })
 
 
@@ -1375,26 +1533,36 @@ def render_report(plan, g):
             lines += ["Also reported as " + ", ".join(f"`{d}`" for d in dupes[f["id"]]) + ".", ""]
         return lines
 
-    headings = {DESIGN: "## Design", DUPLICATION: "## Repeated code and overlapping solutions"}
-    parts = [(headings[s], [f for f in standing if f["review"] == s]) for s in ACROSS if s in plan["focus_areas"]]
-    if any(r["id"].startswith("overview-") for r in plan["reviews"]):
-        parts.append(("## Whole-area findings", [f for f in standing if f["review"].startswith("overview-")]))
-    if plan["sections"]:
-        parts.append(("## Findings in the sections", [f for f in standing if f["section"] != "across"]))
-    n = 0
-    for heading, found in parts:
-        L += [heading, ""] + ([] if found else ["None.", ""])
-        for f in found:
-            n += 1
-            L += entry(n, f)
-    if unverified:
-        L += ["## Not verified", ""]
-        L += [f"- `{f['id']}` `{f.get('file')}:{f.get('line')}`: {f.get('title')}" for f in unverified] + [""]
-    if mismatched:
-        L += ["## Quote not found in the code", "",
-              "These findings quote code that isn't at the place they name, so no verifier saw them.", ""]
-        L += [f"- `{f['id']}` `{f.get('file')}:{f.get('line')}`: {f.get('title')} ({f['quote_check']})"
-              for f in mismatched] + [""]
+    compact = len(fs) > INLINE_FINDINGS
+    if compact:
+        L += ["## Priority findings", "",
+              f"Showing up to ten findings from {len(fs):,} candidates. These counts precede cross-batch merges.",
+              f"See the [issue queue](../work/{plan['id']}/findings.md) for all evidence and decisions.", ""]
+        for f in standing[:10]:
+            title = progress.plain(f.get("title") or "Untitled", limit=140)
+            L.append(f"- **{f['verdict']['severity']}** · {verdict_of(f)} · {title} · `{f['id']}`")
+        L.append("")
+    else:
+        headings = {DESIGN: "## Design", DUPLICATION: "## Repeated code and overlapping solutions"}
+        parts = [(headings[s], [f for f in standing if f["review"] == s]) for s in ACROSS if s in plan["focus_areas"]]
+        if any(r["id"].startswith("overview-") for r in plan["reviews"]):
+            parts.append(("## Whole-area findings", [f for f in standing if f["review"].startswith("overview-")]))
+        if plan["sections"]:
+            parts.append(("## Findings in the sections", [f for f in standing if f["section"] != "across"]))
+        n = 0
+        for heading, found in parts:
+            L += [heading, ""] + ([] if found else ["None.", ""])
+            for f in found:
+                n += 1
+                L += entry(n, f)
+        if unverified:
+            L += ["## Not verified", ""]
+            L += [f"- `{f['id']}` `{f.get('file')}:{f.get('line')}`: {f.get('title')}" for f in unverified] + [""]
+        if mismatched:
+            L += ["## Quote not found in the code", "",
+                  "These findings quote code that isn't at the place they name, so no verifier saw them.", ""]
+            L += [f"- `{f['id']}` `{f.get('file')}:{f.get('line')}`: {f.get('title')} ({f['quote_check']})"
+                  for f in mismatched] + [""]
 
     not_done = {**{m: "no findings file" for m in g["missing"]},
                 **{i["review"]: "findings file not valid" for i in g["invalid"]}}
@@ -1402,6 +1570,9 @@ def render_report(plan, g):
     if samples := sampling(plan, g["results"]):
         L += ["## What the overview sampled", ""]
         for name, info in samples.items():
+            if compact:
+                L.append(f"- **{name}** · {len(info['sampled'])} sample entries · {info['findings']} candidates")
+                continue
             L += [f"**{name}** · {info['findings']} candidates", "",
                   ", ".join(info["sampled"]) or "Sample unreported.", "",
                   "Limits · " + (info["limits"] or "Unreported"), ""]
@@ -1447,6 +1618,7 @@ def cmd_report(a):
     if report.exists() and not a.force:
         raise Fail(f"{report} already exists; edit it, or pass --force to write the skeleton over it")
     g = gather(plan)
+    checkpoint(plan, g)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(render_report(plan, g))
     fs = g["findings"]
@@ -1505,7 +1677,7 @@ def cmd_record(a):
         "samples": sampling(plan, g["results"]),
         "selection": plan.get("selection"),
         "evidence": count(method_label(f) for f in fs if verdict_of(f) in STANDING),
-        "verification_batches": len(list((Path(plan["work_dir"]) / "verdicts").glob("*.json"))),
+        "verification_batches": len(g["verification_batches"]),
         "files_not_read": unread,
         "uncommitted_not_recorded": sorted(dirty),
         "findings": {"candidates": len(fs), "outcomes": outcomes, "standing_by_severity": standing_by_severity(fs)},
@@ -1563,7 +1735,7 @@ def cmd_summary(a):
         runs.append({"id": rid, "depth": plan.get("depth") or "per area",
                      "target": plan.get("label") or ", ".join(plan["paths"]) or "Whole repository", "areas": plan["focus_areas"],
                      "planned": len(plan["reviews"]), "done": len(g["results"]) if not record else record["reviews"]["done"],
-                     "batches": len(list((Path(plan["work_dir"]) / "verdicts").glob("*.json"))),
+                     "batches": len(g["verification_batches"]),
                      "samples": samples, "candidates": len(g["findings"]), "report": plan["report"]})
     merges, error = read_json(a.merges) if a.merges else ({}, None)
     if error:
@@ -1614,8 +1786,19 @@ def main(argv=None):
     p.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES,
                    help=f"the most lines in one section (default {DEFAULT_MAX_LINES})")
     p.add_argument("--note", help="context every reviewer and verifier should have, added to each brief")
+    p = sub.add_parser("progress", help="save a running report and a list of unfinished assignments")
+    p.add_argument("--id", required=True, help="run id from plan")
+    p.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically and print changes as JSON lines")
+    issues.arguments(sub.add_parser("issues", help="query and work through the issue queue"))
+    p = sub.add_parser("workers", help="inspect and control parallel assignments in one run")
+    p.add_argument("--id", required=True, help="run id from plan")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--limit", type=int, help="maximum active assignments, zero pauses new starts")
+    group.add_argument("--start", help="reserve a slot for this assignment before dispatch")
+    group.add_argument("--finish", help="release a slot after this assignment stops")
     p = sub.add_parser("collect", help="gather findings and verdicts, and write the verifier briefs")
     p.add_argument("--id", help="the run (default: the latest planned run)")
+    p.add_argument("--export-json", action="store_true", help="also export all evidence as findings.json for large runs")
     p = sub.add_parser("summary", help="combine findings and coverage from runs at one commit")
     p.add_argument("--id", action="append", help="run id, repeat for mixed scopes (default latest)")
     p.add_argument("--merges", type=Path, help="JSON object mapping secondary run/finding ids to primary ids")
@@ -1634,7 +1817,8 @@ def main(argv=None):
     if getattr(a, "max_lines", 1) < 1:
         ap.error("--max-lines must be a positive number of lines")
     commands = {"summary": cmd_summary, "preview": cmd_preview, "status": cmd_status, "plan": cmd_plan,
-                "collect": cmd_collect, "report": cmd_report, "record": cmd_record}
+                "progress": cmd_progress, "workers": cmd_workers, "issues": cmd_issues, "collect": cmd_collect,
+                "report": cmd_report, "record": cmd_record}
     try:
         commands[a.command](a)
     except Fail as e:

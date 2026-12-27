@@ -158,7 +158,9 @@ components, and checks every fix from screenshots in every theme the app support
 review for the repository or paths you choose. It shows the initial reviewer count and estimates verification
 work across mixed scopes. You can focus on performance, architecture, tests or documentation. It excludes vendor
 trees by default. Fresh verifiers check findings, and the report explains the causes and the first changes to
-make. A record by file content, area and depth lets later runs pick up outstanding work.
+make. A record by file content, area and depth lets later runs pick up outstanding work. Long reviews have a
+worker limit, a live progress page and an estimated finish. A [local SQLite queue](./skills/codebase-review/README.md#issue-queue)
+lets agents claim findings and record decisions without reading a long report.
 
 ## Setting up Claude Code and Codex
 

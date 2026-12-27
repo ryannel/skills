@@ -91,6 +91,19 @@ Use independent models for the two full-depth readings where available within th
 start with the whole-area assignments and a representative section. Check the findings against the code before
 repeating those briefs across the remaining sections. Preserve completed work when resuming.
 
+For long runs, [manage the worker pool and checkpoint](README.md#progress-and-recovery). Set
+`state workers --id <run> --limit <n>` within the host's available slots. Reserve each reader or verifier with
+`--start <assignment>` before dispatch and release with `--finish <assignment>` when it stops, even on failure.
+Refill slots as they open. Zero pauses new starts and lets active jobs finish.
+
+Start `state progress --id <run> --watch 30` and share the link to `progress.md`. Keep that page short.
+The watcher replaces it and indexes evidence in `issues.sqlite`. Share `findings.md` as a short queue guide.
+Use `progress.json` for recovery details.
+Update the owner at milestones, on stalls and periodically during long stretches. Include completed work, active
+slots, pace, provisional finish when available and anything affecting coverage. Keep interim counts provisional.
+After interruption, check the commit and active jobs, release confirmed abandoned slots and refresh progress
+under the original run ID. Continue outstanding work from the saved plan.
+
 Run `state collect --id <run>`. Retry missing or invalid responses once. Check unread files and quotes the script
 couldn't locate. Give each verification batch to a fresh agent who didn't report those findings. Run collect again
 after they finish, until no batches remain. It rewrites pending briefs, so wait for all active verifiers first.
@@ -104,7 +117,13 @@ Run `state summary --id <run>` with one `--id` for every run at this commit. Ins
 and compare triggers, ownership and fixes across every batch and run. Look beyond the suggestions. Group
 reports when one correction covers the same failure. Keep independent defects on adjacent lines separate.
 Use [a merge map](README.md#combining-findings) with `--merges` to select primary findings, resolve severity
-disagreements and preserve each source. Check plausible claims separately. Use the combined counts in chat.
+disagreements and preserve each source. Apply reviewed same-run merges to the issue queue as well.
+Check plausible claims separately. Use the combined counts in chat.
+
+Hand off the [issue queue](README.md#issue-queue) for follow-up. Keep review verdicts separate from repair
+decisions. For authorized remediation, claim small batches and record an outcome and evidence for each ID.
+Release unfinished work. Check global counts before saying everything is addressed. Publish externally only
+when the owner requests it.
 
 `state report --id <run>` writes a skeleton under `.codebase-review/runs/`. Check a sample of verdicts against the
 code yourself. Merge duplicates, distinguish known problems from new ones, and replace the summary marker with the

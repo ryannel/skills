@@ -53,7 +53,12 @@ def run_tool(name: str, *args: str, cwd: Path, options: Options, timeout: int = 
                            text=True, errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         raise NotMeasured(f"{name} took longer than {timeout // 60} minutes") from None
-    if p.returncode not in (0, 1):  # both tools use 1 for "found something"
+    # Exit 1 can mean findings, but uvx also uses it when the tool never started.
+    output = {"lizard": bool(p.stdout.strip()), "jscpd": False}
+    if name == "jscpd" and "-o" in args:
+        report = "basta-report.json" if "--dead-code" in args else "jscpd-report.json"
+        output[name] = (Path(args[args.index("-o") + 1]) / report).is_file()
+    if p.returncode and not (p.returncode == 1 and output[name]):
         raise NotMeasured(f"{name} failed: {(p.stderr or p.stdout).strip()[-300:]}")
     return p.stdout
 

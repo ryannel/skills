@@ -132,11 +132,12 @@ def _parts(repo: Repo, results: dict[str, Found], files: dict[str, dict], month_
     for f in files.values():
         members[f["part"]].append(f)
     can_reach = _dependents(results, {part: sum(f["lines"] for f in fs) for part, fs in members.items()})
-    known = {"tangled_percent": "code" in results and "functions" in results["code"].detail,
-             "copied_percent": "copies" in results and "ranges" in results["copies"].detail,
-             "deep_percent": True, "exceptions_per_1000": "checks" in results}
+    measured_parts = {repo.parts.of(f["file"]) for f in _detail(results, "code", "functions")}
 
     def row(fs: list[dict], excepted: int) -> dict:
+        known = {"tangled_percent": any(f["part"] in measured_parts for f in fs),
+                 "copied_percent": "copies" in results and "ranges" in results["copies"].detail,
+                 "deep_percent": True, "exceptions_per_1000": "checks" in results}
         lines = sum(f["lines"] for f in fs)
         measured = {"tangled_percent": 100 * sum(f["tangled_lines"] for f in fs) / lines,
                     "copied_percent": 100 * sum(f["copied_lines"] for f in fs) / lines,
@@ -160,7 +161,7 @@ def _parts(repo: Repo, results: dict[str, Found], files: dict[str, dict], month_
         before = month_ago.get(part, 0) if month_ago is not None else None
         r["lines_a_month_ago"] = before
         r["stands_out"] = [] if r["lines"] < SMALL_PART else [
-            name for k, (least, name) in STANDS_OUT.items() if known[k] and r[k] >= max(least, 1.5 * whole[k])]
+            name for k, (least, name) in STANDS_OUT.items() if r[k] is not None and r[k] >= max(least, 1.5 * whole[k])]
         rows.append(r)
     return [{"part": "everything", **whole}, *sorted(rows, key=lambda r: -r["heat_percent"])]
 

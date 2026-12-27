@@ -32,7 +32,10 @@ def measure(repo: Repo, options: Options) -> Found:
     source = repo.of("source")
     paths = {f.path for f in source}
     try:
-        found.detail["functions"] = [f for f in functions(repo, options) if f["file"] in paths]
+        measured = [f for f in functions(repo, options) if f["file"] in paths]
+        if paths and not measured:
+            raise NotMeasured("lizard returned no functions for the selected source")
+        found.detail["functions"] = measured
     except NotMeasured as e:
         found.missing.append(f"function size and complexity: {e}")
     in_source = found.detail.get("functions", [])

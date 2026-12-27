@@ -8,6 +8,8 @@ what to change first.
 
 - [Choose the scope](#choose-the-scope)
 - [Mixed depths](#mixed-depths)
+- [Progress and recovery](#progress-and-recovery)
+- [Issue queue](#issue-queue)
 - [Combining findings](#combining-findings)
 - [Example chat summary](#example-chat-summary)
 - [The record](#the-record)
@@ -98,6 +100,130 @@ The example assumes the named paths and generated files exist. The preview count
 across the selection. It adds the work of all assignments, even when two rows intentionally cover the
 same files. Plan checks the aggregate initial cap before writing anything. Each nonempty item returns its
 own run ID. Keep those IDs together. Run `collect --id`, `report --id` and `record --id` per run.
+
+## Progress and recovery
+
+Use the ID returned by `plan` throughout a run. From the same checkout, set a parallel limit and start the watcher.
+
+```sh
+python3 "$state" workers --id "$run" --limit 3
+python3 "$state" progress --id "$run" --watch 30
+```
+
+In another terminal or from the launcher, reserve a slot **before** starting each assignment. Only dispatch
+on success. Release it once the agent has stopped, including on failure. Both stages share the same pool.
+
+```sh
+python3 "$state" workers --id "$run" --start "$assignment"
+# The host launches a fresh agent with its brief and saves the response at the planned path.
+python3 "$state" workers --id "$run" --finish "$assignment"
+python3 "$state" workers --id "$run"
+```
+
+Choose the limit to fit the host and quota. The commands coordinate launchers through a local SQLite file.
+The host runs the agents. Refill free slots immediately, raising the limit only when throughput improves and the
+host has capacity. Lowering it lets active jobs drain. Use zero to pause dispatch and a positive value to resume.
+For multiple run IDs share the available capacity between them. The initial reviewer budget stays unchanged.
+
+The watcher refreshes the following files in `.codebase-review/work/<run>/` and prints changed status as JSON
+lines. Omit `--watch` for one update. Stopping the watcher leaves agents and their responses intact.
+
+| File | What to use it for |
+|---|---|
+| `progress.md` | Share this short snapshot. It shows counts, workers, pace, forecast and up to three confirmed findings. |
+| `findings.md` | Open the short queue guide and current follow-up counts. |
+| `issues.sqlite` | Search evidence, claim follow-up, and preserve the decision history. |
+| `progress.json` | Inspect missing and invalid assignments, unread files and evidence gaps. |
+| `plan.json`, `briefs/`, `findings/`, `verdicts/`, `verification-inputs.json`, `workers.sqlite` | Preserve the run directory to resume work. |
+
+Rates include waits and retries since planning. After five minutes and two completed readings, the provisional
+UTC dates project the combined assignment rate over the two planning scenarios. After ten section readings,
+the forecast switches to the observed number of candidates grouped by section, allowing for batches of five,
+completed verification and pending work. Whole-area samples count toward work done without setting the
+rate for other sections. The early mix of sections may be unrepresentative. Surface a material increase in
+expected work to the owner and respect any explicit cap. Final synthesis takes additional time.
+
+After an interruption, check `workers --id "$run"` against live jobs. Release an abandoned claim only after
+confirming its process stopped. Run `progress --id "$run"` again at the original commit to rebuild the snapshot.
+Use the existing plan to dispatch only unfinished work. Inspect partial results before retrying. Keep prior
+attempts outside the response directories. Wait for all verifiers to stop before running `collect`, which
+generates the pending verification briefs. A changed candidate needs a new check. The progress watcher can
+run throughout verification because it leaves briefs alone.
+
+## Issue queue
+
+Keep one authoritative SQLite database per run on local disk. The watcher and `collect` maintain it from
+individual responses. Each row has an ID within the run. The database holds the full evidence and decision
+history. Keep it with the original responses. Rebuilding an absent database recovers the evidence only.
+For more than 25 candidates the report shows up to ten priorities. Use `collect --export-json` for a full
+JSON export when no verifier is active.
+
+Inspect a small set or a single issue without loading the complete report.
+
+```sh
+python3 "$state" issues --id "$run" stats
+python3 "$state" issues --id "$run" list --severity high --path src/ --limit 5
+python3 "$state" issues --id "$run" list --state all --search save
+python3 "$state" issues --id "$run" show --issue "$issue"
+```
+
+Confirmation and plausibility open work for follow-up. Resolve uncertainty before changing code.
+Pending, refuted and duplicate candidates remain searchable. After checking a same-run merge map with
+`summary --merges`, run `issues --id "$run" merge --owner lead --merges merges.json` to keep one primary
+open. Cross-run reconciliation stays in the combined summary.
+
+For an authorized repair task, use a unique owner per worker. Claim one item by default, or a small batch
+with `--limit`. Each item carries an independent token. Use the returned ID and token for that item.
+
+```sh
+python3 "$state" issues --id "$run" claim --owner "$owner" --minutes 30
+python3 "$state" issues --id "$run" show --issue "$issue"
+python3 "$state" issues --id "$run" renew --owner "$owner" --issue "$issue" --token "$token"
+python3 "$state" issues --id "$run" resolve --owner "$owner" --issue "$issue" --token "$token" \
+  --decision fixed --note "$evidence"
+python3 "$state" issues --id "$run" check
+```
+
+Use `fixed` with the change and check result, `dismissed` with contrary evidence, or `deferred` with the
+blocker. A deferral stays outstanding. Use `release` in place of `renew` to return unfinished work immediately.
+Abandoned claims become available automatically after expiry. A stale token cannot close another claim.
+Use `reopen --owner "$owner" --issue "$issue" --note "$reason"` to reconsider a decision. Changed evidence
+invalidates earlier decisions and claims. Repeated snapshots preserve decisions on unchanged evidence.
+
+Repeat **claim, show, decide** until no more items match. An empty filtered list can hide work claimed by
+another worker. The global `check` exits unsuccessfully if the review has gaps or pending, open, claimed
+or deferred work remains. A complete review can still have outstanding repairs.
+
+For read-only analysis, query the `queue` view. The `history` table holds the audit trail. Use SQLite's
+backup command for a consistent handoff while the watcher runs. Keep one writable queue to prevent diverging decisions.
+
+```sh
+db=".codebase-review/work/$run/issues.sqlite"
+sqlite3 -readonly "$db" "SELECT state, severity, count(*) FROM queue GROUP BY state, severity"
+sqlite3 -readonly "$db" ".backup 'review-handoff.sqlite'"
+```
+
+If GitHub tracking is requested, select distinct actionable problems, group by fix where appropriate and
+include their run and issue IDs. Keep internal notes and unverified evidence local.
+
+### Portable findings
+
+For an approved handoff through Git, export the open, confirmed findings from the latest checkpoint.
+Each JSON line carries the scenario, location, proposed fix and independent check. Files group ten sections
+at a time, with a separate file for whole-area reports. Inspect the text for private material before sharing.
+The export excludes leases, operator notes, reviewer logs and the working database. It captures the current
+selection, so finish merging duplicates first or label the export as provisional.
+
+```sh
+python3 "$state" issues --id "$run" export --catalog "$destination"
+python3 "$state" issues --id "$run" import --catalog "$destination" --local "$queue"
+python3 "$state" issues --id "$run" list --local "$queue" --limit 5
+```
+
+Choose an empty export directory. The receiver can work without the original checkout by specifying
+`--local` on every queue command. Import checks the manifest, count, IDs and file checksums before
+updating the local queue. Reimporting preserves decisions for identical evidence. Use one authoritative
+local copy for the work. A check on an imported queue covers only the exported findings.
 
 ## Combining findings
 
