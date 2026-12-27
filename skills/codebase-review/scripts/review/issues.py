@@ -1,5 +1,7 @@
 """A local work queue for follow-up. Review evidence and resolution decisions have separate lifetimes."""
 
+import argparse
+import datetime
 import hashlib
 import json
 import secrets
@@ -28,9 +30,9 @@ CREATE INDEX IF NOT EXISTS by_issue ON history(id, seq);
 CREATE VIEW IF NOT EXISTS queue AS
 SELECT i.*, CASE
     WHEN verdict IN ('duplicate','refuted') THEN verdict
-    WHEN verdict NOT IN ('confirmed','plausible') THEN 'pending'
+    WHEN verdict NOT IN ('confirmed','plausible','reported') THEN 'pending'
     WHEN EXISTS (SELECT 1 FROM issues p WHERE p.id=i.primary_id AND p.present=1
-                 AND p.revision=i.primary_revision AND p.verdict=i.verdict) THEN 'merged'
+                 AND p.revision=i.primary_revision AND (p.verdict=i.verdict OR (i.verdict='reported' AND p.verdict='confirmed'))) THEN 'merged'
     WHEN decision IS NOT NULL THEN decision
     WHEN expires > unixepoch() THEN 'claimed'
     ELSE 'open' END AS state
@@ -46,8 +48,14 @@ def database(work, *, initialize=False, write=False):
     try:
         with closing(sqlite3.connect(path, timeout=30)) as db, db:
             db.row_factory = sqlite3.Row
-            if initialize:
-                db.executescript(SCHEMA)
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if version > 1 or (tables and not {"meta", "history", "issues"} <= tables):
+                raise Fail(f"unrecognized issue database at {path}")
+            if version == 0:
+                # The original queue view predates manual reports. Upgrade it without touching decisions.
+                db.executescript("BEGIN IMMEDIATE; DROP VIEW IF EXISTS queue;" + SCHEMA
+                                 + "PRAGMA user_version=1; COMMIT;")
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
     except sqlite3.Error as exc:
@@ -69,7 +77,7 @@ def sync(work, findings, stamp, state_of, plan):
             if current and current[0] != plan[key]:
                 raise Fail(f"issue queue has a different {key}")
             db.execute("INSERT OR IGNORE INTO meta VALUES (?,?)", (key, plan[key]))
-        previous = {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, revision, present FROM issues")}
+        previous = {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, revision, present FROM issues WHERE verdict != 'reported'")}
         for f in findings:
             key = f["id"]
             # Proximity group numbers shift as unrelated responses arrive.
@@ -101,9 +109,30 @@ def event(db, key, revision, actor, action, note=None):
 
 
 def arguments(parser):
-    parser.add_argument("--id", required=True, help="run ID")
-    parser.add_argument("action", choices=("stats", "list", "show", "claim", "renew", "release",
+    parser.formatter_class = argparse.RawDescriptionHelpFormatter
+    parser.description = ("Use history to find a run. A single queue opens automatically. "
+                          "Add --id RUN to choose one, or --id inbox for standalone reports.")
+    parser.epilog = """Examples (append to review.py issues):
+  stats
+  list --state all --search save --limit 5
+  add --owner alice --title "Lost save" --note "Save twice and reopen" --file save.py --line 42
+  show --issue ID
+  claim --owner alice --issue ID
+  fix --owner alice --issue ID --token TOKEN --note "Change and test result"
+  duplicate --owner alice --issue ID --token TOKEN --of PRIMARY --note "Same failing branch"
+  refresh
+
+Use the token returned by claim. Keep the local SQLite database for manual reports and decisions."""
+
+    parser.add_argument("--id", help="run ID from history (optional for a single queue)")
+    parser.add_argument("action", choices=("stats", "list", "show", "add", "fix", "duplicate", "refresh", "claim", "renew", "release",
                                            "resolve", "reopen", "check", "merge", "export", "import"))
+    parser.add_argument("--of", help="primary issue ID for duplicate")
+    parser.add_argument("--title", help="short bug title for add")
+    parser.add_argument("--file", help="repository-relative file for add")
+    parser.add_argument("--line", type=int, help="one-based source line for add")
+    parser.add_argument("--fix", help="suggested correction for add")
+    parser.add_argument("--offset", type=int, default=0, help="skip this many results when listing")
     parser.add_argument("--catalog", type=Path, help="directory of portable findings for export or import")
     parser.add_argument("--local", type=Path, help="directory holding a separate imported issue queue")
     parser.add_argument("--issue", help="candidate ID inside this run")
@@ -111,9 +140,9 @@ def arguments(parser):
     parser.add_argument("--token", help="token returned by claim")
     parser.add_argument("--minutes", type=int, default=30, help="lease duration")
     parser.add_argument("--limit", type=int, help="list size (default 10) or claim batch size (default 1)")
-    parser.add_argument("--state", default="open", help="follow-up state or all")
+    parser.add_argument("--state", help="follow-up state or all (default open, claimed with list --owner)")
     parser.add_argument("--severity", choices=("high", "medium", "low"))
-    parser.add_argument("--verdict", choices=("confirmed", "plausible", "duplicate", "refuted"))
+    parser.add_argument("--verdict", choices=("confirmed", "plausible", "duplicate", "refuted", "reported"))
     parser.add_argument("--path", help="repository-relative path prefix")
     parser.add_argument("--search", help="literal text in the title or file")
     parser.add_argument("--decision", choices=("fixed", "dismissed", "deferred"))
@@ -123,6 +152,10 @@ def arguments(parser):
 
 def select(db, a):
     where, params = [], []
+    if not a.state:
+        a.state = "claimed" if a.action == "list" and a.owner else "open"
+    if a.offset < 0 or (a.offset and a.action != "list"):
+        raise Fail("use a non-negative --offset for list only")
     if a.action == "claim" and a.state != "open":
         raise Fail("only open issues can be claimed")
     if a.state not in ("open", "claimed", "fixed", "dismissed", "deferred", "merged", "duplicate",
@@ -149,8 +182,46 @@ def select(db, a):
                       CASE WHEN state='claimed' THEN owner END AS claimed_by
                FROM queue WHERE """ + (" AND ".join(where) or "1") + """
                ORDER BY CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
-                        verdict, id LIMIT ?"""
-    return [dict(row) for row in db.execute(query, (*params, limit))]
+                        verdict, id LIMIT ? OFFSET ?"""
+    return [dict(row) for row in db.execute(query, (*params, limit, a.offset))]
+
+
+def add(db, a, owner):
+    title, note = (a.title or "").strip(), (a.note or "").strip()
+    if not title or not note:
+        raise Fail("add requires --title and --note with a trigger or evidence")
+    if a.file is not None and (not a.file.strip() or Path(a.file).is_absolute() or ".." in Path(a.file).parts):
+        raise Fail("use a repository-relative --file")
+    if a.line is not None and (not a.file or a.line < 1):
+        raise Fail("use a positive --line with --file")
+    identity = dict(title=title, file=a.file, line=a.line, note=note)
+    fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    key = "bug-" + fingerprint[:16]
+    existing = db.execute("SELECT state FROM queue WHERE id=?", (key,)).fetchone()
+    if existing:
+        return {"id": key, "state": existing["state"], "created": False}
+    report = dict(identity, id=key, fix=a.fix, severity=a.severity, source="manual",
+                  reported=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
+    db.execute("""INSERT INTO issues(id, revision, title, file, line, verdict, severity, evidence)
+                  VALUES (?,?,?,?,?,'reported',?,?)""",
+               (key, fingerprint, title, a.file or "", a.line, a.severity or "", json.dumps(report)))
+    event(db, key, fingerprint, owner, "reported", note)
+    return {"id": key, "state": "open", "created": True}
+
+
+def link_duplicate(db, source, target, owner, note):
+    primary = db.execute("SELECT * FROM queue WHERE id=?", (target,)).fetchone()
+    key = source["id"]
+    if not primary or key == target or primary["state"] in ("merged", "duplicate", "refuted", "pending"):
+        raise Fail("choose a different, primary issue with --of")
+    if source["verdict"] != primary["verdict"] and not (
+            source["verdict"] == "reported" and primary["verdict"] == "confirmed"):
+        raise Fail("check the verdicts before combining issues")
+    if db.execute("SELECT 1 FROM queue WHERE primary_id=? AND state='merged'", (key,)).fetchone():
+        raise Fail("this issue already has duplicates. Reopen or relink them first")
+    db.execute("""UPDATE issues SET primary_id=?, primary_revision=?, note=?,
+                  owner=NULL, token=NULL, expires=NULL WHERE id=?""", (target, primary["revision"], note, key))
+    event(db, key, source["revision"], owner, "merged", f"{target} {note or ''}".strip())
 
 
 def merge(db, run, pairs, actor):
@@ -174,13 +245,14 @@ def merge(db, run, pairs, actor):
             continue
         if s["state"] != "open" or t["state"] == "merged":
             raise Fail(f"check existing follow-up for {sid} and {tid}")
-        db.execute("UPDATE issues SET primary_id=?, primary_revision=? WHERE id=?", (tid, t["revision"], sid))
-        event(db, sid, s["revision"], actor, "merged", tid)
+        link_duplicate(db, s, tid, actor, None)
     return counts(db)
 
 
 def run(work, a):
     action = a.action
+    if action == "fix":
+        action, a.decision = "resolve", "fixed"
     owner = (a.owner or "").strip()
     writing = action not in ("stats", "check", "list", "show")
     if writing and not owner:
@@ -188,10 +260,13 @@ def run(work, a):
     if not 1 <= a.minutes <= 1440:
         raise Fail("choose a lease from 1 to 1440 minutes")
     with database(work, write=writing) as db:
+        if action == "add":
+            return add(db, a, owner)
         if action in ("stats", "check"):
             states = counts(db)
             remaining = sum(states.get(k, 0) for k in ("open", "claimed", "pending", "deferred"))
-            return {"states": states, "total": sum(states.values()), "remaining": remaining}
+            manual = db.execute("SELECT count(*) FROM queue WHERE verdict='reported'").fetchone()[0]
+            return {"states": states, "total": sum(states.values()), "remaining": remaining, "manual": manual}
         if action == "merge":
             if not a.merges:
                 raise Fail("provide --merges from summary")
@@ -217,7 +292,9 @@ def run(work, a):
         if action == "show":
             history = db.execute("SELECT at, actor, event, note FROM history WHERE id=? ORDER BY seq DESC LIMIT 10",
                                  (a.issue,))
-            return {"state": row["state"], "evidence": json.loads(row["evidence"]), "note": row["note"],
+            duplicates = [r[0] for r in db.execute(
+                "SELECT id FROM queue WHERE primary_id=? AND state='merged' ORDER BY id", (a.issue,))]
+            return {"state": row["state"], "duplicates": duplicates, "evidence": json.loads(row["evidence"]), "note": row["note"],
                     "primary": row["primary_id"] if row["state"] == "merged" else None,
                     "owner": row["owner"] if row["state"] == "claimed" else None,
                     "history": [dict(item) for item in history]}
@@ -229,10 +306,17 @@ def run(work, a):
         else:
             if row["state"] != "claimed" or row["owner"] != owner or row["token"] != a.token:
                 raise Fail("a current claim with matching --owner and --token is required")
+            if action == "duplicate":
+                if not note:
+                    raise Fail("explain the common cause in --note")
+                link_duplicate(db, row, a.of, owner, note)
+                return {"id": a.issue, "state": "merged", "primary": a.of}
             if action == "resolve":
                 if not a.decision or not note:
                     raise Fail("provide --decision and --note with evidence")
                 decision = a.decision
+        if action not in ("renew", "resolve", "release", "reopen"):
+            raise Fail("unsupported queue action")
         if action == "renew":
             db.execute("UPDATE issues SET expires=unixepoch()+? WHERE id=?", (a.minutes * 60, a.issue))
         else:
@@ -289,7 +373,7 @@ def import_catalog(work, source, run_id):
                 raise Fail(f"changed catalog partition {name}")
             for line in data.splitlines():
                 f = json.loads(line)
-                if (f["id"] in rows or f["verdict"]["verdict"] != "confirmed"
+                if (f["id"].startswith("bug-") or f["id"] in rows or f["verdict"]["verdict"] != "confirmed"
                         or not all(isinstance(f[k], str) for k in ("id", "section", "focus_area"))
                         or f["verdict"]["method"] not in ("trace", "probe", "end-to-end")):
                     raise Fail(f"duplicate or invalid catalog issue in {name}")

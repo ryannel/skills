@@ -6,6 +6,8 @@ warnings on standard error. The state lives in .codebase-review/ at the reposito
 
 Commands, in the order a review uses them:
   preview   read-only comparison of depths, focus areas, paths and initial reviewer counts
+  history   find prior scans, reviews and portable catalogues
+  diff      compare a saved review or scan with HEAD or another commit
   status    the last review, what has changed since, any unfinished run, and the size of each scope
   plan      split a scope into sections and reviews, find repeated code, and write the plan and the briefs
   progress  checkpoint partial findings and show what remains without changing any assignments
@@ -41,7 +43,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review import issues, progress, rollup, workers  # noqa: E402
+from review import history, issues, progress, rollup, workers  # noqa: E402
 from review.rollup import method_label  # noqa: E402
 from review.agent_setup import INSTRUCTIONS  # noqa: E402
 from review.checks import CONFIGS  # noqa: E402
@@ -260,11 +262,19 @@ def load_runs():
         except ValueError as e:
             warn(f"leaving out {p}: it is not valid JSON ({e})")
             continue
-        if not isinstance(r, dict) or not isinstance(r.get("covered"), list) or "commit" not in r:
-            warn(f"leaving out {p}: it has no 'commit' or 'covered' list")
+        if not history.valid_record(r):
+            warn(f"leaving out {p}: invalid review record")
             continue
         runs.append(r)
-    runs.sort(key=lambda r: (r.get("recorded") or r.get("date") or "", r.get("id", "")))
+    by_id = {r["id"]: r for r in runs}
+    for item in history.catalogs(git):
+        prior = by_id.setdefault(item["id"], item)
+        if prior["commit"] == item["commit"]:
+            prior.update(catalog=item["catalog"], confirmed_exported=item["confirmed_exported"])
+            if item.get("scan"):
+                prior["scan"] = item["scan"]
+    runs = list(by_id.values())
+    runs.sort(key=lambda r: (r.get("date") or r.get("recorded") or "", r["id"]))
     return runs
 
 
@@ -1024,6 +1034,7 @@ def single_preview(a, root, commit, inventory, excluded, runs, selection):
         part_counts["files"] += 1
         part_counts["lines"] += info["lines"]
     result = {"repository": root, "head": commit[:12], "scope": a.scope, "paths": prefixes, "exclude": a.exclude,
+              "previous": history.summary(runs[-1]) if runs else None,
               "last_review": runs[-1]["commit"][:12] if runs else None, "unfinished_runs": unfinished_runs(),
               "areas": {**{s: t for s, t, *_ in areas}, **{s: LABELS[s] for s in wide}},
               "focus_areas_from": source, "excluded": excluded, "inventory": kinds_summary(files, areas, wide),
@@ -1082,6 +1093,8 @@ def preview_text(result):
         lines += ["", "**Largest paths by lines** · " + ", ".join(
             f"`{p}` ({d['lines']:,})" for p, d in list(result["parts"].items())[:8])]
 
+    if result.get("previous"):
+        lines += ["", history.render([result["previous"]], heading=False).strip()]
     if result["unfinished_runs"]:
         lines += ["", "Resume available · " + ", ".join(r["id"] for r in result["unfinished_runs"])]
     if result["uncommitted"]:
@@ -1107,7 +1120,7 @@ def cmd_status(a):
     if runs:
         r = runs[-1]
         reachable = commit_exists(r["commit"])
-        last = {"id": r["id"], "date": r.get("recorded") or r.get("date"), "commit": r["commit"][:12],
+        last = {**history.summary(r), "date": r.get("recorded") or r.get("date"), "commit": r["commit"][:12],
                 "scope": r.get("scope"), "paths": r.get("paths") or None, "focus_areas": r.get("focus_areas"),
                 "reviews_done": r.get("reviews", {}).get("done"),
                 "reviews_planned": r.get("reviews", {}).get("planned"),
@@ -1136,6 +1149,7 @@ def cmd_status(a):
         "focus_areas": [s for s, *_ in areas] + list(ACROSS),
         "focus_areas_from": source,
         "last_review": last,
+        "last_scan": next(iter(history.scans(runs)), None),
         "reviews_on_record": len(runs),
         "unfinished_runs": unfinished_runs(),
         "reviewable": {"files": len(files), "lines": sum(i["lines"] for i in files.values()),
@@ -1299,6 +1313,137 @@ def checkpoint(plan, g):
     return progress.write(plan, g, head(), sampling(plan, g["results"]), unread_files(plan, g["results"]))
 
 
+def completed_coverage(plan, not_done, unread):
+    blobs = {f["path"]: f["blob"] for s in plan["sections"] for f in s["files"]}
+    dirty = set(plan.get("uncommitted", []))
+    reads = {}
+    for r in plan["reviews"]:
+        ok = r["id"] not in not_done
+        skipped = set(unread.get(r["id"], []))
+        for f in r["files"]:
+            for area in f.get("focus_areas", [r["focus_area"]]):
+                reads.setdefault((f["path"], area), []).append(ok and f["path"] not in skipped)
+    done_by_path = {}
+    for (path, focus), parts in reads.items():
+        if all(parts) and path not in dirty:
+            done_by_path.setdefault(path, set()).add(focus)
+    groups = {}
+    for path, focus in sorted(done_by_path.items()):
+        groups.setdefault(tuple(sorted(focus)), {})[path] = blobs[path]
+    return [{"focus_areas": list(k), "files": v} for k, v in groups.items()]
+
+
+def portable_record(plan, g, scan=None):
+    incomplete = set(g["missing"]) | {r["review"] for r in g["invalid"]}
+    saved = history.read(RUNS / (plan["id"] + ".json"))
+    if saved.get("commit") == plan["commit"]:
+        # Honor assignments explicitly rejected at record time.
+        incomplete.update(saved.get("reviews", {}).get("not_done", []))
+    unread = unread_files(plan, g["results"])
+    incomplete.update(key for key, v in sampling(plan, g["results"]).items() if not v["limits"] or not v["sampled"])
+    planned = len(plan["reviews"])
+    done = planned - len(incomplete | set(unread))
+    pending = sum(progress.state_of(f) in ("awaiting verification", "quote mismatch", "missing evidence method")
+                  for f in g["findings"])
+    record = {k: plan.get(k) for k in ("id", "commit", "depth", "scope", "paths", "focus_areas", "exclude")}
+    record.update(format="codebase-review/1", date=plan["created"],
+                  state="partial" if done < planned or pending or g["bad_verdicts"] else "reviewed",
+                  reviews={"planned": planned, "done": done}, verification_batches=len(g["verification_batches"]),
+                  files_in_scope=plan.get("estimate", {}).get("in_scope_files"),
+                  covered=completed_coverage(plan, incomplete, unread))
+    if scan:
+        record["scan"] = history.scan_record(scan)
+        if record["scan"]["commit"] != plan["commit"]:
+            raise Fail("scan and review refer to different commits")
+    return record
+
+
+def cmd_archive(a):
+    if a.catalog:
+        a.catalog = a.catalog.resolve()
+    if a.scan:
+        a.scan = a.scan.resolve()
+    enter_repo()
+    if a.id and a.catalog:
+        plan = load_plan(a.id)
+        manifest = history.read(a.catalog / "catalog.json")
+        if any(manifest.get(k) != plan[k] for k in ("id", "commit")):
+            raise Fail("choose the export for the same review ID and commit")
+        target = a.catalog / "review.json"
+        data = portable_record(plan, gather(plan), a.scan)
+    elif a.scan and not a.id and not a.catalog:
+        data = history.scan_record(a.scan)
+        target = STATE / "scans" / (data["id"] + ".json")
+        target.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        raise Fail("use --scan DIR or --id RUN --catalog DIR [--scan DIR]")
+    progress.replace(target, json.dumps(data, indent=1) + "\n")
+    out({"archive": str(target), "id": data["id"]})
+
+
+def cmd_history(a):
+    enter_repo()
+    runs = load_runs()
+    entries = [history.summary(r) for r in runs]
+    entries.extend(history.scans(runs))
+    for r in unfinished_runs():
+        plan = load_plan(r["id"])
+        if not any(item["id"] == r["id"] for item in entries):
+            entries.append(dict(id=r["id"], commit=plan["commit"], date=plan["created"],
+                                state="unfinished", depth=plan.get("depth"), reviews_planned=r["reviews"],
+                                reviews_done=r["reviews_with_findings_file"], report=str(WORK / r["id"] / "plan.json")))
+    entries.sort(key=lambda x: (x.get("date") or "", x["id"]), reverse=True)
+    if a.id:
+        entries = [r for r in entries if r["id"] == a.id]
+        if not entries:
+            raise Fail(f"no review or scan named {a.id}")
+    if a.command == "diff":
+        if not entries:
+            raise Fail("no review or scan found. Run history to inspect saved baselines")
+        selected = next((r for r in entries if r["state"] not in ("scan", "unfinished")), entries[0])
+        row = next((r for r in runs if r["id"] == selected["id"]), selected)
+        result = history.diff(git, row, a.to)
+        if a.markdown:
+            print(f"## {result['id']} · {result['changed_files']} changed files in {result['commits']} commits")
+            for change in result["changes"][:50]:
+                print(f"- {change['status']} {change['path']}" + (" · previously reviewed" if change.get("had_coverage") else ""))
+            if len(result["changes"]) > 50:
+                print("Showing 50 paths. Omit --markdown for all changes.")
+        else:
+            out(result)
+        return
+    if a.write_index:
+        if a.id:
+            raise Fail("write the shared index without --id")
+        if history.INDEX.exists() and history.MARKER not in history.INDEX.read_text():
+            raise Fail(f"refusing to overwrite an existing {history.INDEX}")
+        visible = [history.summary(r) for r in runs] + history.scans(runs, local=False)
+        visible.sort(key=lambda x: (x.get("date") or "", x["id"]), reverse=True)
+        STATE.mkdir(exist_ok=True)
+        progress.replace(history.INDEX, history.render(visible[:10], index=True))
+    queues = [{"id": p.parent.name, "database": str(p)} for p in sorted(WORK.glob("*/issues.sqlite"))
+              if not a.id or p.parent.name == a.id]
+    if a.markdown:
+        print(history.render(entries[:10]))
+        if queues:
+            print("## Local issue queues\n")
+            for queue in queues[:10]:
+                print(f"- `{queue['id']}` · `{queue['database']}`")
+    else:
+        out({"head": head(), "index": str(history.INDEX), "entries": entries, "queues": queues})
+
+
+def run_local_queue(work, a):
+    if a.action == "refresh":
+        a.action = "stats"
+    result = issues.run(work, a)
+    if a.action == "stats":
+        result.update(id=a.id, database=str(work / "issues.sqlite"))
+    out(result)
+    if a.action == "check" and result["remaining"]:
+        raise Fail("catalog follow-up still outstanding")
+
+
 def cmd_issues(a):
     if a.merges:
         a.merges = a.merges.resolve()
@@ -1307,26 +1452,75 @@ def cmd_issues(a):
     if a.catalog:
         a.catalog = a.catalog.resolve()
     if a.local:
+        a.local = a.local.resolve()
         if a.action == "import":
+            a.id = a.id or history.read(a.catalog / "catalog.json").get("id")
+            if not a.id:
+                raise Fail("missing catalogue ID")
             out(issues.import_catalog(a.local, a.catalog, a.id))
             return
-        if a.action == "export":
-            raise Fail("export from the original review")
+        if a.action in ("export", "refresh"):
+            raise Fail("use import --catalog to refresh an explicit --local queue")
         with issues.database(a.local) as db:
-            if dict(db.execute("SELECT key, value FROM meta")).get("id") != a.id:
+            queue_id = dict(db.execute("SELECT key, value FROM meta")).get("id")
+            if not queue_id or (a.id and queue_id != a.id):
                 raise Fail("local queue belongs to a different run")
-        result = issues.run(a.local, a)
-        out(result)
-        if a.action == "check" and result["remaining"]:
-            raise Fail("catalog follow-up still outstanding")
-        return
+            a.id = queue_id
+        return run_local_queue(a.local, a)
     if a.action == "import":
         raise Fail("specify --local for the imported queue")
     enter_repo()
+    published = {}
+    for item in history.catalogs(git):
+        published.setdefault(item["id"], []).append(Path(item["catalog"]))
+    available = set(published) | set(run_ids()) | {p.parent.name for p in WORK.glob("*/issues.sqlite")}
+    if not a.id:
+        if not available and a.action == "add":
+            a.id = "inbox"
+        elif len(available) == 1:
+            a.id = next(iter(available))
+        else:
+            raise Fail("choose --id from history or use --id inbox for manual bugs")
+    if not re.fullmatch(r"[\w-]+", a.id):
+        raise Fail("invalid review ID")
+    work = WORK / a.id
+    if not (work / "plan.json").exists():
+        if a.action == "export":
+            raise Fail("export requires the original review workspace")
+        existing = None
+        if (work / "issues.sqlite").exists():
+            with issues.database(work) as db:
+                existing = dict(db.execute("SELECT key, value FROM meta")).get("id")
+            if existing and existing != a.id:
+                raise Fail("local queue belongs to a different run")
+        if not existing or (a.action == "refresh" and a.id != "inbox"):
+            sources = published.get(a.id, [])
+            if len(sources) > 1:
+                raise Fail("multiple catalogues for this run. Choose one with import --local --catalog")
+            if not sources and not (a.id == "inbox" and a.action == "add"):
+                raise Fail("no findings for this ID. Run history or import --local --catalog")
+            WORK.mkdir(parents=True, exist_ok=True)
+            if not (WORK / ".gitignore").exists():
+                (WORK / ".gitignore").write_text("*\n")
+            if sources:
+                issues.import_catalog(work, sources[0], a.id)
+            else:
+                work.mkdir(exist_ok=True)
+                with issues.database(work, initialize=True, write=True) as db:
+                    db.execute("INSERT OR IGNORE INTO meta VALUES('id', 'inbox')")
+        return run_local_queue(work, a)
     plan = load_plan(a.id)
     if a.action == "export":
-        out(issues.export_catalog(plan["work_dir"], a.catalog, plan))
+        g = gather(plan)
+        checkpoint(plan, g)
+        exported = issues.export_catalog(plan["work_dir"], a.catalog, plan)
+        progress.replace(a.catalog / "review.json", json.dumps(portable_record(plan, g), indent=1) + "\n")
+        out(exported)
         return
+    if a.action == "refresh" or not (work / "issues.sqlite").exists():
+        checkpoint(plan, gather(plan))
+        if a.action == "refresh":
+            a.action = "stats"
     if a.action == "check":
         gathered = gather(plan)
         status = checkpoint(plan, gathered)
@@ -1334,7 +1528,7 @@ def cmd_issues(a):
         result["review_phase"] = status["phase"]
         result["complete"] = (status["phase"] in ("ready for synthesis", "recorded")
                               and not status["missing"] and not status["issues"] and not result["remaining"]
-                              and not status["workers"]["active"] and result["total"] == status["candidates"])
+                              and not status["workers"]["active"] and result["total"] - result.get("manual", 0) == status["candidates"])
         if result["complete"]:
             # Duplicate chains must terminate at a standing finding.
             rollup.reconcile({f"{plan['id']}/{f['id']}": f for f in gathered["findings"]}, {})
@@ -1342,7 +1536,7 @@ def cmd_issues(a):
         if not result["complete"]:
             raise Fail("review or issue follow-up still outstanding")
     else:
-        out(issues.run(plan["work_dir"], a))
+        run_local_queue(work, a)
 
 
 def cmd_workers(a):
@@ -1537,7 +1731,8 @@ def render_report(plan, g):
     if compact:
         L += ["## Priority findings", "",
               f"Showing up to ten findings from {len(fs):,} candidates. These counts precede cross-batch merges.",
-              f"See the [issue queue](../work/{plan['id']}/findings.md) for all evidence and decisions.", ""]
+              f"Use `review.py issues stats --id {plan['id']}` in the original workspace or a checkout with the "
+              "published catalogue. Use `review.py history` to locate the records.", ""]
         for f in standing[:10]:
             title = progress.plain(f.get("title") or "Untitled", limit=140)
             L.append(f"- **{f['verdict']['severity']}** · {verdict_of(f)} · {title} · `{f['id']}`")
@@ -1643,24 +1838,8 @@ def cmd_record(a):
     not_done = set(g["missing"]) | {i["review"] for i in g["invalid"]} | failed
     unread = unread_files(plan, g["results"])
 
-    blobs = {f["path"]: f["blob"] for s in plan["sections"] for f in s["files"]}
+    covered = completed_coverage(plan, not_done, unread)
     dirty = set(plan.get("uncommitted", []))
-    reads = {}
-    for r in plan["reviews"]:
-        ok = r["id"] not in not_done
-        skipped = set(unread.get(r["id"], []))
-        for f in r["files"]:
-            for area in f.get("focus_areas", [r["focus_area"]]):
-                reads.setdefault((f["path"], area), []).append(ok and f["path"] not in skipped)
-    done_by_path = {}
-    for (path, focus), parts in reads.items():
-        if all(parts) and path not in dirty:
-            done_by_path.setdefault(path, set()).add(focus)
-    groups = {}
-    for path, focus in sorted(done_by_path.items()):
-        groups.setdefault(tuple(sorted(focus)), {})[path] = blobs[path]
-    covered = [{"focus_areas": list(k), "files": v} for k, v in groups.items()]
-
     fs = g["findings"]
     outcomes = count(map(outcome, fs))
 
@@ -1681,6 +1860,7 @@ def cmd_record(a):
         "files_not_read": unread,
         "uncommitted_not_recorded": sorted(dirty),
         "findings": {"candidates": len(fs), "outcomes": outcomes, "standing_by_severity": standing_by_severity(fs)},
+        "files_in_scope": plan.get("estimate", {}).get("in_scope_files"),
         "covered": covered,
     }
     RUNS.mkdir(parents=True, exist_ok=True)
@@ -1692,7 +1872,7 @@ def cmd_record(a):
     if SUMMARY_MARK in report.read_text():
         warnings.append("the report still has the placeholder for its summary")
     result = {"record": str(rec), "report": str(report), "reviews": record["reviews"],
-              "files_recorded": len(done_by_path),
+              "files_recorded": sum(len(g["files"]) for g in covered),
               "head_moved_since_plan": head() != plan["commit"], "warnings": warnings}
     if a.commit:
         paths = [str(rec), str(report)] + [str(f) for f in (STATE / ".gitignore",) if f.exists()]
@@ -1756,9 +1936,19 @@ def cmd_summary(a):
         out(data)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="command", required=True)
+def add_commands(sub):
+    for command, help_text in (("history", "discover reviews, scans and catalogues"), ("diff", "compare with a reviewed commit")):
+        p = sub.add_parser(command, help=help_text)
+        p.add_argument("--id", help="review or scan ID")
+        p.add_argument("--markdown", action="store_true", help="compact human-readable output")
+        if command == "history":
+            p.add_argument("--write-index", action="store_true", help="write the ten latest shared entries to .codebase-review/README.md")
+        else:
+            p.add_argument("--to", default="HEAD", help="target Git revision")
+    p = sub.add_parser("archive", help="save scan metadata or add coverage to an existing catalogue")
+    p.add_argument("--id")
+    p.add_argument("--catalog", type=Path)
+    p.add_argument("--scan", type=Path)
     p = sub.add_parser("status", help="the last review, what changed since, and the size of each scope")
     p.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES,
                    help=f"the most lines in one section, for the estimates (default {DEFAULT_MAX_LINES})")
@@ -1811,12 +2001,22 @@ def main(argv=None):
     p.add_argument("--failed", help="reviews to leave out of the record, comma-separated, though they wrote findings")
     p.add_argument("--commit", action="store_true",
                    help="commit the record and the report, and nothing else, whatever else is staged")
-    a = ap.parse_args(argv)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True)
+    add_commands(sub)
+    return dispatch(ap, ap.parse_args(argv))
+
+
+def dispatch(ap, a):
     if getattr(a, "mix", None):
         a.mix = a.mix.resolve()
     if getattr(a, "max_lines", 1) < 1:
         ap.error("--max-lines must be a positive number of lines")
-    commands = {"summary": cmd_summary, "preview": cmd_preview, "status": cmd_status, "plan": cmd_plan,
+    commands = {"history": cmd_history, "diff": cmd_history, "archive": cmd_archive, "summary": cmd_summary,
+                "preview": cmd_preview, "status": cmd_status, "plan": cmd_plan,
                 "progress": cmd_progress, "workers": cmd_workers, "issues": cmd_issues, "collect": cmd_collect,
                 "report": cmd_report, "record": cmd_record}
     try:

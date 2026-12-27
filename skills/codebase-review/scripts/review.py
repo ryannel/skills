@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Review a codebase with a team of agents. So far this script does the parts that need none.
+"""Review a codebase and work through findings.
+
+  review.py history --markdown    locate reviews and scans in this checkout
+  review.py diff --id RUN         compare a review with HEAD
+  review.py issues --help         open SQLite, add, claim, fix or merge issues
+  review.py status                inspect review coverage and outstanding work
+  review.py preview --markdown    compare review depths before planning
 
   review.py scan      measure the repository without agents: the health of its code, its hotspots, structure, names, tests,
                       checks and how they have been going, documents, agent setup, working files and libraries, and how
                       easily a newcomer finds things
   review.py change    for a branch or a range of commits, the files that usually change with these ones and are missing
 
-Run it from anywhere inside the repository. It reads commits, so uncommitted changes don't count. `scan` writes
-summary.md, picture.html, measurements.json, leads.json and broken-rules.json into .codebase-review/work/scan/, which
+Run it from anywhere inside the repository. The scan reads committed code and writes
+summary.md, picture.html, measurements.json, leads.json and broken-rules.json under .codebase-review/work/scan/<timestamp>-<commit>/, which
 git ignores, and prints JSON that says what they hold. Python 3.11+, standard library only. The size, complexity and
 copy measurements use two small tools that uvx downloads the first time, at fixed versions: lizard and jscpd.
 
@@ -21,12 +27,14 @@ Examples:
 """
 
 import argparse
+import datetime
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import review_state  # noqa: E402
 from review import partners  # noqa: E402
 from review.repo import Fail, Repo  # noqa: E402
 from review.scan import STEPS, scan  # noqa: E402
@@ -66,6 +74,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--repo", default=".", help="a folder inside the repository (default: here)")
     c.add_argument("--base", help="what the change starts from (default: where it left the main branch)")
     c.add_argument("--commit", default="HEAD", help="the last commit of the change (default: HEAD)")
+    review_state.add_commands(commands)
     return p
 
 
@@ -83,7 +92,8 @@ def run_scan(args) -> dict:
     repo = Repo(args.repo, args.commit, exclude=args.exclude, include_patch=args.include_patch)
     out = args.out
     if out is None:
-        out = repo.root / WORK / "scan"
+        stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
+        out = repo.root / WORK / "scan" / (stamp + "-" + repo.commit[:12])
         out.mkdir(parents=True, exist_ok=True)
         (repo.root / WORK / ".gitignore").write_text("*\n")
     options = Options(network=not args.no_network, personal=args.personal, checks=args.check,
@@ -93,7 +103,10 @@ def run_scan(args) -> dict:
 
 
 def main(argv=None) -> int:
-    args = parser().parse_args(argv)
+    ap = parser()
+    args = ap.parse_args(argv)
+    if args.command not in ("scan", "change"):
+        return review_state.dispatch(ap, args)
     try:
         print(json.dumps({"scan": run_scan, "change": run_change}[args.command](args), indent=2))
     except Fail as e:

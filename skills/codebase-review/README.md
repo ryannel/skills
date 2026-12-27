@@ -6,6 +6,7 @@ what to change first.
 
 ## Contents
 
+- [Find a review](#find-a-review)
 - [Choose the scope](#choose-the-scope)
 - [Mixed depths](#mixed-depths)
 - [Progress and recovery](#progress-and-recovery)
@@ -18,12 +19,44 @@ what to change first.
 - [Install](#install)
 - [Where it comes from](#where-it-comes-from)
 
+## Find a review
+
+Start at **`.codebase-review/README.md`** in the project. From any directory in the checkout, point
+`state` at this skill’s CLI. The older `review_state.py` entry point still works for bookkeeping.
+
+```sh
+state=/path/to/codebase-review/scripts/review.py
+python3 "$state" history --markdown
+python3 "$state" history
+python3 "$state" diff --id "$run" --to HEAD --markdown
+python3 "$state" issues stats --id "$run"
+```
+
+Set `run` to a review ID from history. Markdown shows the latest ten entries. JSON lists every entry and
+local database. Discovery works without the index. It reads completed records from `.codebase-review/runs/`,
+local plans and scans under `.codebase-review/work/`, shared scan summaries in `.codebase-review/scans/`,
+and tracked or unignored review catalogues anywhere in the repository. Older exports may have only a date
+from their ID and a count. Never infer file coverage from issue locations.
+
+Dates identify the start of a review or the scan timestamp in UTC. Compare completed readings with planned
+readings separately from file coverage. A file counts once when at least one focus area covered every assigned
+section. A whole-area sample contributes one reading and no per-file coverage.
+
+`diff` compares commits, defaulting to the latest saved review and HEAD. It accepts a scan ID too.
+Remove `--markdown` for every changed path, rename sources and prior coverage where known. Fetch missing
+Git history if the checkout is shallow. For a patch use `git diff <review-commit> HEAD -- <path>`.
+
+When sharing, run `history --write-index` in the receiving checkout. This replaces the generated index with
+the latest ten shared entries and omits local work. Share the index alongside the records it links to.
+For a standalone scan, use `archive --scan "$out"` with the scan’s returned output directory first.
+The archived summary includes the measured commit, time, file count, steps and gaps.
+
 ## Choose the scope
 
 From the target repository, with Python 3.11 or later, point `state` at this skill’s script.
 
 ```sh
-state=/path/to/codebase-review/scripts/review_state.py
+state=/path/to/codebase-review/scripts/review.py
 python3 "$state" preview --markdown
 python3 "$state" preview --paths crates/thrum-render --focus performance --markdown
 ```
@@ -158,7 +191,10 @@ history. Keep it with the original responses. Rebuilding an absent database reco
 For more than 25 candidates the report shows up to ten priorities. Use `collect --export-json` for a full
 JSON export when no verifier is active.
 
-Inspect a small set or a single issue without loading the complete report.
+Use `issues stats` to open the only available queue, or specify `--id` to choose among several.
+In a fresh checkout the first command verifies the catalogue and creates an ignored local SQLite database.
+Use `issues refresh --id "$run"` after pulling updates. It preserves manual reports and decisions on unchanged
+evidence. With a live plan it refreshes from the original responses. Inspect a small set or a single issue.
 
 ```sh
 python3 "$state" issues --id "$run" stats
@@ -166,6 +202,25 @@ python3 "$state" issues --id "$run" list --severity high --path src/ --limit 5
 python3 "$state" issues --id "$run" list --state all --search save
 python3 "$state" issues --id "$run" show --issue "$issue"
 ```
+
+### Add a bug
+
+Search first. Describe how to trigger the failure and what happened. Supply a repository-relative file,
+one-based line, severity and proposed correction when known. Use `--id inbox` to keep a separate queue
+even without a review. With no existing queue, `add` creates that inbox by default.
+
+```sh
+python3 "$state" issues add --id "$run" --owner "$owner" \
+  --title "Empty saves overwrite the last good copy" --file src/save.py --line 42 \
+  --severity high --note "Save an empty document twice and reopen it. The original bytes are gone."
+python3 "$state" issues list --id "$run" --verdict reported --state all
+```
+
+The same title, file, line and note return the existing ID without reopening it. Manual reports have the
+`reported` verdict. They count toward unfinished work and stay local with decisions. Back up the database
+to preserve both. The confirmed export excludes manual reports.
+
+### Claim and resolve
 
 Confirmation and plausibility open work for follow-up. Resolve uncertainty before changing code.
 Pending, refuted and duplicate candidates remain searchable. After checking a same-run merge map with
@@ -179,13 +234,22 @@ with `--limit`. Each item carries an independent token. Use the returned ID and 
 python3 "$state" issues --id "$run" claim --owner "$owner" --minutes 30
 python3 "$state" issues --id "$run" show --issue "$issue"
 python3 "$state" issues --id "$run" renew --owner "$owner" --issue "$issue" --token "$token"
-python3 "$state" issues --id "$run" resolve --owner "$owner" --issue "$issue" --token "$token" \
-  --decision fixed --note "$evidence"
+python3 "$state" issues --id "$run" fix --owner "$owner" --issue "$issue" --token "$token" --note "$evidence"
 python3 "$state" issues --id "$run" check
 ```
 
-Use `fixed` with the change and check result, `dismissed` with contrary evidence, or `deferred` with the
-blocker. A deferral stays outstanding. Use `release` in place of `renew` to return unfinished work immediately.
+To claim an exact ID, add `--issue "$issue"` to `claim`. List active claims with `list --owner "$owner"`.
+If one change resolves two reports, claim the secondary and link it to the primary instead of marking it fixed.
+
+```sh
+python3 "$state" issues duplicate --id "$run" --issue "$issue" --of "$primary" \
+  --owner "$owner" --token "$token" --note "$common_cause"
+```
+
+The secondary becomes `merged`. Use `show` on either ID to follow the link. The original verdict stays intact.
+Use `fix` with the change and check result, `resolve --decision dismissed` with contrary evidence, or
+`resolve --decision deferred` with the blocker. A deferral stays outstanding.
+Use `release` in place of `renew` to return unfinished work immediately.
 Abandoned claims become available automatically after expiry. A stale token cannot close another claim.
 Use `reopen --owner "$owner" --issue "$issue" --note "$reason"` to reconsider a decision. Changed evidence
 invalidates earlier decisions and claims. Repeated snapshots preserve decisions on unchanged evidence.
@@ -208,7 +272,9 @@ include their run and issue IDs. Keep internal notes and unverified evidence loc
 
 ### Portable findings
 
-For an approved handoff through Git, export the open, confirmed findings from the latest checkpoint.
+For an approved handoff through Git, export the open, confirmed findings to an empty directory such as
+`.codebase-review/catalogs/$run/` or the project’s existing findings folder. Export checkpoints the review
+and writes `catalog.json`, checked partitions and `review.json` with coverage, even for an interrupted run.
 Each JSON line carries the scenario, location, proposed fix and independent check. Files group ten sections
 at a time, with a separate file for whole-area reports. Inspect the text for private material before sharing.
 The export excludes leases, operator notes, reviewer logs and the working database. It captures the current
@@ -216,14 +282,24 @@ selection, so finish merging duplicates first or label the export as provisional
 
 ```sh
 python3 "$state" issues --id "$run" export --catalog "$destination"
+python3 "$state" archive --id "$run" --catalog "$destination" --scan "$out"
+python3 "$state" history --write-index
+```
+
+The optional archive step attaches a scan from the same commit. It also backfills older exports when run
+from the original workspace. Use an absolute destination for a separate checkout and generate the index
+there. The receiver can use `issues stats --id "$run"` directly, or import into a separate directory.
+
+```sh
 python3 "$state" issues --id "$run" import --catalog "$destination" --local "$queue"
 python3 "$state" issues --id "$run" list --local "$queue" --limit 5
 ```
 
-Choose an empty export directory. The receiver can work without the original checkout by specifying
+The receiver can work without the original checkout by specifying
 `--local` on every queue command. Import checks the manifest, count, IDs and file checksums before
 updating the local queue. Reimporting preserves decisions for identical evidence. Use one authoritative
-local copy for the work. A check on an imported queue covers only the exported findings.
+local copy for the work. A check on an imported queue covers the exported findings and local additions.
+It cannot establish that the original review finished.
 
 ## Combining findings
 
@@ -321,7 +397,8 @@ the files that work leaves behind, and the libraries. Two parts look at what the
   starts, which documents agents open, which skills they use, and which files they look for that aren't there.
 
 The scan ends with a trial that asks a cheap model where it would look first for past changes. `summary.md` in
-`.codebase-review/work/scan/` is the page to read, and `picture.html` beside it draws the health of the code, with a
+the returned `out` directory under `.codebase-review/work/scan/<timestamp>-<commit>/` is the page to read.
+`picture.html` beside it draws the health of the code, with a
 map of every file. The other files there keep three things apart: measurements, leads that somebody has to look at, and
 the rules that the project's own checks report as broken.
 

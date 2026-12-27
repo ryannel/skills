@@ -1,16 +1,30 @@
 ---
 name: codebase-review
-description: Scans a codebase or leads a team through an overview, quick read or full-depth review with independently verified findings and a record of coverage. Use when asked to assess a repository or subsystem, its architecture, code quality, tests, documentation or development practices, or what has changed since a previous review.
+description: Scans a codebase or leads an overview, quick read or full-depth review with independently verified findings. Use to assess a repository or subsystem, its architecture, code quality, tests, documentation or development practices. Also use to find previous reviews, compare Git revisions and coverage, or add, triage, deduplicate and track fixes for bugs in the review’s SQLite queue.
 ---
 
 # Codebase review
 
-Help the owner decide what to change first and why. Start with a priced choice of depth and scope. A full review of a
+Help the owner decide what to change first and why. For a new review, price the depth and scope first. A full review of a
 large project can use thousands of agents. A recommendation, a preselected option and silence all leave that choice open.
 
 Run the scripts by absolute path from inside the repository under review. Below, `state` means
-`python3 <skill>/scripts/review_state.py` and `scan` means `python3 <skill>/scripts/review.py scan --no-network`.
+`python3 <skill>/scripts/review.py` and `scan` means `state scan --no-network`.
 Use Python 3.11 or later.
+
+## Find a review or work on bugs
+
+For existing work, start with `state history --markdown` and the [project index](README.md#find-a-review) at
+`.codebase-review/README.md`.
+Use `state history` for all IDs and local queues. Check the date, commit, scope and gaps. Compare with
+`state diff --id <run> --to HEAD`. A scan measures files. Only completed readings earn coverage.
+Answer history and triage requests without starting reviewers.
+
+Open the [issue queue](README.md#issue-queue) with `state issues stats --id <run>`. Inspect `list` and `show`.
+For a new bug use `state issues add --owner <name> --title "<failure>" --note "<trigger and evidence>"`.
+Include the run ID when known, or use `--id inbox` for independent reports. Keep these out of confirmed counts.
+For each repair claim the ID, inspect the evidence against current code, then use `fix` or `duplicate --of <primary>`
+with that claim’s owner, token and supporting note. Use `check` to identify remaining work.
 
 ## Offer a review that fits this repository
 
@@ -54,8 +68,8 @@ dispatching agents. An offline scan is useful meanwhile. In unattended work stay
 
 ## Measure and plan
 
-Run `scan` once at the selected commit. It writes under `.codebase-review/work/scan/` or an explicit `--out`
-directory. The scan measures eligible files across the commit. Compare its `selection` with the preview's
+Run `scan` once at the selected commit. Save its returned `out` path. Each default scan has its own directory.
+The scan measures eligible files across the commit. Compare its `selection` with the preview's
 before using its results. Resolve differences in exclusions. Narrow paths and focus affect the reading only.
 Read `summary.md`, including missing measurements. Separate tool leads from verified findings and checks that actually ran.
 Online lookups, a model-based navigation trial and personal sessions are optional, described in
@@ -133,6 +147,11 @@ from reproduced failures. Say which selected areas were only sampled. Include an
 Run `state record --id <run>` after verification. Use `--failed` for unreliable assignments. A whole-area review
 earns no per-file credit and a quick read leaves full-depth work outstanding. Add `--commit` when committing the
 record fits the project and the owner's instructions. Otherwise say where the uncommitted report and record live.
+
+For an approved handoff, including a stopped review, [export the catalogue](README.md#portable-findings)
+with its coverage record. Archive scan metadata and run `state history --write-index` in the receiving
+repository. Verify the links, compare the counts with the checkpoint and tell the owner which files are
+shared and which remain local. Keep the original workspace for resuming assignments.
 
 ## Summarize in chat
 

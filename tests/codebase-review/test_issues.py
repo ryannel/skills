@@ -119,3 +119,35 @@ class Issues(Repo):
         next(target.glob("*.jsonl")).write_text("")
         self.assertNotEqual(self.issue(*args, ok=False).returncode, 0)
         self.assertEqual(self.issue("stats", "--local", str(local))["total"], 3)
+
+    def test_manual_report_and_duplicate_survive_refresh(self):
+        add = ("add", "--owner", "tester", "--title", "Loses save", "--note", "Open empty save",
+               "--file", "src/save.py", "--line", "2", "--severity", "high", "--fix", "Keep original")
+        key = self.issue(*add)["id"]
+        self.assertEqual(self.issue("list", "--verdict", "reported")["items"][0]["id"], key)
+        self.assertEqual(self.issue("export", "--catalog", str(self.root / "export"))["findings"], 3)
+        row, = self.issue("claim", "--issue", key, "--owner", "tester")["items"]
+        self.assertEqual(self.issue("list", "--owner", "tester")["items"][0]["id"], key)
+        args = ("--owner", "tester", "--issue", key, "--token", row["token"], "--note", "Same cause")
+        self.assertNotEqual(self.issue("duplicate", *args, "--of", key, ok=False).returncode, 0)
+        self.issue("duplicate", *args, "--of", self.ids[0])
+        self.assertNotEqual(self.issue("fix", *args, ok=False).returncode, 0)
+        self.assertEqual(self.issue("refresh")["states"], {"open": 3, "merged": 1})
+        self.assertEqual(self.issue("show", "--issue", self.ids[0])["duplicates"], [key])
+        self.assertEqual(self.issue("show", "--issue", key)["primary"], self.ids[0])
+        self.issue("reopen", "--issue", key, "--owner", "lead", "--note", "Different cause")
+        new, = self.issue("claim", "--issue", key, "--owner", "tester")["items"]
+        self.assertNotEqual(self.issue("fix", *args, ok=False).returncode, 0)
+        self.issue("fix", "--owner", "tester", "--issue", key, "--token", new["token"], "--note", "Regression passed")
+        self.run_script(*self.progress)
+        self.assertEqual(self.issue(*add), {"id": key, "created": False, "state": "fixed"})
+        self.assertEqual(self.issue("stats")["manual"], 1)
+
+    def test_upgrade_preserves_existing_claims(self):
+        item, = self.issue("claim", "--owner", "worker")["items"]
+        with closing(sqlite3.connect(self.work / "issues.sqlite")) as db, db:
+            db.executescript("DROP VIEW queue; CREATE VIEW queue AS SELECT 1; PRAGMA user_version=0;")
+        self.issue("add", "--owner", "tester", "--title", "New bug", "--note", "Reproduction")
+        self.issue("fix", "--owner", "worker", "--issue", item["id"], "--token", item["token"],
+                   "--note", "Regression test passed")
+        self.assertEqual(self.issue("stats")["states"], {"open": 3, "fixed": 1})

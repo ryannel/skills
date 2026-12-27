@@ -158,10 +158,10 @@
     },
     {
       "name": "codebase-review",
-      "description": "Compares a local scan, overview, quick read and full-depth review by path and focus area. Controls parallel reviews, tracks progress, verifies findings independently and hands off a searchable SQLite issue queue.",
+      "description": "Scans and reviews code at selectable depths, controls parallel reviewers and verifies findings. Finds past reviews, compares Git revisions and tracks new bugs, duplicates and fixes in SQLite.",
       "source": "./",
       "strict": false,
-      "version": "1.1.0",
+      "version": "1.2.0",
       "category": "development",
       "keywords": [
         "code-review",

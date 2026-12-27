@@ -60,7 +60,7 @@ def scan(repo: Repo, options: Options, out: Path, steps: list[str]) -> dict:
         repo.close()
 
     measurements = {
-        "commit": repo.commit, "selection": repo.selection, "scanned": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "commit": repo.commit, "selection": repo.selection, "scanned": datetime.datetime.now(datetime.UTC).isoformat(timespec="microseconds"),
         "seconds": {name: seconds for name, (_, seconds) in results.items()},
         "not_measured": {name: found.missing for name, (found, _) in results.items() if found.missing},
         **{name: found.facts for name, (found, _) in results.items()},

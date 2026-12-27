@@ -110,7 +110,7 @@ def plain(text, limit=None):
 
 def guide(status):
     """Keep the original bookmark useful without rendering an unbounded ledger."""
-    command = Path(__file__).resolve().parents[1] / "review_state.py"
+    command = Path(__file__).resolve().parents[1] / "review.py"
     states = status["followup"]
     table = "\n".join(f"| {state} | {total:,} |" for state, total in sorted(states.items()))
     return f"""# Issue queue
@@ -135,13 +135,16 @@ run="{status['run']}"
 python3 "$state" issues --id "$run" list --limit 10
 python3 "$state" issues --id "$run" claim --owner agent-1
 python3 "$state" issues --id "$run" show --issue "$issue"
-python3 "$state" issues --id "$run" resolve --owner agent-1 --issue "$issue" --token "$token" --decision fixed --note "$evidence"
+python3 "$state" issues --id "$run" fix --owner agent-1 --issue "$issue" --token "$token" --note "$evidence"
 python3 "$state" issues --id "$run" check
 ```
 
 Use `release` with the same claim details to return unfinished work. Resolve only after checking the
 outcome and recording evidence. A failed check means review coverage or follow-up remains outstanding.
 Use `stats` for global counts and `list --state all` to include inactive outcomes in a search.
+For a duplicate, replace `fix` with `duplicate --of PRIMARY` and explain the shared cause.
+Report a new bug with `issues add --id RUN --owner NAME --title TITLE --note EVIDENCE`.
+Manual reports stay in this local database and count toward outstanding work.
 """
 
 
