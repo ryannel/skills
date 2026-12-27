@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-26",
+  "updated": "2026-12-27",
   "tiers": {
     "hot": 1,
     "active": 7,
@@ -84,6 +84,9 @@
           "where": "skills/orchestration/lead/stages/1-interview.md",
           "check": "Has requirements-elicitation practice for agent interviews published new measurements, or has a newer model changed how much it asks?"
         }
+      ],
+      "linked_skills": [
+        "codebase-review"
       ]
     },
     "prompting-agents": {
@@ -163,6 +166,9 @@
           "where": "skills/agent-relay/scripts/relay/models.json; the vendor pages named in skills/orchestration/models/SKILL.md",
           "check": "Re-read each vendor's model and pricing pages. Add launched models, mark retirements, apply price changes, and check the SETTINGS_TEMPLATE Agents table in agent_loop.py still names current models (test_hosts.Catalogue checks this)."
         }
+      ],
+      "linked_skills": [
+        "codebase-review"
       ]
     },
     "agent-relay": {
@@ -188,7 +194,78 @@
           "where": "skills/agent-relay/README.md, Experimental parts; skills/agent-relay/scripts/relay/experimental/codex_app.py",
           "check": "Check whether each issue has closed or the vendor has documented the route; if so, move that piece onto the documented route and drop it from the table."
         }
+      ],
+      "linked_skills": [
+        "codebase-review"
       ]
+    },
+    "codebase-review": {
+      "path": "skills/codebase-review",
+      "tier": "active",
+      "cadence_days": 7,
+      "last_checked": "2026-12-27",
+      "last_drift_found": null,
+      "quiet_streak": 0,
+      "why_tier": "The optional scan depends on model availability, agent command lines, session formats and external tooling.",
+      "watchlist": [
+        {
+          "id": "cloud-review-stages",
+          "type": "external-practice",
+          "claim": "The review design draws on the find, verify and rank stages of Claude Code cloud review.",
+          "where": "skills/codebase-review/README.md",
+          "check": "Check the review stages against the current Claude Code documentation."
+        },
+        {
+          "id": "linguist-attributes",
+          "type": "external-practice",
+          "claim": "The inventory excludes files marked linguist-generated or linguist-vendored.",
+          "where": "skills/codebase-review/scripts/review/repo.py",
+          "check": "Check the attribute names and accepted values in GitHub Linguist."
+        },
+        {
+          "id": "navigation-model",
+          "type": "structural",
+          "claim": "The optional navigation trial uses claude-haiku-5-5 at low effort through Agent Relay.",
+          "where": "skills/codebase-review/scripts/review/navigation.py",
+          "check": "Check model availability, isolation flags and the relay result fields."
+        },
+        {
+          "id": "scan-tool-pins",
+          "type": "version-pin",
+          "claim": "The scanner runs lizard 1.26.2 and jscpd 5.4.4 through uvx.",
+          "where": "skills/codebase-review/scripts/review/step.py",
+          "check": "Run the real tools test and check their options and output formats before changing the pins."
+        },
+        {
+          "id": "host-instructions",
+          "type": "structural",
+          "claim": "Startup estimates depend on host instruction files, skill paths and memory loading.",
+          "where": "skills/codebase-review/scripts/review/agent_setup.py",
+          "check": "Check host paths, imports and memory limits."
+        },
+        {
+          "id": "personal-session-formats",
+          "type": "structural",
+          "claim": "The optional personal scan reads local Claude Code and Codex session records.",
+          "where": "skills/codebase-review/scripts/review/sessions.py",
+          "check": "Check session paths and JSONL event schemas."
+        },
+        {
+          "id": "check-history",
+          "type": "structural",
+          "claim": "Check history uses the Orchestrate ledger and GitHub CLI.",
+          "where": "skills/codebase-review/scripts/review/check_runs.py",
+          "check": "Compare the ledger location and schema and the gh run list fields with the parsers."
+        },
+        {
+          "id": "package-lookups",
+          "type": "structural",
+          "claim": "Online library checks use crates.io, npm, PyPI and OSV.",
+          "where": "skills/codebase-review/scripts/review/libraries.py",
+          "check": "Check registry and advisory endpoints and response fields."
+        }
+      ],
+      "open_findings": []
     }
   },
   "repo_findings": []

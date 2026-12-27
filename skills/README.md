@@ -26,7 +26,8 @@ npx skills add ryannel/skills --skill <skill-name>
 | [`orchestration/`](orchestration/) | Building software with AI agents: a lead, planners, builders and reviewers, and the script that runs them |
 
 The standalone skills are [`prompting-agents/`](prompting-agents/), [`skill-creator/`](skill-creator/),
-[`domain-language/`](domain-language/), [`agent-relay/`](agent-relay/) and [`dogfood-ui/`](dogfood-ui/).
+[`domain-language/`](domain-language/), [`agent-relay/`](agent-relay/), [`dogfood-ui/`](dogfood-ui/) and
+[`codebase-review/`](codebase-review/).
 
 ## Adding a domain
 

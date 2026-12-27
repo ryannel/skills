@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State of the code</title>
+<style>
+:root { color-scheme: light; --page: #f7f7f7; --surface: #ffffff; --ink: #191919; --muted: #666666; --line: #e2e2e2;
+  --series: #257de0; --none: #ececec;
+  --s1: #cce3fd; --s2: #9dc8f7; --s3: #6aabf1; --s4: #338ced; --s5: #2370cd; --s6: #1757ac; --s7: #0e3d7e;
+  --t1: #191919; --t2: #191919; --t3: #191919; --t4: #191919; --t5: #ffffff; --t6: #ffffff; --t7: #ffffff; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page: #111111; --surface: #191919; --ink: #efefef;
+  --muted: #9c9c9c; --line: #333333; --series: #338ced; --none: #2a2a2a;
+  --s1: #0e3d7e; --s2: #0f4a96; --s3: #1b64be; --s4: #257de0; --s5: #519ced; --s6: #84b9f3; --s7: #cce3fd;
+  --t1: #ffffff; --t2: #ffffff; --t3: #ffffff; --t4: #ffffff; --t5: #191919; --t6: #191919; --t7: #191919; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 24px; margin: 0; } h2 { font-size: 17px; margin: 32px 0 4px; }
+p { margin: 0 0 12px; color: var(--muted); max-width: 75ch; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 20px 0 0; }
+.tile, .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.tile b { display: block; font-size: 24px; font-weight: 600; line-height: 1.3; } .tile span { color: var(--muted); font-size: 13px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin: 8px 0; font-size: 13px; color: var(--muted); }
+select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.key { display: inline-flex; align-items: center; gap: 4px; } .key i { width: 18px; height: 12px; border-radius: 2px; }
+#map { position: relative; width: 100%; height: 620px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+#map .part { position: absolute; overflow: hidden; }
+#map .label { position: absolute; left: 3px; right: 3px; top: 0; height: 16px; font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#map .file { position: absolute; border: 1px solid var(--surface); border-radius: 2px; font-size: 11px; line-height: 14px; padding: 2px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#map .file:hover { outline: 2px solid var(--ink); outline-offset: -2px; z-index: 1; }
+#tip { position: fixed; pointer-events: none; display: none; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 13px; max-width: 380px; box-shadow: 0 4px 16px rgba(0,0,0,.2); z-index: 5; overflow-wrap: anywhere; }
+#tip span { color: var(--muted); }
+.trend { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.trend h3 { font-size: 13px; font-weight: 500; margin: 0 0 4px; } svg { display: block; width: 100%; }
+svg text { fill: var(--muted); font-size: 11px; } svg text.value { fill: var(--ink); font-weight: 600; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; } th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; white-space: nowrap; } td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; } th:last-child, td:last-child { min-width: 200px; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="title"></h1>
+<p id="about"></p>
+<div class="tiles" id="tiles"></div>
+<h2>Map of the source</h2>
+<p>Each box is a file, sized by its lines and grouped by part. Darker means more of what you choose here.</p>
+<div class="row"><label>Colour by <select id="by"></select></label><span id="legend" class="row"></span></div>
+<div id="map"></div>
+<h2>Trend</h2>
+<div class="trend" id="trend"></div>
+<h2>Parts</h2>
+<p>Hottest first. Ranks use the limits of the SIG maintainability model: ++ very good, + good, o fair, - poor, -- very poor.</p>
+<div class="scroll"><table id="parts"></table></div>
+<h2>Hottest files</h2>
+<p>Where complex code changed most and most recently. A change counts half as much for each fortnight since.</p>
+<div class="scroll"><table id="hot"></table></div>
+</main>
+<div id="tip" role="status"></div>
+<script>
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id), n = v => v == null ? "" : v.toLocaleString("en");
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const whole = D.parts[0], parts = D.parts.slice(1);
+
+$("title").textContent = "State of " + D.name;
+document.title = $("title").textContent;
+$("about").textContent = `Commit ${D.commit}, scanned ${D.scanned}. These numbers say where to look; they aren't a verdict.`;
+const tile = (value, label) => value != null && $("tiles").append(el("div", {className: "tile"}, el("b", {textContent: value}), el("span", {textContent: label})));
+tile(n(whole.lines), "lines of source");
+const WORDS = {"++": "Very good", "+": "Good", "o": "Fair", "-": "Poor", "--": "Very poor"};
+tile(WORDS[whole.complexity_rank], `complexity: ${whole.tangled_percent}% of lines are in functions over 20`);
+tile(WORDS[whole.copy_rank], `copies: ${whole.copied_percent}% of lines`);
+tile(D.structure.propagation_cost_percent == null ? null : D.structure.propagation_cost_percent + "%", "of parts an average part depends on");
+tile(D.structure.files_in_cycles == null ? null : n(D.structure.files_in_cycles), "files in import circles");
+tile(D.half.files ? n(D.half.files) : null, `files take half the heat, of ${n(D.half.of)}`);
+
+// The map: file = [path, lines, heat %, tangled %, copied %, commits, fixes]
+const BY = {
+  "Hotspots": [2, null, "recent change times complexity"],
+  "Tangled functions": [3, [1, 10, 20, 35, 50, 70, 90], "% of lines in functions with complexity over 20"],
+  "Copied code": [4, [1, 5, 10, 20, 35, 50, 75], "% of lines that are copied"],
+  "Commits in 90 days": [5, [1, 3, 6, 12, 25, 50, 100], "commits"],
+  "Fixes in 90 days": [6, [1, 2, 3, 5, 8, 12, 20], "commits that say they fix something"],
+};
+if (whole.copy_rank == null) delete BY["Copied code"];
+if (whole.complexity_rank == null) delete BY["Tangled functions"];
+const all = Object.values(D.files).flat(), heats = all.map(f => f[2]).filter(Boolean).sort((a, b) => a - b);
+BY.Hotspots[1] = [0, .5, .7, .85, .93, .97, .99].map(q => heats[Math.floor(q * (heats.length - 1))] || 0);
+const LEGEND = {"Hotspots": ["least", "", "", "", "", "", "hottest 1%"]};
+function squarify(items, x, y, w, h, place) {     // Bruls, Huizing and van Wijk, 2000
+  let total = items.reduce((s, i) => s + i.size, 0), at = 0;
+  while (at < items.length && total > 0 && w > 0 && h > 0) {
+    const side = Math.min(w, h), scale = w * h / total;
+    let row = [], sum = 0, worst = Infinity;
+    while (at < items.length) {
+      const size = items[at].size * scale, s = sum + size, max = Math.max(size, ...row.map(r => r.size * scale)), min = Math.min(size, ...row.map(r => r.size * scale));
+      const next = Math.max(side * side * max / (s * s), s * s / (side * side * min));
+      if (row.length && next > worst) break;
+      row.push(items[at++]); sum = s; worst = next;
+    }
+    const thick = sum / side; let along = 0;
+    for (const r of row) { const len = r.size * scale / thick;
+      w >= h ? place(r, x, y + along, thick, len) : place(r, x + along, y, len, thick); along += len; }
+    total -= row.reduce((s, r) => s + r.size, 0);
+    if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+  }
+}
+const box = (e, x, y, w, h) => Object.assign(e.style, {left: x + "px", top: y + "px", width: w + "px", height: h + "px"});
+function map() {
+  const root = $("map"), by = $("by").value, [col, steps] = BY[by]; root.replaceChildren();
+  const groups = Object.entries(D.files).map(([name, files]) => ({name, files, size: files.reduce((s, f) => s + f[1], 0)})).sort((a, b) => b.size - a.size);
+  squarify(groups, 0, 0, root.clientWidth, root.clientHeight, (g, x, y, w, h) => {
+    const part = el("div", {className: "part"}), top = h > 34 && w > 40 ? 16 : 0; box(part, x + 1, y + 1, w - 2, h - 2);
+    if (top) part.append(el("div", {className: "label", textContent: g.name.length * 6 < w ? g.name : "…/" + g.name.split("/").pop(), title: g.name}));
+    squarify(g.files.map(f => ({f, size: f[1]})).sort((a, b) => b.size - a.size), 0, top, w - 2, h - 2 - top, ({f}, fx, fy, fw, fh) => {
+      const e = el("div", {className: "file"}); box(e, fx, fy, fw, fh);
+      const step = f[col] ? steps.filter(s => f[col] >= s).length : 0;
+      e.style.background = step ? `var(--s${step})` : "var(--none)";
+      if (fw > 44 && fh > 16) { e.textContent = f[0].split("/").slice(/^(mod|lib|main|index|__init__)\./.test(f[0].split("/").pop()) ? -2 : -1).join("/"); e.style.color = step ? `var(--t${step})` : "var(--muted)"; }
+      e._tip = () => [[f[0], g.name], [n(f[1]), "lines"], [f[2] + "%", "of the heat"], [whole.complexity_rank == null ? "Unmeasured" : f[3] + "%", "in functions over 20"], [whole.copy_rank == null ? "Unmeasured" : f[4] + "%", "copied"], [`${n(f[5])}, ${n(f[6])} fixes`, "commits in 90 days"]];
+      part.append(e);
+    });
+    root.append(part);
+  });
+  const names = LEGEND[by] || steps.map((s, i) => i == 6 ? s + "+" : String(s));
+  $("legend").replaceChildren(el("span", {className: "key"}, Object.assign(el("i"), {style: "background:var(--none)"}), "none"),
+    ...names.map((t, i) => el("span", {className: "key"}, Object.assign(el("i"), {style: `background:var(--s${i + 1})`}), t)), el("span", {textContent: BY[by][2]}));
+}
+for (const k in BY) $("by").append(el("option", {textContent: k}));
+$("by").onchange = map; let wait; addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(map, 100); }); map();
+const tip = $("tip");
+function show(rows, ev) { tip.replaceChildren(...rows.map(([v, l]) => el("div", {}, el("b", {textContent: v}), " ", el("span", {textContent: l})))); tip.style.display = "block";
+  tip.style.left = Math.max(8, Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8)) + "px"; tip.style.top = Math.max(8, Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8)) + "px"; }
+document.addEventListener("pointermove", ev => { const t = ev.target._tip; t ? show(t(ev), ev) : tip.style.display = "none"; });
+
+// The trend: one small line chart per measure
+const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+const day = t => new Date(t * 1000).toLocaleDateString("en", {day: "numeric", month: "short"});
+for (const [key, title, unit] of [["lines", "Lines of source", ""], ["deep_percent", "Lines nested five levels or more", "%"], ["in_long_files_percent", "Lines in files over 1,000 lines", "%"]]) {
+  if (D.trend.length < 2) { $("trend").replaceChildren(el("p", {textContent: "There is too little history for a trend."})); break; }
+  const W = 340, H = 130, s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": title}), T = D.trend, max = Math.max(...T.map(p => p[key])) * 1.15 || 1;
+  const X = p => 10 + (W - 70) * (p.time - T[0].time) / (T.at(-1).time - T[0].time), Y = p => 100 - 85 * p[key] / max;
+  s.append(svg("line", {x1: 10, x2: W - 60, y1: 100, y2: 100, stroke: "var(--line)"}), svg("polyline", {points: T.map(p => X(p) + "," + Y(p)).join(" "), fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round"}));
+  const put = (x, y, text, cls = "", anchor = "start") => { const t = svg("text", {x, y, class: cls, "text-anchor": anchor}); t.textContent = text; s.append(t); };
+  put(10, 118, day(T[0].time)); put(W - 60, 118, day(T.at(-1).time), "", "end"); put(12, Y(T[0]) - 8, n(T[0][key]) + unit); put(W - 54, Y(T.at(-1)) + 4, n(T.at(-1)[key]) + unit, "value");
+  for (const p of T) { s.append(svg("circle", {cx: X(p), cy: Y(p), r: 4, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2}));
+    const hit = svg("circle", {cx: X(p), cy: Y(p), r: 14, fill: "transparent"}); hit._tip = () => [[n(p[key]) + unit, day(p.time)], [n(p.files), "files"]]; s.append(hit); }
+  $("trend").append(el("div", {className: "card"}, el("h3", {textContent: title}), s));
+}
+
+function table(id, heads, rows) { $(id).append(el("thead", {}, el("tr", {}, ...heads.map(([h, num]) => el("th", {textContent: h, className: num ? "n" : ""})))),
+  el("tbody", {}, ...rows.map(r => el("tr", {}, ...r.map((c, i) => el("td", {textContent: typeof c == "number" ? n(c) : c ?? "", className: heads[i][1] ? "n" : ""})))))); }
+const growth = p => p.lines_a_month_ago == null ? "" : p.lines_a_month_ago ? (p.lines >= p.lines_a_month_ago ? "+" : "") + Math.round(100 * (p.lines - p.lines_a_month_ago) / p.lines_a_month_ago) + "%" : "new";
+table("parts", [["Part"], ["Lines", 1], ["In a month", 1], ["% of heat", 1], ["Complexity"], ["Over 20, %", 1], ["Copies"], ["Copied, %", 1], ["Deeply nested, %", 1], ["Exceptions per 1,000 lines", 1], ["% of code that depends on it", 1], ["Stands out for"]],
+  parts.map(p => [p.part, p.lines, growth(p), p.heat_percent, p.complexity_rank, p.tangled_percent, p.copy_rank, p.copied_percent, p.deep_percent, p.exceptions_per_1000, p.depended_on_by_percent, p.stands_out.join(", ")]));
+table("hot", [["File"], ["Lines", 1], ["Complexity", 1], ["Commits in 90 days", 1], ["Of them fixes", 1], ["Functions changed most"]],
+  D.hotspots.map(f => [f.file, f.lines, f.complexity, f.commits, f.fixes, f.functions.map(x => `${x.name} (${x.commits})`).join(", ")]));
+</script>
+</body>
+</html>

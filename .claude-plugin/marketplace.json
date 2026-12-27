@@ -155,6 +155,28 @@
         "./skills/dogfood-ui"
       ],
       "license": "MIT"
+    },
+    {
+      "name": "codebase-review",
+      "description": "Compares a local scan, overview, quick read and full-depth review by path and focus area. Estimates reviewer and verification work, checks findings independently and records coverage for future reviews.",
+      "source": "./",
+      "strict": false,
+      "version": "1.0.0",
+      "category": "development",
+      "keywords": [
+        "code-review",
+        "audit",
+        "bugs",
+        "security",
+        "multi-agent",
+        "reviewers",
+        "verification",
+        "incremental"
+      ],
+      "skills": [
+        "./skills/codebase-review"
+      ],
+      "license": "MIT"
     }
   ]
 }

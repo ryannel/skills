@@ -6,10 +6,10 @@ A skill is a folder of instructions, with a `SKILL.md` file at the top, that an 
 of it matches the skill's description. The skills here cover the parts of agent work that go wrong most often when
 an agent is left to its own habits: planning and building a whole project with several agents, writing the prompts
 one agent hands another, writing and testing skills, keeping a project's words consistent, checking a web app the
-way a person would use it, and driving one vendor's agent from another's.
+way a person would use it, reviewing a whole codebase, and driving one vendor's agent from another's.
 
 The biggest is orchestrate, a set of five skills and a script that run a project from your first description to a
-finished build while you stay in one chat. The other five are standalone skills, each useful on its own. A few
+finished build while you stay in one chat. The other six are standalone skills, each useful on its own. A few
 depend on each other, and installing one brings what it needs:
 
 | Plugin | What it does | Installs with it |
@@ -20,6 +20,7 @@ depend on each other, and installing one brings what it needs:
 | [domain-language](#domain-language) | Builds and keeps a project's glossary with you | |
 | [agent-relay](#agent-relay) | Drives Claude Code, Codex and Antigravity from one command line | |
 | [dogfood-ui](#dogfood-ui) | Uses a web app in a real browser and fixes what a person would trip over | |
+| [codebase-review](#codebase-review) | Reviews a whole codebase, or what changed since its last review, with a team of agents, for its code and its design | |
 
 [![skills.sh](https://skills.sh/b/ryannel/skills)](https://skills.sh)
 
@@ -151,6 +152,14 @@ nowhere, a count that differs between two views, white text on a white card in l
 app's screens and the questions a person would ask on each one in `docs/ux-map.md`, fixes the causes in shared
 components, and checks every fix from screenshots in every theme the app supports.
 
+## codebase-review
+
+[`codebase-review`](./skills/codebase-review/) compares a local scan, an overview, a quick read and a full-depth
+review for the repository or paths you choose. It shows the initial reviewer count and estimates verification
+work across mixed scopes. You can focus on performance, architecture, tests or documentation. It excludes vendor
+trees by default. Fresh verifiers check findings, and the report explains the causes and the first changes to
+make. A record by file content, area and depth lets later runs pick up outstanding work.
+
 ## Setting up Claude Code and Codex
 
 See **[docs/HOST-SETUP.md](docs/HOST-SETUP.md)** for per-host install details, migrating earlier standalone installs (`--replace-standalone`), updating plugins, and publishing the npm installer.
@@ -164,8 +173,9 @@ the one domain so far, in `skills/orchestration/`. Each plugin is an entry in
 [`skills/README.md`](./skills/README.md) explains how to add a domain.
 
 `workbench/` holds the research, plans and reviews behind the skills, and nothing in it is published. `tests/`
-holds the tests for `agent_loop.py`, agent-relay and `install.py`, which run in CI. `freshness.json` records, for
-each skill, how often its facts need checking against the vendors' current releases, and what was last found.
+holds the tests for `agent_loop.py`, agent-relay, codebase-review's `review_state.py` and `install.py`, which run in
+CI. `freshness.json` records, for each skill, how often its facts need checking against the vendors' current
+releases, and what was last found.
 
 The image and video model skills that used to be published here, such as `flux-2` and `wan-2-2`, have been
 removed, because they were too specialised for a general collection.
