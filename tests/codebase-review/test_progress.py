@@ -59,17 +59,30 @@ class Checkpoint(Repo):
     def test_dashboard_stays_bounded_at_scale(self):
         status = self.run_script(*self.args)
         status.update(workers={"active": {}, "limit": 4}, estimated_finish_utc=["2030-01-01 10:00"],
-                      outcomes={"confirmed": 10000})
-        findings = [dict(self.issue, id=f"sample#{n}", review="sample", title="Testing\n## [link](url)" + "X" * 500,
-                         quote_check="ok", verdict=dict(verdict="confirmed", severity="high", method="trace"))
+                      outcomes={"confirmed": 10000}, followup={"open": 10000})
+        findings = [dict(self.issue, id=f"sample#{n}", review="sample",
+                         file=f"crates/pkg-{n % 12}/src/file.rs", focus_area="correctness" if n % 2 == 0 else "performance",
+                         title="Testing\n## [link](url)" + "X" * 500, quote_check="ok",
+                         verdict=dict(verdict="confirmed", severity="high", method="trace"))
                     for n in range(10000)]
         page = review_state.progress.dashboard(status, findings, datetime.now(timezone.utc))
-        self.assertLessEqual(len(page.splitlines()), 32)
-        self.assertLess(len(page.encode()), 2500)
-        self.assertEqual(page.count("- **High**"), 3)
+        self.assertLessEqual(len(page.splitlines()), 48)
+        self.assertLess(len(page.encode()), 4000)
+        self.assertEqual(page.count("- **High**"), 5)
         self.assertIn("10,000 candidates", page)
+        self.assertIn("## Hotspots", page)
         self.assertNotIn("[link](url)", page)
         self.assertIn("findings/sample.json", page)
+        # Highlights spread across distinct crates instead of repeating one area.
+        self.assertGreaterEqual(len({line.split("`crates/")[1].split("/")[0] for line in page.splitlines()
+                                     if line.startswith("- **High**")}), 5)
+        queue_guide = review_state.progress.guide(status, findings)
+        self.assertLess(len(queue_guide.encode()), 4800)
+        self.assertIn("## By area", queue_guide)
+        self.assertIn("## By focus", queue_guide)
+        self.assertIn("## Top findings", queue_guide)
+        self.assertEqual(queue_guide.count("- **High**"), 10)
+        self.assertNotIn("[link](url)", queue_guide)
 
     def test_estimates_use_elapsed_time_and_pause_cleanly(self):
         now = datetime(2030, 1, 1, tzinfo=timezone.utc)

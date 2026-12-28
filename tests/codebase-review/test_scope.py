@@ -144,3 +144,13 @@ class Scope(Repo):
         self.assertFalse(any(f["path"].startswith("book/") for s in plan["sections"] for f in s["files"]))
         self.assertEqual(self.run_script("preview")["inventory"]["docs"]["lines"], 5016)
         self.assertNotEqual(self.run_script("preview", "--exclude", "bad-path", ok=False).returncode, 0)
+
+    def test_preview_reports_largest_files_and_hyphenated_licenses_as_docs(self):
+        self.write("LICENSE-APACHE", lines(200))
+        self.write("LICENSE-MIT", lines(25))
+        self.commit()
+        result = self.run_script("preview")
+        largest = {item["path"]: item for item in result["largest_files"]}
+        self.assertIn("LICENSE-APACHE", largest)
+        self.assertEqual(largest["LICENSE-APACHE"]["kind"], "docs")
+        self.assertEqual(result["largest_files"][0]["lines"], max(item["lines"] for item in result["largest_files"]))

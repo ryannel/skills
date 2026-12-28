@@ -78,6 +78,21 @@ class Issues(Repo):
         self.assertIsNone(item["note"])
         self.assertEqual(item["history"][0]["event"], "superseded")
 
+    def test_initial_verification_logs_verified_not_superseded(self):
+        # Set up a fresh unverified finding and then verify it.
+        extra = dict(file="src/save.py", line=2, quote="x = 1", title="Fresh candidate")
+        self.findings(self.plan, self.reader, [*self.items, extra], files={"src/save.py": "read"})
+        self.run_script(*self.progress)
+        fid = f"{self.reader}#4"
+        batch, = self.run_script("collect")["verify_batches"]
+        Path(batch["verdicts_file"]).write_text(json.dumps({"verdicts": [
+            {"finding": fid, "verdict": "confirmed", "severity": "medium", "method": "trace", "reason": "Verified"}
+        ]}))
+        self.run_script(*self.progress)
+        item = self.issue("show", "--issue", fid)
+        self.assertEqual(item["history"][0]["event"], "verified")
+        self.assertEqual(item["history"][0]["note"], "confirmed")
+
     def test_merge_and_query(self):
         path = self.work / "merges.json"
         keys = [self.plan["id"] + "/" + key for key in self.ids]

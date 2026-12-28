@@ -33,6 +33,7 @@ DATA_DIRS = {"fixtures", "fixture", "testdata", "test-data", "test_data", "__sna
 DOC_EXT = {".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc", ".asciidoc", ".org"}
 DOC_NAMES = {"license", "licence", "copying", "notice", "authors", "contributors", "changelog", "changes", "history",
              "readme", "codeowners"}
+DOC_PREFIXES = {"license", "licence", "copying", "notice", "readme"}
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "e2e"}
 TEST_NAME = re.compile(r"(^test_.+\.py$|_test\.(py|go|rb|exs?)$|(^|_)tests?\.rs$|\.(test|spec)\.[A-Za-z0-9]+$|_spec\.rb$|"
                        r"(Test|Tests|Spec|IT)\.(java|kt|scala|swift|cs|groovy)$|^conftest\.py$)")
@@ -103,7 +104,7 @@ def classify(path: str, overrides=()) -> str:
     dirs = {d.lower() for d in folders}
     if ext in DATA_EXT or dirs & DATA_DIRS:
         return "data"
-    if ext in DOC_EXT or (not ext and stem in DOC_NAMES):
+    if ext in DOC_EXT or (not ext and (stem in DOC_NAMES or stem.split("-", 1)[0] in DOC_PREFIXES)):
         return "docs"
     if dirs & TEST_DIRS or TEST_NAME.search(name):
         return "tests"

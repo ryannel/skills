@@ -1035,12 +1035,15 @@ def single_preview(a, root, commit, inventory, excluded, runs, selection):
         part_counts = parts.setdefault(part, {"files": 0, "lines": 0})
         part_counts["files"] += 1
         part_counts["lines"] += info["lines"]
+    largest = sorted(({"path": p, "lines": i["lines"], "kind": i["kind"]} for p, i in files.items()
+                      if i["kind"] != "data"), key=lambda x: (-x["lines"], x["path"]))[:10]
     result = {"repository": root, "head": commit[:12], "scope": a.scope, "paths": prefixes, "exclude": a.exclude,
               "previous": history.summary(runs[-1]) if runs else None,
               "last_review": runs[-1]["commit"][:12] if runs else None, "unfinished_runs": unfinished_runs(),
               "areas": {**{s: t for s, t, *_ in areas}, **{s: LABELS[s] for s in wide}},
               "focus_areas_from": source, "excluded": excluded, "inventory": kinds_summary(files, areas, wide),
               "parts": dict(sorted(parts.items(), key=lambda pair: -pair[1]["lines"])),
+              "largest_files": largest,
               "depths": {"scan": {"reviews": 0, "scope": "repository at HEAD, offline"}, **depths},
               "uncommitted": sorted(set(files) & uncommitted()),
               "selection": selection, "estimate_basis": BASIS}

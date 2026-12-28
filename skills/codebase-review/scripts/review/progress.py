@@ -93,7 +93,7 @@ def write(plan, gathered, head, samples, unread):
     data = json.dumps(snapshot, ensure_ascii=False, indent=1) + "\n"
     path = work / "progress.json"
     page = work / "progress.md"
-    for dest, content in ((work / "findings.md", guide(status)),
+    for dest, content in ((work / "findings.md", guide(status, findings)),
                           (page, dashboard(status, findings, now)), (path, data)):
         if not dest.exists() or dest.read_text(encoding="utf-8") != content:
             replace(dest, content)
@@ -108,44 +108,163 @@ def plain(text, limit=None):
     return re.sub(r"([\\`*_[\]<>|])", r"\\\1", line)
 
 
-def guide(status):
-    """Keep the original bookmark useful without rendering an unbounded ledger."""
+AREA_NESTED = {"crates", "packages", "apps", "tests", "examples", "tools"}
+SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
+
+
+def area_of(path):
+    """Group paths by subsystem prefix using the same buckets as preview."""
+    if not path:
+        return "(other)"
+    pieces = str(path).split("/")
+    top = pieces[0] if len(pieces) > 1 else "."
+    if len(pieces) > 2 and top in AREA_NESTED:
+        return "/".join(pieces[:2])
+    return top
+
+
+def standing_findings(findings):
+    return [f for f in findings if state_of(f) in ("confirmed", "plausible")]
+
+
+def severity_counts(items):
+    counts = Counter(f["verdict"]["severity"] for f in items if f.get("verdict") and f["verdict"].get("severity"))
+    return counts["high"], counts["medium"], counts["low"]
+
+
+def breakdown_rows(items, key_fn, limit):
+    buckets = {}
+    for f in items:
+        key = key_fn(f)
+        sev = (f.get("verdict") or {}).get("severity")
+        c = buckets.setdefault(key, Counter())
+        if sev:
+            c[sev] += 1
+        c["total"] += 1
+    ordered = sorted(buckets.items(), key=lambda kv: (-kv[1]["high"], -kv[1]["medium"], -kv[1]["total"], kv[0]))
+    return ordered[:limit]
+
+
+def code(text, limit=None):
+    """Keep an inline code span on one line without breaking Markdown backticks or tables."""
+    line = " ".join(str(text).split()).replace("`", "'").replace("|", "/")
+    if limit and len(line) > limit:
+        line = line[:limit - 1] + "…"
+    return line
+
+
+def spread_top(items, limit):
+    """Pick top standing findings by severity tier, spreading across areas and focus areas."""
+    ranked = sorted(items, key=lambda f: (
+        SEVERITY_RANK.get((f.get("verdict") or {}).get("severity"), 3),
+        state_of(f) != "confirmed",
+        f.get("id", ""),
+    ))
+    if len(ranked) <= limit:
+        return ranked
+    chosen, seen_ids = [], set()
+    for tier in ("high", "medium", "low", None):
+        if len(chosen) >= limit:
+            break
+        tier_items = [f for f in ranked if (f.get("verdict") or {}).get("severity") == tier]
+        if not tier_items:
+            continue
+        by_area = {}
+        for f in tier_items:
+            by_area.setdefault(area_of(f.get("file")), []).append(f)
+        seen_pairs = set()
+        areas = list(by_area)
+        while len(chosen) < limit:
+            picked = False
+            for area in areas:
+                if len(chosen) >= limit:
+                    break
+                for f in by_area[area]:
+                    fid = f.get("id")
+                    pair = (area, f.get("focus_area"))
+                    if fid not in seen_ids and pair not in seen_pairs:
+                        chosen.append(f)
+                        seen_ids.add(fid)
+                        seen_pairs.add(pair)
+                        picked = True
+                        break
+            if not picked:
+                break
+        if len(chosen) < limit:
+            for f in tier_items:
+                fid = f.get("id")
+                if fid not in seen_ids:
+                    chosen.append(f)
+                    seen_ids.add(fid)
+                    if len(chosen) >= limit:
+                        break
+    return chosen
+
+
+def finding_bullet(f, title_limit=95):
+    sev = (f.get("verdict") or {}).get("severity", "").capitalize()
+    focus = code(f.get("focus_area") or "")
+    loc = code(f.get("file") or "")
+    if isinstance(f.get("line"), int):
+        loc = f"{loc}:{f['line']}" if loc else str(f["line"])
+    title = plain(f.get("title") or "Untitled", limit=title_limit)
+    meta = " · ".join(part for part in (f"`{focus}`" if focus else "", f"`{loc}`" if loc else "") if part)
+    prefix = f"- **{sev}**" + (f" · {meta}" if meta else "")
+    return f"{prefix} — {title} [`{f['id']}`](findings/{f['review']}.json)"
+
+
+def guide(status, findings=()):
+    """Keep the live queue guide substantive and strictly bounded at any scale."""
     command = Path(__file__).resolve().parents[1] / "review.py"
     states = status["followup"]
-    table = "\n".join(f"| {state} | {total:,} |" for state, total in sorted(states.items()))
-    return f"""# Issue queue
-
-[Progress](progress.md) · [SQLite database](issues.sqlite) · [Original responses](findings/) · [Verification](verdicts/)
-
-Each candidate has a stable ID within this run. Verification and follow-up are separate.
-An open issue still needs a decision. A deferred issue remains outstanding.
-
-| State | Count |
-|---|---:|
-{table}
-
-## Work on one issue
-
-Run from the reviewed checkout. Replace the example agent name with a unique name.
-Use the ID and token returned by the claim. The claim expires after 30 minutes unless renewed.
-
-```sh
-state="{command}"
-run="{status['run']}"
-python3 "$state" issues --id "$run" list --limit 10
-python3 "$state" issues --id "$run" claim --owner agent-1
-python3 "$state" issues --id "$run" show --issue "$issue"
-python3 "$state" issues --id "$run" fix --owner agent-1 --issue "$issue" --token "$token" --note "$evidence"
-python3 "$state" issues --id "$run" check
-```
-
-Use `release` with the same claim details to return unfinished work. Resolve only after checking the
-outcome and recording evidence. A failed check means review coverage or follow-up remains outstanding.
-Use `stats` for global counts and `list --state all` to include inactive outcomes in a search.
-For a duplicate, replace `fix` with `duplicate --of PRIMARY` and explain the shared cause.
-Report a new bug with `issues add --id RUN --owner NAME --title TITLE --note EVIDENCE`.
-Manual reports stay in this local database and count toward outstanding work.
-"""
+    state_rows = "\n".join(f"| {state} | {total:,} |" for state, total in sorted(states.items()))
+    lines = [
+        "# Issue queue", "",
+        "[Progress](progress.md) · [SQLite database](issues.sqlite) · "
+        "[Original responses](findings/) · [Verification](verdicts/)", "",
+        "| State | Count |", "|---|---:|", state_rows, "",
+    ]
+    standing = standing_findings(findings)
+    if standing:
+        confirmed = [f for f in standing if state_of(f) == "confirmed"]
+        plausible = len(standing) - len(confirmed)
+        ch, cm, cl = severity_counts(confirmed)
+        summary = f"Confirmed · **{ch:,} high** · {cm:,} medium · {cl:,} low"
+        if plausible:
+            summary += f" (plus {plausible:,} plausible)"
+        lines += [summary + ". Counts precede final reconciliation.", ""]
+        areas = breakdown_rows(standing, lambda f: area_of(f.get("file")), 8)
+        if areas:
+            lines += ["## By area", "", "| Area | High | Medium | Low | Total |", "|---|---:|---:|---:|---:|"]
+            for area, c in areas:
+                lines.append(f"| `{code(area, limit=40)}` | {c['high']:,} | {c['medium']:,} | {c['low']:,} | {c['total']:,} |")
+            lines.append("")
+        focuses = breakdown_rows(standing, lambda f: f.get("focus_area") or "other", 8)
+        if focuses:
+            lines += ["## By focus", "", "| Focus | High | Medium | Low | Total |", "|---|---:|---:|---:|---:|"]
+            for focus, c in focuses:
+                lines.append(f"| `{code(focus, limit=32)}` | {c['high']:,} | {c['medium']:,} | {c['low']:,} | {c['total']:,} |")
+            lines.append("")
+        top = spread_top(confirmed or standing, 10)
+        if top:
+            lines += ["## Top findings", ""]
+            lines += [finding_bullet(f, title_limit=80) for f in top]
+            lines.append("")
+    lines += [
+        "## Work on one issue", "",
+        "```sh",
+        f'state="{command}"',
+        f'run="{status["run"]}"',
+        'python3 "$state" issues --id "$run" list --severity high --limit 10',
+        'python3 "$state" issues --id "$run" claim --owner agent-1',
+        'python3 "$state" issues --id "$run" show --issue "$issue"',
+        'python3 "$state" issues --id "$run" fix --owner agent-1 --issue "$issue" --token "$token" --note "$evidence"',
+        'python3 "$state" issues --id "$run" check',
+        "```", "",
+        "Use `release` to return unfinished work, `duplicate --of PRIMARY` for shared causes, "
+        "`list --state all` to search everything, and `issues add` for manual reports.", "",
+    ]
+    return "\n".join(lines)
 
 
 def projection(plan, complete, findings, verified):
@@ -218,16 +337,26 @@ def dashboard(status, findings, now):
               "| Confirmed | Plausible | Awaiting verification | Refuted | Duplicates |",
               "|---:|---:|---:|---:|---:|",
               "| " + " | ".join(f"{counts.get(key, 0):,}" for key in
-                                ("confirmed", "plausible", "awaiting verification", "refuted", "duplicate")) + " |", "",
-              f"{status['issues']:,} coverage or evidence issues. Counts precede final reconciliation.", ""]
-    top = sorted((f for f in findings if state_of(f) == "confirmed"),
-                 key=lambda f: ("high", "medium", "low").index(f["verdict"]["severity"]))
+                                ("confirmed", "plausible", "awaiting verification", "refuted", "duplicate")) + " |", ""]
+    confirmed = [f for f in findings if state_of(f) == "confirmed"]
+    if confirmed:
+        ch, cm, cl = severity_counts(confirmed)
+        lines += [f"Confirmed by severity · **{ch:,} high** · {cm:,} medium · {cl:,} low · "
+                  f"{status['issues']:,} coverage or evidence issues. Counts precede final reconciliation.", ""]
+    else:
+        lines += [f"{status['issues']:,} coverage or evidence issues. Counts precede final reconciliation.", ""]
+    standing = standing_findings(findings)
+    hotspots = breakdown_rows(standing, lambda f: area_of(f.get("file")), 5)
+    if hotspots:
+        lines += ["## Hotspots", "", "| Area | High | Medium | Low | Total |", "|---|---:|---:|---:|---:|"]
+        for area, c in hotspots:
+            lines.append(f"| `{code(area, limit=40)}` | {c['high']:,} | {c['medium']:,} | {c['low']:,} | {c['total']:,} |")
+        lines.append("")
+    top = spread_top(confirmed, 5)
     if top:
         lines += ["## Priority findings", ""]
-        for f in top[:3]:
-            title = plain(f.get("title") or "Untitled", limit=120)
-            lines.append(f"- **{f['verdict']['severity'].capitalize()}** · {title} "
-                         f"[`{f['id']}`](findings/{f['review']}.json)")
+        for f in top:
+            lines.append(finding_bullet(f, title_limit=95))
     lines += ["", "[Issue queue](findings.md) · [SQLite](issues.sqlite) · [Resume state](progress.json) · "
               "[Reviewer responses](findings/) · [Verifier responses](verdicts/)", ""]
     return "\n".join(lines)

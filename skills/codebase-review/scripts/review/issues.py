@@ -77,28 +77,33 @@ def sync(work, findings, stamp, state_of, plan):
             if current and current[0] != plan[key]:
                 raise Fail(f"issue queue has a different {key}")
             db.execute("INSERT OR IGNORE INTO meta VALUES (?,?)", (key, plan[key]))
-        previous = {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, revision, present FROM issues WHERE verdict != 'reported'")}
+        previous = {r[0]: (r[1], r[2], r[3]) for r in db.execute(
+            "SELECT id, revision, present, verdict FROM issues WHERE verdict != 'reported'")}
         for f in findings:
             key = f["id"]
             # Proximity group numbers shift as unrelated responses arrive.
             raw = json.dumps({k: v for k, v in f.items() if k != "group"}, sort_keys=True, ensure_ascii=False)
             revision = hashlib.sha256(raw.encode()).hexdigest()
+            state = state_of(f)
             old = previous.pop(key, None)
             if old and old[0] == revision:
                 if not old[1]:
                     db.execute("UPDATE issues SET present=1 WHERE id=?", (key,))
                 continue
             if old:
-                event(db, key, old[0], "watcher", "superseded", "Evidence changed. Check the new version.")
+                if old[2] == "awaiting verification" and state in ("confirmed", "plausible", "refuted", "duplicate"):
+                    event(db, key, revision, "watcher", "verified", state)
+                else:
+                    event(db, key, old[0], "watcher", "superseded", "Evidence changed. Check the new version.")
             verdict = f.get("verdict") or {}
             db.execute("""INSERT OR REPLACE INTO issues
                        (id, revision, title, file, line, section, focus, verdict, severity, method, evidence)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                        (key, revision, str(f.get("title") or "Untitled"), str(f.get("file") or ""),
                         f.get("line") if isinstance(f.get("line"), int) else None, f["section"], f["focus_area"],
-                        state_of(f), str(verdict.get("severity") or ""), verdict.get("method"), raw))
+                        state, str(verdict.get("severity") or ""), verdict.get("method"), raw))
         db.executemany("UPDATE issues SET present=0, owner=NULL, token=NULL, expires=NULL WHERE id=?",
-                       ((key,) for key, (_, present) in previous.items() if present))
+                       ((key,) for key, (_, present, _) in previous.items() if present))
         db.execute("INSERT OR REPLACE INTO meta VALUES('snapshot',?)", (str(stamp),))
         return counts(db)
 

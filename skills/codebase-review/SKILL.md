@@ -53,11 +53,13 @@ Show the owner one compact comparison in chat, in this order.
    Price at least one useful narrower full-depth alternative on a large project. For a repeat review offer an
    unfinished run if present and show what is outstanding, changed or already covered. On a first review, all and
    outstanding coincide and changed has no baseline. Avoid asking the owner to choose between identical options.
-4. **Recommendation.** Explain which combination best serves the stated goal and the tradeoff. Give the model
-   and effort you would use and invite a limit. Use project documents for context and mention any assumption
-   that would change the recommendation. For multiple scopes, run `state preview --mix <file> --markdown`
-   with the [combined selection](README.md#mixed-depths) before asking. Show each row, the combined cost
-   and the unique target size. Ask only for decisions that remain open.
+4. **Recommendation.** Explain which combination best serves the stated goal and the tradeoff. Run reviewers in the
+   current host harness by default; treat cross-host tools such as `agent-relay` as an opt-in option when the owner
+   wants another vendor's model or pool. Propose the model, effort and stopping threshold you would use, and align with
+   the owner on the actual host, model and limit before dispatching rather than assuming a reserve or switching hosts
+   silently. Use project documents for context and mention any assumption that would change the recommendation. For
+   multiple scopes, run `state preview --mix <file> --markdown` with the [combined selection](README.md#mixed-depths)
+   before asking. Show each row, the combined cost and the unique target size. Ask only for decisions that remain open.
 
 For example, after the comparison, “I’d start with an overview of all areas and a full read of the save path because
 the roadmap calls for reliable replay. Which depth and parts do you want, and is there a reviewer limit?” A person
@@ -111,10 +113,12 @@ For long runs, [manage the worker pool and checkpoint](README.md#progress-and-re
 Refill slots as they open. Zero pauses new starts and lets active jobs finish.
 
 Start `state progress --id <run> --watch 30` and share the link to `progress.md`. Keep that page short.
-The watcher replaces it and indexes evidence in `issues.sqlite`. Share `findings.md` as a short queue guide.
-Use `progress.json` for recovery details.
+The watcher replaces it and indexes evidence in `issues.sqlite`, keeping `findings.md` updated with severity, area
+and focus summaries alongside queue commands. Use `progress.json` for recovery details.
 Update the owner at milestones, on stalls and periodically during long stretches. Include completed work, active
-slots, pace, provisional finish when available and anything affecting coverage. Keep interim counts provisional.
+slots, pace, provisional finish when available, substantive findings or hotspots and anything affecting coverage.
+Keep interim counts provisional. When running in the current harness, leave routine host quota readouts out of chat
+updates and mention limits only when a cap is reached or a decision is needed.
 After interruption, check the commit and active jobs, release confirmed abandoned slots and refresh progress
 under the original run ID. Continue outstanding work from the saved plan.
 

@@ -163,8 +163,8 @@ lines. Omit `--watch` for one update. Stopping the watcher leaves agents and the
 
 | File | What to use it for |
 |---|---|
-| `progress.md` | Share this short snapshot. It shows counts, workers, pace, forecast and up to three confirmed findings. |
-| `findings.md` | Open the short queue guide and current follow-up counts. |
+| `progress.md` | Share this short snapshot. It shows counts, severity totals, top hotspots, workers, pace, forecast and up to five confirmed findings spread across areas. |
+| `findings.md` | Open the live queue summary: follow-up counts, breakdowns by area and focus, up to ten top confirmed findings and queue commands. |
 | `issues.sqlite` | Search evidence, claim follow-up, and preserve the decision history. |
 | `progress.json` | Inspect missing and invalid assignments, unread files and evidence gaps. |
 | `plan.json`, `briefs/`, `findings/`, `verdicts/`, `verification-inputs.json`, `workers.sqlite` | Preserve the run directory to resume work. |

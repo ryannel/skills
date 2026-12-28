@@ -23,10 +23,11 @@ Give each finding one verdict, and in `reason` put what would let someone else c
 - `duplicate`: it is the same problem as another finding; name that finding in `duplicate_of`. A finding about a cause
   and one about a place where it shows are not duplicates.
 
-Give each confirmed or plausible finding a severity. `high` means it loses or corrupts data, opens a security hole, or
-crashes or gives a wrong result on a path that normal use reaches; `medium` means it goes wrong on a less common path,
-gives callers behaviour that differs in a way that matters, or degrades the service without losing data; `low` means it
-is real but rare and minor, or is repetition that causes no fault yet. Judge design and maintainability by what they
+Give each confirmed or plausible finding a severity. `high` means it loses or corrupts data, opens a security hole,
+crashes, hangs or wedges a core path, breaks an important contract on normal use, or causes unbounded growth or severe
+hot-path slowdown at normal load; `medium` means it causes localized wrong behaviour, goes wrong on a less common path,
+gives callers behaviour that differs in a way that matters, or degrades performance or diagnostics without data loss;
+`low` means it is real but rare and minor, or is repetition that causes no fault yet. Judge design and maintainability by what they
 cost the next people to change the code: `high` if ordinary work on the project keeps running into it or it has already
 caused faults, `medium` if it makes one part risky to change, `low` if it is a local nuisance. If a finding is real but
 its `fix` wouldn't work, say in `reason` what would.
