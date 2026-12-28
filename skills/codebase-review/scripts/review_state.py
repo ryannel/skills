@@ -723,7 +723,7 @@ def read_verdicts(work, findings):
                 problem = "needs the id of a finding in this run in 'finding'"
             elif v.get("verdict") not in VERDICTS:
                 problem = f"needs a 'verdict' from {', '.join(VERDICTS)}"
-            elif "method" in v and v["method"] not in ("trace", "probe", "end-to-end"):
+            elif v.get("method") is not None and v["method"] not in ("trace", "probe", "end-to-end"):
                 problem = "method must be trace, probe or end-to-end"
             elif not str(v.get("reason") or "").strip():
                 problem = "needs a 'reason' saying what was checked"

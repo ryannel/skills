@@ -179,3 +179,26 @@ class Combined(Repo):
         collected = self.run_script("collect", "--id", plan["id"])
         self.assertEqual(collected["reviews_invalid"], [])
         self.assertEqual(collected["missing_sampling_notes"], [])
+
+    def test_null_method_is_allowed_on_duplicate_and_flagged_on_standing(self):
+        plan = self.load_plan(self.run_script("plan", "--scope", "all", "--depth", "overview", "--focus", "design"))
+        review = plan["reviews"][0]
+        src = (self.root / "src/save.py").read_text().splitlines()
+        self.findings(plan, review["id"], [
+            {"file": "src/save.py", "line": 1, "quote": src[0], "title": "First",
+             "scenario": "S1", "fix": "F1", "evidence": "E1"},
+            {"file": "src/save.py", "line": 2, "quote": src[1], "title": "Second",
+             "scenario": "S2", "fix": "F2", "evidence": "E2"},
+        ], sampled=["src/save.py"], limits="Static")
+        collected = self.run_script("collect", "--id", plan["id"])
+        batch = collected["verify_batches"][0]
+        Path(batch["verdicts_file"]).write_text(json.dumps({"verdicts": [
+            {"finding": f"{review['id']}#1", "verdict": "confirmed", "severity": "medium",
+             "method": None, "reason": "Traced"},
+            {"finding": f"{review['id']}#2", "verdict": "duplicate", "severity": None,
+             "method": None, "reason": "Same issue", "duplicate_of": f"{review['id']}#1"},
+        ]}))
+        after = self.run_script("collect", "--id", plan["id"])
+        self.assertEqual(after["bad_verdicts"], [])
+        self.assertEqual(after["outcomes"], {"confirmed": 1, "duplicate": 1})
+        self.assertEqual(after["missing_evidence_methods"], [f"{review['id']}#1"])
