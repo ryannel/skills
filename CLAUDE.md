@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This repository is where agent skills are written and published to [skills.sh](https://skills.sh) and to the
 `ryannel-skills` plugin marketplace (the remote is `github.com/ryannel/skills`). The skills are about building
-software with AI agents. Most of the work is researching a topic and writing skill files by hand, but three skills
-carry real code: `skills/orchestration/lead/scripts/agent_loop.py`, `skills/agent-relay/` and
-`skills/codebase-review/scripts/review_state.py`, all tested under `tests/`, and `install.py` sets the plugins up for
+software with AI agents. Most of the work is researching a topic and writing skill files by hand, but four skills
+carry real code: `skills/orchestration/lead/scripts/agent_loop.py`, `skills/agent-relay/`,
+`skills/codebase-review/scripts/review_state.py` and `skills/ui/ui-review/scripts/ui.py`, all tested under `tests/`, and `install.py` sets the plugins up for
 each host.
 
 The image and video skills that used to live in `skills/generative-media/` moved to `../media-lab` on 28 November
@@ -16,9 +16,10 @@ The image and video skills that used to live in `skills/generative-media/` moved
 skills repo. Work on them happens there.
 
 **A suite's skills live at `skills/<domain>/<skill-name>/`, and each domain is one plugin entry in
-`marketplace.json`.** `orchestration` is the one suite; its authoring spec is `.agents/skills/orchestration-skill`.
+`marketplace.json`.** `orchestration` (authoring spec `.agents/skills/orchestration-skill`) and `ui`
+(authoring spec `.agents/skills/ui-skill`) are suites.
 **A standalone skill, useful on its own, lives at `skills/<skill-name>/`** with a plugin of its own:
-`prompting-agents`, `skill-creator`, `domain-language`, `agent-relay`, `dogfood-ui` and `codebase-review`. skill-creator and orchestrate
+`prompting-agents`, `skill-creator`, `domain-language`, `agent-relay` and `codebase-review`. skill-creator, ui and orchestrate
 declare prompting-agents as a dependency, so it is always installed beside them. Orchestrate also declares
 domain-language, because its skills say when a name is added or agreed and domain-language says how, and
 agent-relay, which starts every agent it runs.

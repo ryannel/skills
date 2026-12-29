@@ -24,9 +24,10 @@ npx skills add ryannel/skills --skill <skill-name>
 | Domain | What belongs in it |
 |---|---|
 | [`orchestration/`](orchestration/) | Building software with AI agents: a lead, planners, builders and reviewers, and the script that runs them |
+| [`ui/`](ui/) | Reviewing, designing and rebuilding interfaces across web, desktop, mobile, CLI, canvas, agentic and hardware displays (`ui-review` and `ui-design`) |
 
 The standalone skills are [`prompting-agents/`](prompting-agents/), [`skill-creator/`](skill-creator/),
-[`domain-language/`](domain-language/), [`agent-relay/`](agent-relay/), [`dogfood-ui/`](dogfood-ui/) and
+[`domain-language/`](domain-language/), [`agent-relay/`](agent-relay/) and
 [`codebase-review/`](codebase-review/).
 
 ## Adding a domain

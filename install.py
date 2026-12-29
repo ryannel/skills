@@ -56,8 +56,9 @@ MARKETPLACE = "ryannel-skills"
 ENTRIES = {e["name"]: e for e in json.loads((HERE / ".claude-plugin/marketplace.json").read_text())["plugins"]}
 DEFAULT_PLUGINS = ["prompting-agents", "orchestrate", "skill-creator", "domain-language", "agent-relay"]
 # A plugin, and the earlier plugins it replaced. Their skills either live on inside it or were retired.
-RETIRED_PLUGINS = {"prompting-agents": ["instructing-agents"]}
+RETIRED_PLUGINS = {"prompting-agents": ["instructing-agents"], "ui": ["dogfood-ui"]}
 RETIRED_SKILLS = {"prompting-agents": ["instructing-agents"],  # skills that no current plugin holds
+                  "ui": ["dogfood-ui"],
                   # orchestrate's skills before 2.8.0 named the document, not the role that reads it
                   "orchestrate": ["interview-me", "plan-module", "build", "build-milestone", "review-milestone",
                                   "interview"]}  # the interview became the lead's first stage in 2.9.0
@@ -448,6 +449,11 @@ def setup_antigravity(plugins: list[str], source: str) -> None:
     target = gemini_skills()
     target.mkdir(parents=True, exist_ok=True)
     for p in plugins:
+        for old_skill in RETIRED_SKILLS.get(p, []):
+            old_dest = target / old_skill
+            if (old_dest / AGY_MARK).exists():
+                shutil.rmtree(old_dest)
+                print(f"  removed retired {old_dest}")
         root = plugin_root(p, source)
         if root is None:
             print(f"  {p}: no copy on disk to take skills from; install it for Claude Code first (--host all)")

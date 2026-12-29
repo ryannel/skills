@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-29",
   "tiers": {
     "hot": 1,
     "active": 7,
@@ -263,6 +263,57 @@
           "claim": "Online library checks use crates.io, npm, PyPI and OSV.",
           "where": "skills/codebase-review/scripts/review/libraries.py",
           "check": "Check registry and advisory endpoints and response fields."
+        }
+      ],
+      "open_findings": []
+    },
+    "ui-review": {
+      "path": "skills/ui/ui-review",
+      "tier": "stable",
+      "cadence_days": 30,
+      "last_checked": "2026-12-29",
+      "last_drift_found": null,
+      "quiet_streak": 0,
+      "why_tier": "Registered 2026-12-29. Grounded in established HCI/UX methods and Python 3.11+ stdlib probes; names living web/CLI standards (WCAG 2.2, CSS Color 4, clig.dev) and framework route conventions that move gradually.",
+      "linked_skills": [
+        "ui-design"
+      ],
+      "watchlist": [
+        {
+          "id": "ui-wcag-and-css-color",
+          "type": "external-practice",
+          "claim": "Token and DOM probes check WCAG 2.2 target size/focus/contrast rules (SC 2.4.7, 2.4.11, 2.4.13, 2.5.8) and CSS Color 4 oklch() / light-dark() / prefers-color-scheme patterns.",
+          "where": "skills/ui/ui-review/scripts/ui_lib/{tokens,probe}.py; skills/ui/ui-design/references/crafts/systems-and-a11y.md",
+          "check": "Have W3C WCAG (e.g. WCAG 3 / APCA normative status) or baseline CSS Color / popover / tooltip platform APIs changed enough to update the checks?"
+        },
+        {
+          "id": "ui-framework-route-discovery",
+          "type": "structural",
+          "claim": "discover.py enumerates Next.js App/Pages Router, SvelteKit, React Router, TanStack Router, Storybook, Argparse, Click/Typer, Cobra and Commander surfaces.",
+          "where": "skills/ui/ui-review/scripts/ui_lib/discover.py",
+          "check": "Have major frontend or CLI frameworks changed their default file-routing or command decorators?"
+        }
+      ],
+      "open_findings": []
+    },
+    "ui-design": {
+      "path": "skills/ui/ui-design",
+      "tier": "stable",
+      "cadence_days": 30,
+      "last_checked": "2026-12-29",
+      "last_drift_found": null,
+      "quiet_streak": 0,
+      "why_tier": "Registered 2026-12-29. Method and craft skill sharing ui.py with ui-review; its HCI, typography, data-viz and medium references evolve slowly.",
+      "linked_skills": [
+        "ui-review"
+      ],
+      "watchlist": [
+        {
+          "id": "ui-medium-conventions",
+          "type": "external-practice",
+          "claim": "Medium guides reflect current desktop-web, touch (Apple HIG / Material), CLI (clig.dev), canvas/spatial, agentic (mixed-initiative / MCP UI) and 10-foot ergonomics.",
+          "where": "skills/ui/ui-design/references/mediums/",
+          "check": "Check Apple HIG, Material Design, WAI-ARIA APG and agentic UI conventions for material shifts in platform idioms."
         }
       ],
       "open_findings": []
