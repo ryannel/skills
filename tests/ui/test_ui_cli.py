@@ -411,10 +411,11 @@ class UiCliWorkflowTests(unittest.TestCase):
             rep = json.loads(run_ui(repo, "report", "--id", run_id).stdout)
             self.assertTrue(rep["rebuild_recommended"])
             self.assertEqual(rep["work_packages"], 2)
+            self.assertTrue(Path(rep["html_report"]).is_file())
             rep_md = Path(rep["report"]).read_text()
-            self.assertIn("Full rebuild recommended:** **YES**", rep_md)
-            self.assertIn("Track A — Surgical Fixes", rep_md)
-            self.assertIn("Track C — Full Architectural & Design-System Rebuild", rep_md)
+            self.assertIn("Full Studio Rebuild", rep_md)
+            self.assertIn("Option 1 — Quick Polish", rep_md)
+            self.assertIn("Option 3 — Full Architectural & Design-System Rebuild", rep_md)
 
             # User can cherry-pick ONLY Track A (`--track surgical`) and verify Track A completion independently
             c_surg = json.loads(run_ui(repo, "issues", "--id", run_id, "claim", "--owner", "dev", "--track", "surgical").stdout)

@@ -1492,6 +1492,220 @@ def issues_check(root: Path, run_id: str | None = None, track: str | None = None
 
 # ---- Reporting, Recording, History & Diff ---------------------------------------------------------------------
 
+def _human_surface_label(plan: dict, surface_id: str) -> str:
+    info = plan.get("selected_surfaces", {}).get(surface_id)
+    if info and info.get("label"):
+        lbl = str(info["label"]).split("(`")[0].strip()
+        return lbl
+    clean = surface_id
+    for pfx in ("map:", "route:", "dom:", "page:", "overlay:", "cli:"):
+        clean = clean.removeprefix(pfx)
+    return clean.replace("-", " ").strip().title() or surface_id
+
+
+def _html_escape(s: str) -> str:
+    return (
+        str(s)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _write_visual_html_report(
+    html_path: Path,
+    run_id: str,
+    plan: dict,
+    lead_data: dict,
+    issues: list[dict],
+    wps: list[dict],
+    rebuild_rec: bool,
+    spike_info: dict,
+) -> None:
+    """Write a clean, editorial, self-contained HTML UX/UI review brief (.ui-review/runs/<run>.html)."""
+    verdict = _html_escape(lead_data.get("verdict") or "Review complete.")
+    rebuild_reason = _html_escape(lead_data.get("rebuild_reason") or "")
+    rec_badge = "Full Rebuild Recommended" if rebuild_rec else "Targeted Polish & Modules Recommended"
+    rec_class = "badge-rebuild" if rebuild_rec else "badge-polish"
+
+    track_meta = [
+        ("surgical", "Option 1 · Quick Polish", "Keep the current layout and fix high-friction rough edges, unclear labels and missing shortcuts."),
+        ("module", "Option 2 · Upgrade Core Tools", "Drop in cohesive shared working instruments for comparison, iteration and input assembly."),
+        ("rebuild", "Option 3 · Full Studio Rebuild", "Re-architect the shell, visual design system and workflows—starting with 1–2 live example screens on a throwaway branch."),
+    ]
+    option_cards = []
+    for trk, heading, desc in track_meta:
+        trk_wps = [w for w in wps if w["track"] == trk]
+        trk_issues = [i for i in issues if i.get("track") == trk]
+        if not trk_wps and not trk_issues:
+            continue
+        wp_items = "".join(
+            f"<li><strong>{_html_escape(w['title'])}</strong> — {_html_escape(w['summary'])}</li>"
+            for w in trk_wps
+        )
+        option_cards.append(
+            f"""<section class="card track-card">
+              <div class="kicker">{_html_escape(heading)}</div>
+              <p class="muted">{_html_escape(desc)}</p>
+              <ul>{wp_items}</ul>
+            </section>"""
+        )
+
+    finding_cards = []
+    for idx, item in enumerate(issues, 1):
+        surf = _html_escape(_human_surface_label(plan, item["surface"]))
+        sev = _html_escape(item["severity"])
+        trk = _html_escape({"surgical": "Quick Polish", "module": "Core Tool", "rebuild": "Rebuild"}.get(item.get("track", "surgical"), "Polish"))
+        finding_cards.append(
+            f"""<article class="finding" data-track="{_html_escape(item.get('track', 'surgical'))}">
+              <div class="finding-head">
+                <span class="pill sev-{sev}">{sev}</span>
+                <span class="pill">{trk}</span>
+                <span class="surf">{surf}</span>
+              </div>
+              <h3>{idx}. {_html_escape(item['title'])}</h3>
+              <div class="two-col">
+                <div>
+                  <div class="sub-kicker">What happens today</div>
+                  <p>{_html_escape(item['user_impact'])}</p>
+                </div>
+                <div>
+                  <div class="sub-kicker">What changes</div>
+                  <p>{_html_escape(item['proposed_fix'] or 'See work package plan.')}</p>
+                </div>
+              </div>
+            </article>"""
+        )
+
+    preserve_items = "".join(f"<li>{_html_escape(p)}</li>" for p in lead_data.get("preserve", []))
+    question_items = "".join(f"<li>{_html_escape(q)}</li>" for q in lead_data.get("human_questions", []))
+    appendix_rows = "".join(
+        f"<tr><td><code>{_html_escape(i['id'])}</code></td><td><code>{_html_escape(i.get('wp_id') or '-')}</code></td>"
+        f"<td>{_html_escape(i['track'])}</td><td>{_html_escape(i['severity'])}</td>"
+        f"<td>{_html_escape(i['title'])}</td><td><code>{_html_escape(i['evidence'][:70])}</code></td></tr>"
+        for i in issues
+    )
+
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>UX &amp; UI Design Review — {_html_escape(run_id)}</title>
+  <style>
+    :root {{
+      color-scheme: light dark;
+      --bg: light-dark(#f7f7f5, #111214);
+      --surface: light-dark(#ffffff, #181a1f);
+      --surface-2: light-dark(#f0f0ec, #20232a);
+      --ink: light-dark(#16171a, #f2f3f5);
+      --muted: light-dark(#5c606a, #9da3ae);
+      --line: light-dark(#e3e3de, #2a2e37);
+      --accent: light-dark(#0f766e, #5eead4);
+      --warn-bg: light-dark(#fef3c7, #3a2a10);
+      --warn-ink: light-dark(#92400e, #fcd34d);
+      --crit-bg: light-dark(#fee2e2, #3b181c);
+      --crit-ink: light-dark(#991b1b, #fca5a5);
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0; padding: 40px 24px 72px; background: var(--bg); color: var(--ink);
+      font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    }}
+    .wrap {{ max-width: 980px; margin: 0 auto; }}
+    header {{ padding-bottom: 24px; border-bottom: 1px solid var(--line); margin-bottom: 28px; }}
+    .eyebrow {{ font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }}
+    h1 {{ font-size: 28px; line-height: 1.25; margin: 8px 0 12px; letter-spacing: -0.02em; }}
+    h2 {{ font-size: 20px; margin: 36px 0 14px; letter-spacing: -0.01em; }}
+    h3 {{ font-size: 17px; margin: 8px 0 12px; }}
+    p {{ margin: 0 0 12px; }}
+    .muted {{ color: var(--muted); }}
+    .badge-rebuild, .badge-polish {{
+      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    }}
+    .badge-rebuild {{ background: var(--warn-bg); color: var(--warn-ink); }}
+    .badge-polish {{ background: var(--surface-2); color: var(--accent); }}
+    .hero-box {{ background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; }}
+    .callout {{ margin-top: 14px; padding: 14px 16px; background: var(--surface-2); border-radius: 10px; font-size: 14px; }}
+    .grid-3 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; }}
+    .card {{ background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }}
+    .kicker {{ font-size: 13px; font-weight: 700; color: var(--accent); margin-bottom: 6px; }}
+    .sub-kicker {{ font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 4px; }}
+    .card ul {{ margin: 10px 0 0; padding-left: 18px; font-size: 14px; }}
+    .card li {{ margin-bottom: 8px; }}
+    .filters {{ display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }}
+    .filter-btn {{
+      border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+      padding: 6px 12px; border-radius: 999px; font-size: 13px; cursor: pointer;
+    }}
+    .filter-btn.active {{ border-color: var(--accent); color: var(--accent); font-weight: 600; }}
+    .finding {{ background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 14px; }}
+    .finding-head {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }}
+    .pill {{ padding: 2px 9px; border-radius: 999px; background: var(--surface-2); font-weight: 600; text-transform: capitalize; }}
+    .sev-critical {{ background: var(--crit-bg); color: var(--crit-ink); }}
+    .sev-high {{ background: var(--warn-bg); color: var(--warn-ink); }}
+    .surf {{ color: var(--muted); }}
+    .two-col {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 8px; font-size: 14px; }}
+    details {{ margin-top: 32px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }}
+    summary {{ cursor: pointer; font-weight: 600; color: var(--muted); font-size: 14px; }}
+    table {{ width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }}
+    th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }}
+    code {{ font-size: 12px; background: var(--surface-2); padding: 2px 5px; border-radius: 4px; }}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="eyebrow">UX &amp; UI Design Critique · Commit {_html_escape(plan['commit'])}</div>
+      <h1>Interface Review &amp; Redesign Plan</h1>
+      <span class="{rec_class}">{rec_badge}</span>
+    </header>
+
+    <section class="hero-box">
+      <div class="sub-kicker">The Bottom Line</div>
+      <p>{verdict}</p>
+      {f'<div class="callout"><strong>Why a rebuild pays off:</strong> {rebuild_reason}</div>' if rebuild_reason else ''}
+    </section>
+
+    <h2>Choose How Much to Take</h2>
+    <div class="grid-3">{''.join(option_cards)}</div>
+
+    <h2>Where the Experience Breaks Today ({len(issues)})</h2>
+    <div class="filters">
+      <button class="filter-btn active" onclick="filterTrack('all', this)">All ({len(issues)})</button>
+      <button class="filter-btn" onclick="filterTrack('surgical', this)">Quick Polish</button>
+      <button class="filter-btn" onclick="filterTrack('module', this)">Core Tools</button>
+      <button class="filter-btn" onclick="filterTrack('rebuild', this)">Full Rebuild</button>
+    </div>
+    <div id="findingsList">{''.join(finding_cards)}</div>
+
+    {f'<h2>What Already Works &amp; Stays</h2><div class="card"><ul>{preserve_items}</ul></div>' if preserve_items else ''}
+    {f'<h2>Questions for Your Eyes</h2><div class="card"><ul>{question_items}</ul></div>' if question_items else ''}
+
+    <details>
+      <summary>Builder Reference Appendix (Work-Package &amp; SQLite Issue IDs)</summary>
+      <table>
+        <thead><tr><th>ID</th><th>WP</th><th>Track</th><th>Severity</th><th>Finding</th><th>Source</th></tr></thead>
+        <tbody>{appendix_rows}</tbody>
+      </table>
+    </details>
+  </div>
+  <script>
+    function filterTrack(track, btn) {{
+      document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.finding').forEach(el => {{
+        el.style.display = (track === 'all' || el.dataset.track === track) ? '' : 'none';
+      }});
+    }}
+  </script>
+</body>
+</html>
+"""
+    html_path.write_text(html)
+
+
 def write_report(root: Path, run_id: str) -> dict:
     rdir = work_dir(root) / run_id
     plan_file = rdir / "plan.json"
@@ -1517,6 +1731,7 @@ def write_report(root: Path, run_id: str) -> dict:
     spike_info = spike_status(root, run_id, allow_missing=True)
     runs_dir(root).mkdir(parents=True, exist_ok=True)
     report_path = runs_dir(root) / f"{run_id}.md"
+    html_report_path = runs_dir(root) / f"{run_id}.html"
 
     design_cnt = sum(1 for i in issues if i["kind"] == "design")
     build_cnt = sum(1 for i in issues if i["kind"] == "build")
@@ -1526,20 +1741,23 @@ def write_report(root: Path, run_id: str) -> dict:
         rebuild_rec = by_track_cnt["rebuild"] > 0
 
     lines = [
-        f"# UI Review & Action Plan: `{run_id}`",
+        "# UX & UI Design Review",
         "",
-        f"- **Commit:** `{plan['commit']}` · **Depth:** `{plan['depth']}` · **Scope:** `{plan['scope']}` · **Mediums:** `{', '.join(plan['mediums'])}`",
-        f"- **Findings:** {len(issues)} distinct ({design_cnt} design, {build_cnt} build) — "
-        f"Surgical: {by_track_cnt['surgical']}, Modules: {by_track_cnt['module']}, Rebuild: {by_track_cnt['rebuild']}",
-        f"- **Full rebuild recommended:** **{'YES' if rebuild_rec else 'NO (surgical & module upgrades suffice)'}**",
+        f"**Recommendation:** {'Full Studio Rebuild (starting with 1–2 live example screens on a throwaway branch)' if rebuild_rec else 'Targeted Polish & Shared Tool Upgrades in Current Layout'}",
         "",
-        "## Verdict & Rebuild Assessment",
+        "## 1. The Bottom Line",
         "",
         lead_data.get("verdict") or "_Overall verdict on user experience, working instruments and whether design or build holds it back most._",
         "",
     ]
     if lead_data.get("rebuild_reason"):
-        lines.extend([f"> **Architectural decision:** {lead_data['rebuild_reason']}", ""])
+        lines.extend([f"> **Why a rebuild pays off:** {lead_data['rebuild_reason']}", ""])
+
+    if lead_data.get("preserve"):
+        lines.extend(["### What Already Works & Should Stay", ""])
+        for p in lead_data["preserve"]:
+            lines.append(f"- {p}")
+        lines.append("")
 
     if spike_info.get("active"):
         lines.extend([
@@ -1547,74 +1765,82 @@ def write_report(root: Path, run_id: str) -> dict:
             "",
             f"- **Branch:** `{spike_info['branch']}` (main checkout untouched)",
             f"- **Worktree app path:** `{spike_info['app_dir']}`",
-            f"- **Spiked sections / instruments:** {', '.join(spike_info.get('sections') or lead_data.get('spike_sections') or ['Representative vertical slice'])}",
-            f"- **Discard when done:** `ui spike --id {run_id} drop`",
+            f"- **Example screens:** {', '.join(spike_info.get('sections') or lead_data.get('spike_sections') or ['Representative vertical slice'])}",
             "",
         ])
 
-    if lead_data.get("bar"):
-        lines.extend(["## Against Best-in-Class Comparators", ""])
-        for b in lead_data["bar"]:
-            lines.append(f"- {b}")
-        lines.append("")
-
     lines.extend([
-        "## Actionable Adoption Plan (Take Part of It or All of It)",
+        "## 2. Three Ways to Proceed (Take Part of It or All of It)",
         "",
     ])
+    friendly_tracks = {
+        "surgical": "Option 1 — Quick Polish (Keep Current Layout)",
+        "module": "Option 2 — Upgrade Core Working Tools",
+        "rebuild": "Option 3 — Full Architectural & Design-System Rebuild",
+    }
     for trk in TRACKS:
         trk_wps = [w for w in wps if w["track"] == trk]
         trk_issues = [i for i in issues if i.get("track") == trk]
         if not trk_wps and not trk_issues:
             continue
-        lines.append(f"### {TRACK_LABELS[trk]} ({len(trk_issues)} finding(s))")
+        lines.append(f"### {friendly_tracks[trk]}")
         lines.append("")
-        if trk_wps:
-            for w in trk_wps:
-                dep = f" *(depends on `{w['depends_on']}`)*" if w.get("depends_on") else ""
-                lines.append(f"- **`{w['id']}` — {w['title']}** [{w['state']}]{dep}: {w['summary']}")
-            lines.append("")
+        for w in trk_wps:
+            lines.append(f"- **{w['title']}** — {w['summary']}")
+        lines.append("")
 
-    lines.extend(["## Ranked Findings", ""])
+    lines.extend(["## 3. Where the Experience Breaks Today", ""])
     if not issues:
-        lines.append("No defects or design gaps recorded.")
-    for item in issues:
-        wp_tag = f" · `{item['wp_id']}`" if item.get("wp_id") else ""
+        lines.append("No user-facing defects or design gaps found.")
+    for idx, item in enumerate(issues, 1):
+        human_surf = _human_surface_label(plan, item["surface"])
         lines.extend([
-            f"### {item['id']} [{item['severity']} · {item['kind']} · `{item.get('track', 'surgical')}`{wp_tag}] {item['title']}",
-            f"- **Surface:** `{item['surface']}` · **State:** `{item['state']}` · **Evidence ({item['evidence_method']}):** {item['evidence'] or 'n/a'}",
-            f"- **User impact:** {item['user_impact']}",
-            f"- **Root cause:** {item['root_cause'] or 'n/a'}",
-            f"- **Proposed fix:** {item['proposed_fix'] or 'n/a'}",
+            f"### {idx}. {item['title']}",
+            f"*{human_surf} · {item['severity'].capitalize()} impact*",
+            "",
+            f"- **What happens today:** {item['user_impact']}",
+            f"- **What changes:** {item['proposed_fix'] or 'Resolved by the corresponding work package above.'}",
             "",
         ])
 
-    if lead_data.get("preserve"):
-        lines.extend(["## What to Keep", ""])
-        for p in lead_data["preserve"]:
-            lines.append(f"- {p}")
+    if lead_data.get("bar"):
+        lines.extend(["## 4. Design Bar & Genre Benchmarks", ""])
+        for b in lead_data["bar"]:
+            lines.append(f"- {b}")
         lines.append("")
 
     if lead_data.get("human_questions"):
-        lines.extend(["## What Needs a Human User", ""])
+        lines.extend(["## 5. Questions for Your Eyes", ""])
         for q in lead_data["human_questions"]:
             lines.append(f"- {q}")
         lines.append("")
 
     lines.extend([
-        "## Coverage & Limits",
+        "---",
         "",
-        f"- **Covered surfaces ({len(collected['covered_surfaces'])}):** {', '.join(collected['covered_surfaces']) or 'none reported'}",
-        f"- **Uncovered planned surfaces ({len(collected['uncovered_surfaces'])}):** {', '.join(collected['uncovered_surfaces']) or 'none'}",
-        f"- **Missing assignments:** {', '.join(collected['missing_assignments']) or 'none'}",
+        "## Appendix: Builder & CLI Reference",
+        "",
+        f"- **Run ID:** `{run_id}` · **Commit:** `{plan['commit']}` · **Surfaces covered:** {len(collected['covered_surfaces'])}/{len(plan['selected_surfaces'])}",
+        f"- **Counts:** {len(issues)} findings ({design_cnt} design, {build_cnt} build) · {len(wps)} work packages",
         f"- **Limits:** {lead_data.get('limits') or 'n/a'}",
+        "",
+        "| Issue | WP | Track | Severity | Summary | Evidence |",
+        "|---|---|---|---|---|---|",
     ])
+    for item in issues:
+        ev = (item["evidence"] or "n/a").replace("|", "/")[:80]
+        lines.append(
+            f"| `{item['id']}` | `{item.get('wp_id') or '-'}` | `{item.get('track', 'surgical')}` | "
+            f"{item['severity']} | {item['title']} | {ev} |"
+        )
 
     report_path.write_text("\n".join(lines) + "\n")
-    update_progress(root, run_id, phase="reported", note=f"Report written to {report_path.name}")
+    _write_visual_html_report(html_report_path, run_id, plan, lead_data, issues, wps, bool(rebuild_rec), spike_info)
+    update_progress(root, run_id, phase="reported", note=f"Report written to {report_path.name} and {html_report_path.name}")
     return {
         "run_id": run_id,
         "report": str(report_path),
+        "html_report": str(html_report_path),
         "rebuild_recommended": bool(rebuild_rec),
         "findings": len(issues),
         "by_track": by_track_cnt,

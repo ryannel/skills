@@ -49,12 +49,12 @@ Load the matching medium guide(s) ([web-desktop](../ui-design/references/mediums
 
 Rank **task completion, active instruments and truthful orientation** first, **accessibility and self-decoding clarity** second, **shared module and convention consistency** third, and **decorative restraint** fourth.
 
-## Checkpoint 3 — Deliver the 3-track plan & rebuild proposal, then stop
+## Checkpoint 3 — Deliver an approachable review & rebuild proposal, then stop
 
-Run `ui collect --id <run>`, `ui report --id <run>`, and `ui record --id <run>`. Tag every finding and Work Package (`ui wp`) under one of three cherry-pickable tracks so the user can adopt part of the review or all of it:
+Run `ui collect --id <run>`, `ui report --id <run>`, and `ui record --id <run>` (which write both `.ui-review/runs/<run>.md` and a visual `.ui-review/runs/<run>.html` review deck). Tag findings and Work Packages (`ui wp`) across three adoptable tracks (`surgical` fixes in the current layout, standalone shared `module`s, or a full `rebuild`).
 
-- **`surgical` (Track A — Keep Current Structure):** self-contained fixes and creature comforts inside the current layout.
-- **`module` (Track B — Standalone Shared Modules):** drop-in instruments (`P1`, `P2`) usable in the current shell or a new one.
-- **`rebuild` (Track C — Full Architectural & Design-System Rebuild):** recommended explicitly when patching the current shell will still fail users. State *why* Track A isn't enough, describe the proposed design system, shell topology, shared instruments and how every discovered page/view maps across, and recommend **1–2 representative example surfaces** to build first on a throwaway branch.
+**Write the review for a product owner or creative director, never as a raw ticket dump:**
 
-Present the verdict, link `.ui-review/runs/<run>.md`, show `ui wp --id <run> list --markdown`, and **stop for the user's decision** (e.g., apply Track A only, build the example pages on a branch first, or go straight to a full rebuild with [ui-design](../ui-design/SKILL.md)).
+- **Use ordinary product words, not internal IDs or DOM coordinates.** Keep `UI-*`, `WP-*`, `P1`, `#viewId`, `map:...` slugs and pixel offsets out of the narrative and chat summary; put machine IDs only in the report's builder appendix and `issues.sqlite`.
+- **Tell a clear story in four short parts:** *(1) The Bottom Line* (what works and should stay, the main reason the UI frustrates users today, and whether you recommend polish or a rebuild); *(2) Where the Experience Breaks Today* (3–5 user-workflow themes with screenshots and *Today → Proposed* contrasts, not a flat list of 15 bugs); *(3) What the New Interface Looks & Feels Like* (Before → After flow diagram, visual direction, and how the key working tools feel in use); and *(4) How Much to Take* (a plain 3-option table: *Quick Polish*, *New Working Tools*, or *Full Rebuild starting with 1–2 live example pages on a throwaway branch*).
+- **Keep the chat message concise.** When the host supports rich artifacts or local HTML previews, present the full visual review in an artifact or `.ui-review/runs/<run>.html`, highlight only the main verdict and open decision in chat, and **stop for the user's call** before [ui-design](../ui-design/SKILL.md) touches code.
