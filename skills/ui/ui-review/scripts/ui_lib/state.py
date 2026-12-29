@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import secrets
 import shutil
 import sqlite3
@@ -1174,6 +1175,24 @@ def spike_status(root: Path, run_id: str | None = None, allow_missing: bool = Fa
     return meta
 
 
+def _unlink_symlinks_under(directory: Path) -> None:
+    """Unlink any symlinked files or directories inside a spike worktree before removal so symlink targets stay untouched."""
+    if directory.is_symlink():
+        directory.unlink()
+        return
+    for cur_root, dirs, files in os.walk(directory, followlinks=False):
+        cur_path = Path(cur_root)
+        for d in list(dirs):
+            p = cur_path / d
+            if p.is_symlink():
+                p.unlink()
+                dirs.remove(d)
+        for f in files:
+            p = cur_path / f
+            if p.is_symlink():
+                p.unlink()
+
+
 def spike_drop(root: Path, run_id: str | None = None) -> dict:
     """Remove the throwaway spike worktree and delete its temporary branch without touching the main checkout."""
     root = root.resolve()
@@ -1186,7 +1205,8 @@ def spike_drop(root: Path, run_id: str | None = None) -> dict:
     wt_root = Path(meta["worktree_root"])
     branch = meta["branch"]
 
-    if wt_root.exists():
+    if wt_root.exists() or wt_root.is_symlink():
+        _unlink_symlinks_under(wt_root)
         subprocess.run(["git", "-C", str(git_top), "worktree", "remove", "--force", str(wt_root)], capture_output=True, text=True, check=False)
         if wt_root.exists():
             shutil.rmtree(wt_root, ignore_errors=True)
@@ -1380,14 +1400,16 @@ def issues_claim(
     return {"run_id": rid, "claimed": claimed}
 
 
-def _verify_claim(conn: sqlite3.Connection, issue_id: str, owner: str, token: str) -> sqlite3.Row:
+def _verify_claim(conn: sqlite3.Connection, issue_id: str, owner: str, token: str | None) -> sqlite3.Row:
     _expire_stale_claims(conn)
     row = conn.execute("SELECT * FROM issues WHERE id = ?", (issue_id,)).fetchone()
     if not row:
         raise UiError(f"Issue {issue_id!r} does not exist")
-    if row["state"] != "claimed" or row["claim_owner"] != owner or row["claim_token"] != token:
+    token_mismatch = token is not None and row["claim_token"] != token
+    if row["state"] != "claimed" or row["claim_owner"] != owner or token_mismatch:
         raise UiError(
-            f"Issue {issue_id!r} is not claimed by {owner!r} with that token (current state: {row['state']!r}, owner: {row['claim_owner']!r}). Claim it first."
+            f"Issue {issue_id!r} is not claimed by {owner!r}{' with that token' if token is not None else ''} "
+            f"(current state: {row['state']!r}, owner: {row['claim_owner']!r}). Claim it first."
         )
     return row
 
@@ -1425,7 +1447,6 @@ def issues_transition(
         conn.close()
         return {"run_id": rid, "id": issue_id, "state": "open"}
 
-    assert token is not None, "token required"
     _verify_claim(conn, issue_id, owner, token)
 
     if action == "release":

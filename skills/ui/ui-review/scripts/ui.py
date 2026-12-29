@@ -369,27 +369,27 @@ def build_parser() -> argparse.ArgumentParser:
     isp = isub.add_parser("fix", help="Close a claimed issue with root-cause and verification evidence")
     isp.add_argument("--issue", required=True)
     isp.add_argument("--owner", required=True)
-    isp.add_argument("--token", required=True)
+    isp.add_argument("--token", default=None, help="Claim token (optional when --owner holds the active claim)")
     isp.add_argument("--note", required=True, help="What changed and how it was verified (probe/screenshot/CLI)")
 
     isp = isub.add_parser("duplicate", help="Merge a claimed secondary issue into a primary issue")
     isp.add_argument("--issue", required=True)
     isp.add_argument("--of", required=True, dest="target_id")
     isp.add_argument("--owner", required=True)
-    isp.add_argument("--token", required=True)
+    isp.add_argument("--token", default=None, help="Claim token (optional when --owner holds the active claim)")
     isp.add_argument("--note", required=True)
 
     isp = isub.add_parser("resolve", help="Dismiss or defer a claimed issue with a reason")
     isp.add_argument("--issue", required=True)
     isp.add_argument("--decision", required=True, choices=["dismissed", "deferred"])
     isp.add_argument("--owner", required=True)
-    isp.add_argument("--token", required=True)
+    isp.add_argument("--token", default=None, help="Claim token (optional when --owner holds the active claim)")
     isp.add_argument("--note", required=True)
 
     isp = isub.add_parser("release", help="Release an unfinished claim back to open")
     isp.add_argument("--issue", required=True)
     isp.add_argument("--owner", required=True)
-    isp.add_argument("--token", required=True)
+    isp.add_argument("--token", default=None, help="Claim token (optional when --owner holds the active claim)")
 
     isp = isub.add_parser("reopen", help="Reopen a closed or dismissed issue")
     isp.add_argument("--issue", required=True)
@@ -399,6 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
     isp = isub.add_parser("check", help="Exit 0 when selected run, --track or --wp has no open/claimed/deferred issues")
     isp.add_argument("--track", default=None, choices=list(TRACKS))
     isp.add_argument("--wp", default=None, dest="wp_id")
+    isp.add_argument("--markdown", action="store_true")
     return p
 
 
@@ -702,7 +703,23 @@ def main(argv: list[str] | None = None) -> int:
                 _emit(issues_transition(root, args.issue, "reopen", owner=args.owner, note=args.note, run_id=args.run_id))
             elif ic == "check":
                 res = issues_check(root, args.run_id, track=args.track, wp_id=args.wp_id)
-                _emit(res)
+                md = None
+                if args.markdown:
+                    scope_bits = [f"`{res['run_id']}`"]
+                    if res.get("track"):
+                        scope_bits.append(f"track `{res['track']}`")
+                    if res.get("wp_id"):
+                        scope_bits.append(f"WP `{res['wp_id']}`")
+                    st = "PASS" if res["ok"] else "FAIL"
+                    md_lines = [
+                        f"# Issues Check ({', '.join(scope_bits)}): **{st}**",
+                        "",
+                        f"- **Remaining:** `{res['remaining']}`",
+                    ]
+                    if res.get("missing_assignments"):
+                        md_lines.append(f"- **Missing assignments:** {', '.join(f'`{a}`' for a in res['missing_assignments'])}")
+                    md = "\n".join(md_lines)
+                _emit(res, md)
                 return 0 if res["ok"] else 1
     except UiError as exc:
         sys.stderr.write(f"error: {exc}\n")

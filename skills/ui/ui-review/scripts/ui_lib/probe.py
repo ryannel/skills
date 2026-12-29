@@ -328,7 +328,7 @@ def probe_static(root: Path, discovery: dict, paths_filter: list[str] | None = N
                 has_tooltip_wrapper = "<Tooltip" in enclosing_window
                 has_svg_or_glyph = ("<svg" in inner.lower()) or (len(plain) > 0 and not HAS_WORD_CHARS.search(plain))
                 if has_svg_or_glyph and not HAS_WORD_CHARS.search(plain) and not has_tooltip_wrapper:
-                    if not any(a in attrs for a in ("data-tooltip", "aria-label", "aria-labelledby", "title=")):
+                    if not any(a in attrs for a in ("data-tooltip", "data-tip", "aria-label", "aria-labelledby", "title=")):
                         line_no = text.count("\n", 0, match.start()) + 1
                         counts["unexplained_signs_or_icons"] += 1
                         add_lead(
@@ -348,7 +348,7 @@ def probe_static(root: Path, discovery: dict, paths_filter: list[str] | None = N
                 if not plain or "${" in plain or ("{" in plain and "}" in plain):
                     continue
                 enclosing_window = text[max(0, match.start() - 160) : match.start()]
-                has_rich_tip = ("data-tooltip" in attrs) or ("aria-describedby" in attrs) or ("<Tooltip" in enclosing_window)
+                has_rich_tip = any(a in attrs for a in ("data-tooltip", "data-tip", "aria-describedby")) or ("<Tooltip" in enclosing_window)
                 t_match = TITLE_ATTR.search(attrs)
                 title_val = t_match.group(1).strip() if t_match else ""
                 is_cryptic = (
@@ -462,13 +462,60 @@ def probe_static(root: Path, discovery: dict, paths_filter: list[str] | None = N
     return {"counts": counts, "leads": leads}
 
 
+_COMPARE_CHILD_SUFFIXES = {
+    "body",
+    "header",
+    "head",
+    "footer",
+    "foot",
+    "inner",
+    "wrap",
+    "wrapper",
+    "content",
+    "stage",
+    "canvas",
+    "toolbar",
+    "controls",
+    "bar",
+    "title",
+    "close",
+    "backdrop",
+    "overlay",
+    "panel",
+    "slot",
+    "frame",
+    "grid",
+    "row",
+}
+
+
+def _dedupe_nested_compare_containers(raw_containers: list[tuple[str, str, int]]) -> list[tuple[str, str, int]]:
+    """Collapse inner sub-elements (e.g. `#compareModalBody` inside `#compareModal`) within the same file."""
+    roots: list[tuple[str, str, int]] = []
+    for cid, rel, line_no in raw_containers:
+        norm = re.sub(r"[-_]", "", cid.lower())
+        is_child = False
+        for r_cid, r_rel, _ in raw_containers:
+            if r_rel != rel or r_cid == cid:
+                continue
+            r_norm = re.sub(r"[-_]", "", r_cid.lower())
+            if len(norm) > len(r_norm) and norm.startswith(r_norm):
+                suffix = norm[len(r_norm) :]
+                if suffix in _COMPARE_CHILD_SUFFIXES:
+                    is_child = True
+                    break
+        if not is_child:
+            roots.append((cid, rel, line_no))
+    return roots
+
+
 def _detect_fragmented_functional_clones(
     all_texts_probe: list[tuple[str, str]],
     counts: dict[str, int],
     add_lead,
 ) -> None:
     """Detect separate ad-hoc comparison or zoom/pan widgets cloned across views instead of one cohesive Shared Module."""
-    compare_containers: list[tuple[str, str, int]] = []
+    raw_compare_containers: list[tuple[str, str, int]] = []
     zoom_pan_controllers: dict[str, tuple[str, int]] = {}
 
     for rel, text in all_texts_probe:
@@ -476,9 +523,9 @@ def _detect_fragmented_functional_clones(
             for m in COMPARE_WIDGET_DECL.finditer(text):
                 cid = m.group(1)
                 key = f"{rel}:{cid}"
-                if not any(key == f"{c[1]}:{c[0]}" for c in compare_containers):
+                if not any(key == f"{c[1]}:{c[0]}" for c in raw_compare_containers):
                     line_no = text.count("\n", 0, m.start()) + 1
-                    compare_containers.append((cid, rel, line_no))
+                    raw_compare_containers.append((cid, rel, line_no))
 
         if rel.endswith((".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte")):
             for pfx in sorted(set(ZOOM_STATE_PREFIX.findall(text))):
@@ -493,6 +540,7 @@ def _detect_fragmented_functional_clones(
                 line_no = text.count("\n", 0, m_h.start()) + 1 if m_h else 1
                 zoom_pan_controllers[f"hook:{rel}"] = (rel, line_no)
 
+    compare_containers = _dedupe_nested_compare_containers(raw_compare_containers)
     if len(compare_containers) >= 2:
         names = ", ".join(f"`{c[0]}`" for c in compare_containers[:5])
         _, first_rel, first_line = compare_containers[0]

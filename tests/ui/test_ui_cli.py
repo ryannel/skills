@@ -45,7 +45,9 @@ def make_sample_app(tmp: str) -> Path:
         '<button data-panel="filters">Edit Filters</button>'
         '<button data-panel="filters">Filters</button>'
         '<button>★</button>'
+        '<button data-tip="Instant rich tooltip">✦</button>'
         '<span className="status-badge">⚠.62</span>'
+        '<span className="status-badge" data-tip="Pose Match: 94% (target >= 85%)">⚠.94</span>'
         '<span>order_sync_pending</span>'
         '<label>Quick search <input placeholder="Wrapped label is accessible" /></label>'
         '<img src="/hero.png" /></div>; }\n'
@@ -56,7 +58,7 @@ def make_sample_app(tmp: str) -> Path:
     (repo / "app" / "orders" / "[id]" / "page.tsx").write_text(
         'export default function OrderDetailPage() { const leftZoom = 1, leftPan = 0, rightZoom = 1, rightPan = 0; '
         'const flip = () => { document.documentElement.dataset.theme = "dark"; window.confirm("Archive order?"); }; '
-        'return <section><div id="compareModal">A</div><div className="diff-pane">B</div></section>; }\n'
+        'return <section><div id="compareModal"><div id="compareModalBody">A</div></div><div className="diff-pane">B</div></section>; }\n'
     )
     (repo / "app" / "settings" / "page.tsx").write_text(
         "export default function SettingsPage() { return <section>Settings</section>; }\n"
@@ -142,6 +144,16 @@ class UiCliWorkflowTests(unittest.TestCase):
             # Wrapped <label><input placeholder=... /></label> in app/page.tsx must not false-positive
             placeholder_files = [i["file"] for i in data["static"]["leads"] if i["rule"] == "placeholder-only-input"]
             self.assertEqual(placeholder_files, ["app/orders/page.tsx"])
+            # data-tip buttons/badges must not false-positive as unexplained signs, and nested compareModalBody must collapse into compareModal
+            icon_leads = [i["detail"] for i in data["static"]["leads"] if i["rule"] == "unexplained-icon-button"]
+            self.assertEqual(len(icon_leads), 1)
+            self.assertIn("★", icon_leads[0])
+            badge_leads = [i["detail"] for i in data["static"]["leads"] if i["rule"] == "unexplained-cryptic-badge"]
+            self.assertEqual(len(badge_leads), 1)
+            self.assertIn(".62", badge_leads[0])
+            clone_leads = [i["detail"] for i in data["static"]["leads"] if i["rule"] == "fragmented-functional-clones" and "comparison widgets" in i["detail"]]
+            self.assertEqual(len(clone_leads), 1)
+            self.assertIn("2 separate comparison widgets", clone_leads[0])
 
             cli_rules = {item["rule"] for item in data["cli"]["leads"]}
             self.assertIn("cli-no-color-ignored", cli_rules)
@@ -417,21 +429,28 @@ class UiCliWorkflowTests(unittest.TestCase):
             self.assertIn("Option 1 — Quick Polish", rep_md)
             self.assertIn("Option 3 — Full Architectural & Design-System Rebuild", rep_md)
 
-            # User can cherry-pick ONLY Track A (`--track surgical`) and verify Track A completion independently
+            # User can cherry-pick ONLY Track A (`--track surgical`) and verify Track A completion independently (with optional --token and --markdown)
             c_surg = json.loads(run_ui(repo, "issues", "--id", run_id, "claim", "--owner", "dev", "--track", "surgical").stdout)
             self.assertEqual(len(c_surg["claimed"]), 1)
-            run_ui(
+            fix_surg = run_ui(
                 repo, "issues", "--id", run_id, "fix",
-                "--issue", c_surg["claimed"][0]["id"], "--owner", "dev", "--token", c_surg["claimed"][0]["token"],
+                "--issue", c_surg["claimed"][0]["id"], "--owner", "dev",
                 "--note", "Added explicit visible label",
             )
-            self.assertEqual(run_ui(repo, "issues", "--id", run_id, "check", "--track", "surgical").returncode, 0)
+            self.assertEqual(fix_surg.returncode, 0, fix_surg.stderr)
+            chk_surg_md = run_ui(repo, "issues", "--id", run_id, "check", "--track", "surgical", "--markdown")
+            self.assertEqual(chk_surg_md.returncode, 0)
+            self.assertIn("**PASS**", chk_surg_md.stdout)
             self.assertEqual(run_ui(repo, "issues", "--id", run_id, "check", "--track", "rebuild").returncode, 1)
 
-            # Gate 2: Throwaway-branch spike worktree leaves main checkout untouched & syncs dirty local file
+            # Gate 2: Throwaway-branch spike worktree leaves main checkout untouched, syncs dirty local file, and safely unlinks symlinks on drop
+            ext_shared = Path(tmp) / "shared_runtime_data"
+            ext_shared.mkdir()
+            (ext_shared / "keep.txt").write_text("must survive spike drop\n")
             spk = json.loads(run_ui(repo, "spike", "--id", run_id, "init", "--sections", "route:/,route:/orders").stdout)
             self.assertTrue(spk["active"])
             wt_app = Path(spk["app_dir"])
+            (wt_app / "linked_data").symlink_to(ext_shared)
             self.assertTrue((wt_app / "local_dirty_helper.py").is_file())
             (wt_app / "app" / "page.tsx").write_text("export default function HomePage() { return <main>Spiked</main>; }\n")
             self.assertNotIn("Spiked", (repo / "app" / "page.tsx").read_text())
@@ -498,10 +517,11 @@ class UiCliWorkflowTests(unittest.TestCase):
             chk_all_done = run_ui(repo, "rebuild", "--id", run_id, "check", "--phase", "all")
             self.assertEqual(chk_all_done.returncode, 0, chk_all_done.stdout)
 
-            # Cleanly drop throwaway spike branch & worktree
+            # Cleanly drop throwaway spike branch & worktree without touching symlinked external directory contents
             dropped = json.loads(run_ui(repo, "spike", "--id", run_id, "drop").stdout)
             self.assertTrue(dropped["dropped"])
             self.assertFalse(wt_app.exists())
+            self.assertTrue((ext_shared / "keep.txt").is_file())
 
 
 if __name__ == "__main__":
