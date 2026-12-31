@@ -48,6 +48,7 @@ def make_sample_app(tmp: str) -> Path:
         '<button data-tip="Instant rich tooltip">✦</button>'
         '<span className="status-badge">⚠.62</span>'
         '<span className="status-badge" data-tip="Pose Match: 94% (target >= 85%)">⚠.94</span>'
+        '<span className="mini-badge">Identity Locked</span>'
         '<span>order_sync_pending</span>'
         '<label>Quick search <input placeholder="Wrapped label is accessible" /></label>'
         '<img src="/hero.png" /></div>; }\n'
@@ -57,6 +58,8 @@ def make_sample_app(tmp: str) -> Path:
     )
     (repo / "app" / "orders" / "[id]" / "page.tsx").write_text(
         'export default function OrderDetailPage() { const leftZoom = 1, leftPan = 0, rightZoom = 1, rightPan = 0; '
+        'setInterval(() => { window.location.reload(); }, 2000); '
+        'const mount = (el) => el.addEventListener("wheel", (e) => { st.zoom = st.zoom * 1.1; }); '
         'const flip = () => { document.documentElement.dataset.theme = "dark"; window.confirm("Archive order?"); }; '
         'return <section><div id="compareModal"><div id="compareModalBody">A</div></div><div className="diff-pane">B</div></section>; }\n'
     )
@@ -138,6 +141,9 @@ class UiCliWorkflowTests(unittest.TestCase):
                     "fragmented-functional-clones",
                     "binary-theme-without-system",
                     "blocking-native-dialog",
+                    "wheel-hijacks-trackpad-pan",
+                    "unguarded-auto-reload",
+                    "hardcoded-state-claim-badge",
                 }.issubset(static_rules),
                 static_rules,
             )
@@ -159,6 +165,12 @@ class UiCliWorkflowTests(unittest.TestCase):
             self.assertIn("cli-no-color-ignored", cli_rules)
             self.assertIn("cli-bad-flag-zero-exit", cli_rules)
             self.assertIn("cli-error-on-stdout", cli_rules)
+
+            # anatomy-js must include flex-column scroll-crush and data-tip checks
+            anat = run_ui(repo, "anatomy-js")
+            self.assertEqual(anat.returncode, 0, anat.stderr)
+            self.assertIn("flex-column-scroll-crush", anat.stdout)
+            self.assertIn("data-tip", anat.stdout)
 
             # ui.py itself must pass its own CLI UX probe with zero leads
             self_probe = run_ui(repo, "probe", "--cli", f"{sys.executable} {UI_CLI}")

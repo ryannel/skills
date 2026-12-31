@@ -140,7 +140,7 @@
       "description": "Reviews, designs and rebuilds user interfaces across web, desktop, mobile, CLI/TUI, canvas/spatial, agentic and hardware displays. /ui-review audits a live interface without touching product files and returns ranked findings plus a 3-track action plan (surgical fixes, shared modules or full rebuild); /ui-design proves redesigns on living example pages in an isolated throwaway branch and drives a CLI-checked full-site rebuild without missing routes, views, drawers or modals.",
       "source": "./",
       "strict": false,
-      "version": "1.0.1",
+      "version": "1.1.0",
       "category": "development",
       "keywords": [
         "ui",

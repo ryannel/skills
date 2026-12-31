@@ -34,7 +34,11 @@ ui rebuild --id <run> init --paths <app-paths> --example-items <example-s1,examp
 ui rebuild --id <run> list --markdown
 ```
 
-Map every discovered item in `ui rebuild list` either to a rebuilt destination surface, an explicit consolidation (`--disposition consolidated --into <surface>` preserving all original controls/workflows), or a user-approved retirement. When touching large monolithic frontend files, extract new shared functional modules (`P*`) and design-system styles into clean modular files rather than rewriting multi-thousand-line monoliths in one shot, and delete superseded CSS rules instead of stacking overrides.
+Map every discovered item in `ui rebuild list` either to a rebuilt destination surface, an explicit consolidation (`--disposition consolidated --into <surface>` preserving all original controls/workflows), or a user-approved retirement. **Replace superseded mechanics rather than bolting shiny chrome on top of broken ones:**
+- Unify competing ways to perform the same edit/tweak task into **one canonical workflow**, retiring redundant legacy forms/accordions instead of leaving 2–3 competing entry points on screen.
+- When parameters apply conditionally across views, modes, layers or environments, model their **`(variable × dimension)` inclusion/exclusion matrix** explicitly in both backend and UI—never wrap pretty chips around a flattened string patched with side-boxes.
+- Separate **passive view switchers** (`0ms` view tabs) from **state-mutating / compute-triggering actions**, giving every mutation clear **feed-forward staging** (previewing exact active inputs, references and variables before execution), **unified provenance** (*what exact inputs made this item*, with zero static hardcoded status pills), **faithful round-trip state carryover** on Tweak / Duplicate / Upgrade (without stale snapshots or silent lossy self-reference degradation), and **draft persistence** across reload/hot-reload.
+- Before replacing an existing viewport or widget with a new Shared Module (`P*`), audit its existing input handlers (such as Mac trackpad two-finger pan vs. pinch zoom, keyboard shortcuts and selection locks) so zero platform gestures regress, extract modular files cleanly, and delete superseded CSS rules.
 
 ## Gate 2 — Living example pages on a throwaway branch (`--phase example`)
 
@@ -49,7 +53,7 @@ Unless the user asked to skip straight to the full site, prove the new design sy
 Once the user approves the example slice (or asks for the full site upfront), continue on the branch and work down every remaining surface and view in `ui rebuild list --state pending --markdown` one bounded Work Package (`WP`) at a time:
 
 1. Claim the next package/surfaces (`ui wp claim --wp WP-2 --owner builder` and `ui rebuild claim --wp WP-2 --owner builder`).
-2. Build or consolidate each item, preserving every baseline workflow and control from `01-intent-and-tasks.md` and `sitemap.md`, and verify live across all five states (`empty,loading,ideal,overflow,error`), working widths and themes.
+2. Build or consolidate each item, preserving every baseline workflow and platform gesture from `01-intent-and-tasks.md` and `sitemap.md`, and verify live across all five states (`empty,loading,ideal,overflow,error`), working widths and themes—**expanding every accordion/disclosure inside scroll columns** (`flex-shrink: 0`), exercising **trackpad two-finger pan vs. pinch zoom**, testing **reload draft survival**, and verifying **end-to-end state carryover** on Tweak / Retry / Upgrade actions.
 3. Record each surface (`ui rebuild verify ...`), close linked `UI-*` issues (`ui issues fix ...`), make **one clean Git commit for that `WP`**, mark `ui wp done --wp WP-2 --owner builder --commit <sha> --note "..."`, and share `ui rebuild progress --markdown` with the user in chat after each `WP` so the build stays transparent, pausable and resumable.
 
 ## Gate 4 — Zero-missed-surface check & independent critic (`docs/ui/03-verification.md`)

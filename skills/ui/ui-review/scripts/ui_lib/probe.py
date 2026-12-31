@@ -100,6 +100,17 @@ SYSTEM_THEME_SYNC_SIGNAL = re.compile(
     r"""matchMedia\(\s*['"][^'"]*prefers-color-scheme|\bnext-themes\b|\bThemeProvider\b|\buseColorMode\b|\bmode-watcher\b|color-scheme\s*:\s*light\s+dark\b|\blight-dark\("""
 )
 NATIVE_BLOCKING_DIALOG = re.compile(r"""\bwindow\.(confirm|alert|prompt)\s*\(""")
+WHEEL_LISTENER_START = re.compile(r"""(?:addEventListener\(\s*['"]wheel['"]\s*,|\bonWheel\s*=\s*\{)""")
+ZOOM_MUTATION_IN_WHEEL = re.compile(r"""(?:\bset(?:Zoom|Scale)\s*\(|\bzoom[A-Za-z0-9_]*\s*\(|(?:\.|st\.|state\.|\b)zoom\s*=)""")
+AUTO_RELOAD_CALL = re.compile(r"""\blocation\.reload\s*\(""")
+POLLER_OR_SOCKET_SIGNAL = re.compile(r"""\b(?:setInterval|EventSource|WebSocket)\s*\(""")
+DRAFT_OR_FOCUS_GUARD = re.compile(
+    r"""\b(?:activeElement|hasFocusedTextEditor|isContentEditable|sessionStorage|localStorage|saveDraft|confirm\s*\()"""
+)
+STATIC_STATE_CLAIM_BADGE = re.compile(
+    r"""^(?:[✓●★🔒]\s*)?(?:identity\s+locked|verified|synced|connected|authenticated|all\s+checks\s+passed)$""",
+    re.I,
+)
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 SUBCMD_LINE = re.compile(r"^\s{2,6}([a-z][a-z0-9-]{1,24})\s{2,}\S", re.M)
 
@@ -162,6 +173,9 @@ def probe_static(root: Path, discovery: dict, paths_filter: list[str] | None = N
         "fragmented_functional_clones": 0,
         "binary_theme_without_system": 0,
         "blocking_native_dialogs": 0,
+        "wheel_hijacks_trackpad_pan": 0,
+        "unguarded_auto_reloads": 0,
+        "hardcoded_state_claim_badges": 0,
     }
     has_motion = False
     has_reduced_motion = False
@@ -294,6 +308,31 @@ def probe_static(root: Path, discovery: dict, paths_filter: list[str] | None = N
                     line_no,
                     f"Raw blocking `window.{dm.group(1)}()` dialog disrupts flow; prefer non-blocking Undo toast or styled in-app confirmation modal",
                 )
+            for wm in WHEEL_LISTENER_START.finditer(text):
+                body_slice = text[wm.start() : min(len(text), wm.start() + 950)]
+                if ZOOM_MUTATION_IN_WHEEL.search(body_slice) and "deltaX" not in body_slice:
+                    line_no = text.count("\n", 0, wm.start()) + 1
+                    counts["wheel_hijacks_trackpad_pan"] += 1
+                    add_lead(
+                        "wheel-hijacks-trackpad-pan",
+                        "high",
+                        rel,
+                        line_no,
+                        "`wheel` listener mutates zoom without handling `deltaX` two-finger trackpad panning (zoom on `ctrlKey`/`metaKey` pinch, pan on pixel-mode two-finger swipe)",
+                    )
+            if POLLER_OR_SOCKET_SIGNAL.search(text):
+                for rm in AUTO_RELOAD_CALL.finditer(text):
+                    guard_window = text[max(0, rm.start() - 750) : min(len(text), rm.end() + 120)]
+                    if not DRAFT_OR_FOCUS_GUARD.search(guard_window):
+                        line_no = text.count("\n", 0, rm.start()) + 1
+                        counts["unguarded_auto_reloads"] += 1
+                        add_lead(
+                            "unguarded-auto-reload",
+                            "high",
+                            rel,
+                            line_no,
+                            "Automatic `location.reload()` inside polling/watcher file lacks focused-editor guard and draft persistence, wiping in-progress user input",
+                        )
 
         for match in HARDCODED_LOCAL_LINK.finditer(text):
             line_no = text.count("\n", 0, match.start()) + 1
@@ -375,6 +414,25 @@ def probe_static(root: Path, discovery: dict, paths_filter: list[str] | None = N
                             line_no,
                             f"Badge `{plain[:24]}` relies on terse native `title=\"{title_val}\"` (~1s stall, invisible to keyboard/touch)",
                         )
+                near_before = text[max(0, match.start() - 80) : match.start()]
+                has_dynamic_hook = (
+                    ("id=" in attrs)
+                    or ("v-if" in attrs)
+                    or ("v-show" in attrs)
+                    or ("*ngIf" in attrs)
+                    or ("{" in attrs)
+                    or ("{" in near_before)
+                )
+                if STATIC_STATE_CLAIM_BADGE.match(plain) and not has_dynamic_hook:
+                    line_no = text.count("\n", 0, match.start()) + 1
+                    counts["hardcoded_state_claim_badges"] += 1
+                    add_lead(
+                        "hardcoded-state-claim-badge",
+                        "medium",
+                        rel,
+                        line_no,
+                        f"Static badge `{plain}` claims a live mutable state without an `id` or dynamic binding",
+                    )
 
             # Semiotic check 3: raw snake_case, SCREAMING_SNAKE, unrounded floats or internal placeholders in rendered text nodes
             visible_markup = NON_UI_BLOCKS.sub(" ", text)
@@ -804,6 +862,32 @@ _DOM_AUDIT_CORE_JS = """
       }
     }
   }
+
+  // 2b. Flex-column scroll crush (including temporarily expanding closed <details> disclosures to measure!)
+  const flexScrollCrushes = [];
+  for (const col of document.querySelectorAll("aside, section, div, nav, main")) {
+    if (!vis(col)) continue;
+    const cst = getComputedStyle(col);
+    if (!cst.display.includes("flex") || !cst.flexDirection.startsWith("column")) continue;
+    if (cst.overflowY !== "auto" && cst.overflowY !== "scroll") continue;
+    const closedDetails = Array.from(col.querySelectorAll("details:not([open])"));
+    closedDetails.forEach((d) => { d.open = true; });
+    for (const ch of Array.from(col.children)) {
+      if (!vis(ch)) continue;
+      const chSt = getComputedStyle(ch);
+      const shrink = parseFloat(chSt.flexShrink || "1");
+      if (shrink > 0 && (chSt.overflowY === "hidden" || chSt.overflow === "hidden") && ch.scrollHeight > ch.clientHeight + 8) {
+        const chTag = ch.id ? `#${ch.id}` : ch.tagName.toLowerCase();
+        const colTag = col.id ? `#${col.id}` : col.tagName.toLowerCase();
+        const msg = `${chTag} crushed (${ch.clientHeight}px < ${ch.scrollHeight}px) inside ${colTag} due to flex-shrink:${shrink} + overflow:hidden`;
+        flexScrollCrushes.push(msg);
+        issues.push({ rule: "flex-column-scroll-crush", severity: "high", detail: msg });
+        if (flexScrollCrushes.length >= 10) break;
+      }
+    }
+    closedDetails.forEach((d) => { d.open = false; });
+    if (flexScrollCrushes.length >= 10) break;
+  }
   const header = document.querySelector("header, [role='banner']");
   const main = document.querySelector("main, [role='main']");
   if (main) {
@@ -946,11 +1030,11 @@ _DOM_AUDIT_CORE_JS = """
   const unexplainedSigns = [];
   for (const el of controls) {
     const txt = (el.innerText || "").trim();
-    const tip = (el.getAttribute("data-tooltip") || el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
+    const tip = (el.getAttribute("data-tooltip") || el.getAttribute("data-tip") || el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
     if (!/[A-Za-z]{2,}/.test(txt) && !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) && !tip) {
       unexplainedSigns.push(`icon-control "${txt || el.id || el.tagName}" (no tooltip/label)`);
     }
-    if (el.disabled && !el.getAttribute("data-tooltip") && !el.getAttribute("aria-describedby") && !el.getAttribute("title")) {
+    if (el.disabled && !el.getAttribute("data-tooltip") && !el.getAttribute("data-tip") && !el.getAttribute("aria-describedby") && !el.getAttribute("title")) {
       unexplainedSigns.push(`disabled-control "${(txt || tip || el.id).slice(0, 22)}" (no disabled reason)`);
     }
   }
@@ -962,7 +1046,7 @@ _DOM_AUDIT_CORE_JS = """
     if (el.querySelector("button, input, select")) continue;
     const txt = (el.innerText || "").trim();
     if (!txt || txt.length > 36) continue;
-    const richTip = (el.getAttribute("data-tooltip") || el.getAttribute("aria-describedby") || "").trim();
+    const richTip = (el.getAttribute("data-tooltip") || el.getAttribute("data-tip") || el.getAttribute("aria-describedby") || "").trim();
     const nativeTitle = (el.getAttribute("title") || "").trim();
     const isNakedDecimal = /^[⚠!✓●◌★+-]*\\s*(?:\\.\\d+|\\d+\\.\\d+)$/.test(txt);
     const isCrypticCode = /^[⚠!✓●◌★]*\\s*(?:[A-Z]\\d+|\\d+[a-z])$/.test(txt) && !okUnits.test(txt);
@@ -1041,6 +1125,7 @@ _DOM_AUDIT_CORE_JS = """
     top_chrome_controls: topChromeControls.length,
     top_chrome_rows: topRows.size,
     trapped_scroll_containers: trappedScrolls.slice(0, 12),
+    flex_column_scroll_crushes: flexScrollCrushes.slice(0, 10),
     clipped_or_truncated_controls: clippedControls.slice(0, 12),
     unexplained_signs_and_metrics: unexplainedSigns.slice(0, 15),
     duplicate_visible_destinations: duplicateDests.slice(0, 12),

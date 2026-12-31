@@ -4,7 +4,13 @@ Most working time in an application goes into composers, parameter controls, ite
 
 ## How to approach it
 
-**Make the system image transparent when inputs combine (Norman).** Whenever an interface assembles structured fields, variables, presets, freeform overrides and locked quality rules into a compiled output—such as a query builder, prompt compiler, rule engine or deployment config—never hide silent overrides behind a single opaque input box. Show which blocks are active versus bypassed, let the user reorder or toggle blocks, mark required invariants that hold correctness or style, and offer an immediate preview of the assembled output.
+**Make the system image, variable scoping and artifact provenance transparent (Norman).** Whenever an interface combines structured variables, presets, reference inputs, freeform overrides and invariants into a compiled query, config, report or generation:
+
+- **Scoped variable applicability, never flat blobs + side-boxes:** when parameters apply conditionally across modes, views, layers or targets, model and display their **`(variable × dimension)` inclusion/exclusion matrix** (`✓ Active` vs `⊘ Excluded for this view/mode`) rather than flattening fields into one text string and bolting extra side fields or regex hacks onto downstream views.
+- **Unified provenance (*looking backward*):** on any selected output, show **one unified recipe** of the exact inputs, parameters, seed and user/system references that produced *that* item—never split references across contradictory cards or display static engineering blurbs with hardcoded status badges.
+- **Separate view switching from feed-forward action staging (*looking forward*):** never mix `0ms` view tabs and immediate slow/billable async job triggers inside one uniform button grid, and never offer nonsensical state transitions. Stage mutations so the user can inspect and toggle the exact inputs/references before execution, and ensure **Tweak / Duplicate / Retry / Tier-Upgrade** carries over the *active item's* true setup (never reverting to a stale root snapshot or silently feeding lossy low-res outputs back in as degrading inputs).
+
+**Persist unsaved drafts across reloads and navigation.** Save in-progress composer and inspector edits to `sessionStorage`/`localStorage` on input and never fire an automatic `location.reload()` while a text field has focus or un-flushed edits.
 
 **Build active iteration and comparison instruments, not passive filing cabinets.** When users explore options, shortlist one or two candidates and iterate parameters or wording step by step (often across two parallel branches), a scrolling list of attempts with a crossed-out diff pill is not an instrument: human vision loses subtle differences across a scroll gap, and a tiny button that silently copies text into a distant input box leaves users unsure how iteration even starts. Close both Gulfs:
 
