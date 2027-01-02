@@ -5,12 +5,11 @@ Skills for building software with AI agents, in Claude Code, Codex and Antigravi
 A skill is a folder of instructions, with a `SKILL.md` file at the top, that an agent loads when the task in front
 of it matches the skill's description. The skills here cover the parts of agent work that go wrong most often when
 an agent is left to its own habits: planning and building a whole project with several agents, writing the prompts
-one agent hands another, writing and testing skills, keeping a project's words consistent, checking a web app the
-way a person would use it, reviewing a whole codebase, and driving one vendor's agent from another's.
+one agent hands another, writing and testing skills, keeping a project's words consistent,
+reviewing a whole codebase, and driving one vendor's agent from another's.
 
 The biggest is orchestrate, a set of five skills and a script that run a project from your first description to a
-finished build while you stay in one chat. `ui` pairs an audit-only interface review skill with a gated design and
-rebuild skill, and the other five are standalone skills, each useful on its own. A few
+finished build while you stay in one chat. The other five are standalone skills, each useful on its own. A few
 depend on each other, and installing one brings what it needs:
 
 | Plugin | What it does | Installs with it |
@@ -20,7 +19,6 @@ depend on each other, and installing one brings what it needs:
 | [skill-creator](#skill-creator) | Creates, rewrites and tests skills | prompting-agents |
 | [domain-language](#domain-language) | Builds and keeps a project's glossary with you | |
 | [agent-relay](#agent-relay) | Drives Claude Code, Codex and Antigravity from one command line | |
-| [ui](#ui) | Reviews interfaces into a 3-track action plan, proves redesigns on example pages in a throwaway branch, and drives a CLI-checked full rebuild | domain-language, prompting-agents |
 | [codebase-review](#codebase-review) | Reviews a whole codebase, or what changed since its last review, with a team of agents, for its code and its design | |
 
 [![skills.sh](https://skills.sh/b/ryannel/skills)](https://skills.sh)
@@ -38,7 +36,7 @@ it finds on your machine (Claude Code, Codex and Antigravity), for your user acc
 afterwards, because skills load when a session starts. To install only some of them, name them:
 
 ```bash
-python3 install.py --plugins ui,domain-language
+python3 install.py --plugins codebase-review,domain-language
 ```
 
 To install one skill without the plugin system, use the `skills` command line from skills.sh:
@@ -145,17 +143,6 @@ the sign-in and plan of the CLI that runs it. It uses each vendor's documented i
 undocumented ones as experimental, each with the vendor issue that would retire it. Orchestrate starts every agent
 through it. Its [README](./skills/agent-relay/README.md) lists the commands.
 
-## ui
-
-The `ui` suite replaces `dogfood-ui` with two skills for interfaces in any medium—web, desktop, mobile, CLI/TUI,
-canvas/spatial, conversational/agentic and 10-foot or hardware displays—backed by one deterministic CLI
-(`scripts/ui.py`):
-
-| Skill | What it does |
-|---|---|
-| [`ui-review`](./skills/ui/ui-review/) | Audits a running interface without editing product files, tracks worker progress (`ui workers`, `ui progress`) so reviews can pause and resume, and returns ranked findings plus a cherry-pickable 3-track plan (`surgical` fixes, standalone shared `module`s, or full `rebuild`) |
-| [`ui-design`](./skills/ui/ui-design/) | Proves an approved redesign on 1–2 living example pages in an isolated throwaway Git worktree (`ui spike`), then drives an exhaustive site-wide rebuild (`ui rebuild`) seeded from every discovered route, page, DOM view, rail, drawer and modal so nothing is dropped |
-
 ## codebase-review
 
 [`codebase-review`](./skills/codebase-review/) compares a local scan, an overview, a quick read and a full-depth
@@ -174,12 +161,12 @@ See **[docs/HOST-SETUP.md](docs/HOST-SETUP.md)** for per-host install details, m
 
 Each skill is a folder under `skills/`. A standalone skill sits at `skills/<skill-name>/`. A set of skills that
 work together, which this repository calls a domain, sits at `skills/<domain>/<skill-name>/`, such as
-`skills/orchestration/` and `skills/ui/`. Each plugin is an entry in
+`skills/orchestration/`. Each plugin is an entry in
 [`.claude-plugin/marketplace.json`](./.claude-plugin/marketplace.json), and that entry is what publishes it.
 [`skills/README.md`](./skills/README.md) explains how to add a domain.
 
 `workbench/` holds the research, plans and reviews behind the skills, and nothing in it is published. `tests/`
-holds the tests for `agent_loop.py`, agent-relay, codebase-review's `review_state.py`, ui's `ui.py` and `install.py`, which run in
+holds the tests for `agent_loop.py`, agent-relay, codebase-review's `review_state.py`, the unpublished ui skills' `ui.py` and `install.py`, which run in
 CI. `freshness.json` records, for each skill, how often its facts need checking against the vendors' current
 releases, and what was last found.
 

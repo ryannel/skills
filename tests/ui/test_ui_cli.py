@@ -1,4 +1,4 @@
-"""Integration and unit tests for skills/ui/ui-review/scripts/ui.py."""
+"""Integration and unit tests for workbench/ui/ui-review/scripts/ui.py."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-UI_CLI = ROOT / "skills" / "ui" / "ui-review" / "scripts" / "ui.py"
+UI_CLI = ROOT / "workbench" / "ui" / "ui-review" / "scripts" / "ui.py"
 
 
 def run_ui(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:

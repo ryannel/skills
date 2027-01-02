@@ -1,13 +1,13 @@
 ---
 name: ui-skill
-description: Sets the rules for writing and extending the UI/UX skills in skills/ui (ui-design and ui-review) and their deterministic CLI. Use when adding, changing or reviewing a skill, reference page or script in skills/ui.
+description: Sets the rules for writing and extending the unpublished UI/UX skills in workbench/ui (ui-design and ui-review) and their deterministic CLI. Use when adding, changing or reviewing a skill, reference page or script in workbench/ui.
 metadata:
   internal: true
 ---
 
 # Writing a UI skill
 
-The `skills/ui/` folder holds two sibling skills for interfaces in any medium: `ui-review` runs audit-only critiques that return ranked findings and a cherry-pickable 3-track action plan (`surgical`, `module`, `rebuild`), and `ui-design` executes approved tracks—proving redesigns on living example pages in an isolated throwaway branch (`ui spike`) before driving an exhaustive, zero-missed-surface site rebuild (`ui rebuild`) one Work Package at a time. Write and check both with `skill-creator`, and write their prose as `prompting-agents` describes.
+The `workbench/ui/` folder holds two sibling skills for interfaces in any medium: `ui-review` runs audit-only critiques that return ranked findings and a cherry-pickable 3-track action plan (`surgical`, `module`, `rebuild`), and `ui-design` executes approved tracks—proving redesigns on living example pages in an isolated throwaway branch (`ui spike`) before driving an exhaustive, zero-missed-surface site rebuild (`ui rebuild`) one Work Package at a time. Write and check both with `skill-creator`, and write their prose as `prompting-agents` describes.
 
 ## Four UX pillars and four user-steerable gates
 
@@ -32,6 +32,6 @@ Never run an opaque multi-hour subagent that both diagnoses problems and rewrite
 - `ui-review` links to shared references via `../ui-design/references/...` (flatten-safe on install). Never link from one reference file to another, and never hardcode strings or identifiers from one test app into prompts or `ui_lib/*.py`.
 
 ```sh
-python3 skills/skill-creator/scripts/check_skill.py skills/ui/ui-design skills/ui/ui-review .agents/skills/ui-skill
+python3 skills/skill-creator/scripts/check_skill.py workbench/ui/ui-design workbench/ui/ui-review .agents/skills/ui-skill
 python3 -m unittest discover -s tests/ui -v
 ```

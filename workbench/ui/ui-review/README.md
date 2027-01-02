@@ -7,7 +7,7 @@ Audit user interfaces across web, desktop, mobile, CLI/TUI, canvas/spatial, conv
 From anywhere inside the target repository (Python 3.11+, standard library only; optional Playwright when probing a live `--url`):
 
 ```sh
-ui=/path/to/skills/ui/ui-review/scripts/ui.py
+ui=/path/to/workbench/ui/ui-review/scripts/ui.py
 
 # 1. Catalogue routes, DOM views, control-density hotspots, Mermaid site map & token contrast
 python3 "$ui" sitemap --paths src,docs/ux-map.md --write --markdown

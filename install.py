@@ -56,9 +56,8 @@ MARKETPLACE = "ryannel-skills"
 ENTRIES = {e["name"]: e for e in json.loads((HERE / ".claude-plugin/marketplace.json").read_text())["plugins"]}
 DEFAULT_PLUGINS = ["prompting-agents", "orchestrate", "skill-creator", "domain-language", "agent-relay"]
 # A plugin, and the earlier plugins it replaced. Their skills either live on inside it or were retired.
-RETIRED_PLUGINS = {"prompting-agents": ["instructing-agents"], "ui": ["dogfood-ui"]}
+RETIRED_PLUGINS = {"prompting-agents": ["instructing-agents"]}
 RETIRED_SKILLS = {"prompting-agents": ["instructing-agents"],  # skills that no current plugin holds
-                  "ui": ["dogfood-ui"],
                   # orchestrate's skills before 2.8.0 named the document, not the role that reads it
                   "orchestrate": ["interview-me", "plan-module", "build", "build-milestone", "review-milestone",
                                   "interview"]}  # the interview became the lead's first stage in 2.9.0
