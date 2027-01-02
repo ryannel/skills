@@ -22,7 +22,7 @@ skills repo. Work on them happens there.
 **A suite's skills live at `skills/<domain>/<skill-name>/`, and each domain is one plugin entry in
 `marketplace.json`.** `orchestration` (authoring spec `.agents/skills/orchestration-skill`) is the only one.
 **A standalone skill, useful on its own, lives at `skills/<skill-name>/`** with a plugin of its own:
-`prompting-agents`, `skill-creator`, `domain-language`, `agent-relay` and `codebase-review`. skill-creator and orchestrate
+`prompting-agents`, `skill-creator`, `domain-language`, `agent-relay`, `codebase-review` and `inspect-3d`. skill-creator and orchestrate
 declare prompting-agents as a dependency, so it is always installed beside them. Orchestrate also declares
 domain-language, because its skills say when a name is added or agreed and domain-language says how, and
 agent-relay, which starts every agent it runs.

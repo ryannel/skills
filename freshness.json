@@ -266,6 +266,17 @@
         }
       ],
       "open_findings": []
+    },
+    "inspect-3d": {
+      "path": "skills/inspect-3d",
+      "tier": "stable",
+      "cadence_days": 30,
+      "last_checked": "2027-01-02",
+      "last_drift_found": null,
+      "quiet_streak": 0,
+      "why_tier": "Registered 2027-01-02. A method for looking at a 3D model; names no tool, format, model or price.",
+      "watchlist": [],
+      "open_findings": []
     }
   },
   "repo_findings": []

@@ -5,7 +5,7 @@
     "email": "rnel66@gmail.com"
   },
   "metadata": {
-    "description": "Agent skills for building software with AI agents: orchestration, prompting, skill authoring, glossaries, codebase review, and driving other agents' CLIs",
+    "description": "Agent skills for building software with AI agents: orchestration, prompting, skill authoring, glossaries, codebase review, 3D model inspection, and driving other agents' CLIs",
     "version": "3.15.3"
   },
   "plugins": [
@@ -154,6 +154,28 @@
       ],
       "skills": [
         "./skills/codebase-review"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "inspect-3d",
+      "description": "Inspects any 3D model up close: whether it is put together correctly, ready for what happens to it in the game, at home in its world, and cheap enough to run. The agent works out what this particular object is, lists its own inspection points and zooms in on each.",
+      "source": "./",
+      "strict": false,
+      "version": "1.0.0",
+      "category": "development",
+      "keywords": [
+        "3d",
+        "game-assets",
+        "inspection",
+        "review",
+        "models",
+        "textures",
+        "lod",
+        "optimization"
+      ],
+      "skills": [
+        "./skills/inspect-3d"
       ],
       "license": "MIT"
     }

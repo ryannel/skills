@@ -6,10 +6,10 @@ A skill is a folder of instructions, with a `SKILL.md` file at the top, that an 
 of it matches the skill's description. The skills here cover the parts of agent work that go wrong most often when
 an agent is left to its own habits: planning and building a whole project with several agents, writing the prompts
 one agent hands another, writing and testing skills, keeping a project's words consistent,
-reviewing a whole codebase, and driving one vendor's agent from another's.
+reviewing a whole codebase, inspecting 3D models, and driving one vendor's agent from another's.
 
 The biggest is orchestrate, a set of five skills and a script that run a project from your first description to a
-finished build while you stay in one chat. The other five are standalone skills, each useful on its own. A few
+finished build while you stay in one chat. The other six are standalone skills, each useful on its own. A few
 depend on each other, and installing one brings what it needs:
 
 | Plugin | What it does | Installs with it |
@@ -20,6 +20,7 @@ depend on each other, and installing one brings what it needs:
 | [domain-language](#domain-language) | Builds and keeps a project's glossary with you | |
 | [agent-relay](#agent-relay) | Drives Claude Code, Codex and Antigravity from one command line | |
 | [codebase-review](#codebase-review) | Reviews a whole codebase, or what changed since its last review, with a team of agents, for its code and its design | |
+| [inspect-3d](#inspect-3d) | Inspects any 3D model up close, for whether it is correct and ready for a game | |
 
 [![skills.sh](https://skills.sh/b/ryannel/skills)](https://skills.sh)
 
@@ -152,6 +153,13 @@ trees by default. Fresh verifiers check findings, and the report explains the ca
 make. A record by file content, area and depth lets later runs pick up outstanding work. Long reviews have a
 worker limit, a live progress page and an estimated finish. A [local SQLite queue](./skills/codebase-review/README.md#issue-queue)
 lets agents claim findings and record decisions without reading a long report.
+
+## inspect-3d
+
+[`inspect-3d`](./skills/inspect-3d/) has an agent inspect a 3D model of anything, part by part. It first works out what
+the object is, how it is put together and what will happen to it in the game, and builds its own list of points from
+that. Then it zooms in on each one, and asks whether it is correct, whether it is ready for what happens to it, whether
+it belongs in its world and whether it is worth what it costs to run. It is one short page and names no tools.
 
 ## Setting up Claude Code and Codex
 
