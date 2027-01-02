@@ -1,6 +1,6 @@
 ---
 name: inspect-3d
-description: Inspects any 3D model up close and reports what is wrong with it and what it still needs to be ready for a game. Use when asked to check, review, critique or sign off a model or asset, when a model looks wrong, or before one is published or placed in a game.
+description: Inspects any 3D model up close to find out whether it is correct, ready for what happens to it in the game, at home in its world and cheap enough to run. Use whenever a 3D model needs to be checked, reviewed, critiqued, made game-ready or signed off, when something about one looks wrong, and after making, generating or importing one, before it is used, even if nobody asked for an inspection.
 ---
 
 # Inspect a 3D model
