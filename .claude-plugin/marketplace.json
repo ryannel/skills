@@ -162,7 +162,7 @@
       "description": "Inspects any 3D model up close: whether it is put together correctly, ready for what happens to it in the game, at home in its world, and cheap enough to run. The agent works out what this particular object is, lists its own inspection points and zooms in on each.",
       "source": "./",
       "strict": false,
-      "version": "1.0.1",
+      "version": "1.1.0",
       "category": "development",
       "keywords": [
         "3d",
